@@ -12,47 +12,62 @@
 
 ## 快速开始
 
-### 方式一：Docker 一键启动（推荐）
+从仓库根目录开始。以下两种方式都连接自己机器上的 MySQL。
 
 ```bash
 git clone https://github.com/Talent-Star-Map/XINGTU.git
 cd XINGTU
-docker compose up -d
 ```
 
-浏览器打开 http://localhost:3000
+首次启动前，复制根目录的 [.env.example](.env.example) 为 `.env`，并复制 [backend/.env.example](backend/.env.example) 为 `backend/.env`。如已有配置，请直接编辑相应文件。填写以下三项，真实值保存在本机。
 
-### 方式二：本地开发（改代码用）
+| 文件 | 配置项 | 本地设置 |
+|---|---|---|
+| `.env` | `MYSQL_ROOT_PASSWORD` | 为本地开发数据库生成随机密码。下方连接串中的 `<密码>` 替换成同一密码；可选仅由字母和数字组成的随机值，避免 URL 转义。 |
+| `backend/.env` | `DATABASE_URL` | 按下方所选启动方式填写完整连接串。 |
+| `backend/.env` | `JWT_SECRET` | 单独生成至少 32 个字符的随机密钥。 |
+
+### 方式一：全部服务在 Docker 中运行
+
+在 `backend/.env` 填写 `DATABASE_URL=mysql+pymysql://root:<密码>@mysql:3306/xingtu`。这里的 `mysql` 是 Compose 网络内的服务名。回到仓库根目录执行：
 
 ```bash
-# 1. 本地数据库；使用新机云库时改按上方“团队便捷连接”，不要公网直连数据库。
-docker compose up -d mysql    # MySQL on localhost:3307
-
-# 2. 启动后端
-cd backend && pip install -r requirements.txt
-python -m uvicorn main:app --host 0.0.0.0 --port 8081 --reload
-
-# 3. 启动前端
-cd frontend && npm install
-npm run dev
-
-# 4.（可选）初始化种子数据
-#    在 Navicat 中依次执行以下 SQL 文件（连接 xingtu 库后运行）：
-#    - backend/sql/seed_users.sql   # 求职者 Xing + 企业端 Tu 测试账号
-#    - backend/sql/seed_admin.sql   # 默认管理员 admin@xingtu.com
-#    - backend/sql/seed_rcx.sql     # 企业端测试数据（10 求职者 + 10 岗位 + 10 匹配记录）
-#    - backend/sql/seed_jobs.sql    # 爬虫主表 15 条种子岗位数据
+docker compose config --quiet
+docker compose up -d --wait mysql
+docker compose up -d --build api frontend
 ```
 
-> 前端构建命令 `npm run build` = `tsc --noEmit && vite build`，**会先做 TypeScript 类型检查**。
-> 只想查类型不打包用 `npm run typecheck`。提交前建议跑一次 build，
-> 早期只跑 `vite build` 时类型错误会被静默放过。
+浏览器打开 http://localhost:3000 。
 
-浏览器打开 http://localhost:5173
+### 方式二：数据库在 Docker 中，前后端在本机开发
+
+在 `backend/.env` 填写 `DATABASE_URL=mysql+pymysql://root:<密码>@127.0.0.1:3308/xingtu`。容器内 MySQL 的 3306 端口映射到本机的 3308 端口。
+
+在仓库根目录打开第一个终端，启动数据库和 API：
+
+```bash
+docker compose config --quiet
+docker compose up -d --wait mysql
+cd backend
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8081 --reload
+```
+
+在仓库根目录打开第二个终端，启动前端：
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+开发页面为 http://localhost:5173 。在 `frontend` 下执行 `npm run typecheck` 可单独检查类型；`npm run build` 会准备面试资源、检查类型并打包。
 
 ---
 
-## 测试账号
+## 本地演示账号
+
+仅在隔离的本地开发库中导入下方种子数据。公开的示例口令只供本机演示，部署到共享或公网环境时请使用独立账户和凭据。
 
 | 角色 | 邮箱 | 密码 | 用户名 |
 |---|---|---|---|
@@ -67,17 +82,14 @@ npm run dev
 
 ## 服务地址
 
-| 服务 | 本地 | 服务器 |
+| 服务 | 全部服务在 Docker 中 | 本机开发前后端 |
 |---|---|---|
-| 前端 | http://localhost:3000 | http://180.76.227.159:3000 |
-| 后端 API | http://localhost:8081 | http://180.76.227.159:8081 |
-| MySQL | localhost:3307 | 180.76.227.159:3308（Navicat 直连） |
+| 浏览器前端 | http://localhost:3000 | http://localhost:5173 |
+| 本机访问 API | http://localhost:8081 | http://localhost:8081 |
+| 后端连接 MySQL | `mysql:3306` | `127.0.0.1:3308` |
+| 本机数据库客户端连接 MySQL | `127.0.0.1:3308` | `127.0.0.1:3308` |
 
-> **数据库连接说明**：
-> - 云服务器 MySQL 已映射到宿主机 3308 端口（容器内 3306）
-> - 本地后端默认通过 `backend/.env` 的 `DATABASE_URL` 直连云库 `180.76.227.159:3308`
-> - Navicat 连接：主机 `180.76.227.159`，端口 `3308`，用户 `root`，密码 `REMOVED_SECRET`，库 `xingtu`
-> - 云安全组需放行 3308 端口（建议限制源 IP 为本机公网 IP）
+需要连接团队环境的成员，按[团队便捷连接说明](deploy/team-access/README.md)配置 SSH 隧道；服务器部署参考[新服务器 Docker 部署](deploy/newserver/README.md)。
 
 ---
 
@@ -111,7 +123,7 @@ npm run dev
 
 ## 种子数据 SQL 脚本
 
-所有种子脚本位于 `backend/sql/`，在 Navicat 中打开执行即可（幂等，可重复运行）：
+在本地 API 首次启动并建表后，可在连接本地 `xingtu` 数据库的 Navicat 中执行 `backend/sql/` 下的演示脚本：
 
 | 脚本 | 作用 |
 |---|---|
