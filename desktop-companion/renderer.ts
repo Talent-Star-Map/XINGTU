@@ -22,9 +22,12 @@ const api = window.xiaoxingDesktop
 const panel = $('panel'), character = $<HTMLButtonElement>('character'), portrait = $<HTMLImageElement>('portrait'), message = $('message')
 const pause = $<HTMLInputElement>('pause'), wander = $<HTMLInputElement>('wander')
 let machine: PetMotionMachine | null = null, deck: PetVideoDeck | null = null
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+let userPaused = false
 let open = false, dragging = false, wanderTimer: ReturnType<typeof setTimeout> | undefined
 let pointer: { id: number; x: number; y: number; moved: boolean } | null = null
-let travelToken = 0, lastTravel = 0, dirty = true, hitPending = false
+let travelToken = 0, lastTravel = 0, dirty = true, hitFrame = 0
+let hover: { x: number; y: number } | undefined
 let config: DesktopConfig
 let diagnosticTimer: ReturnType<typeof setInterval> | undefined
 let diagnosticClip: { id: string; token: number; loadAt: number; readyAt: number; movementPixels: number; lastFrameAt: number; lastMediaTime: number; frameCallbacks: number; maxFrameGapMs: number; maxMediaJump: number; longTasks: number; maxLongTaskMs: number; hiddenAtStart: boolean; focusAtStart: boolean } | null = null
@@ -35,12 +38,23 @@ const context = canvas.getContext('2d', { willReadFrequently: true })!
 const labels: Record<MotionAction, string> = { idle: '陪着你', wave: '嗨，今天也一起加油。', eat: '开饭啦。', sleep: '我眯一会儿，点「叫醒」就好。', 'walk-left': '我去旁边走两步。', 'walk-right': '我去旁边走两步。' }
 try {
   const prefs = JSON.parse(localStorage.getItem('xiaoxing-desktop') || 'null')
-  pause.checked = typeof prefs?.paused === 'boolean' ? prefs.paused : matchMedia('(prefers-reduced-motion: reduce)').matches
+  userPaused = prefs?.paused === true
   wander.checked = prefs?.wander === true
-} catch { pause.checked = matchMedia('(prefers-reduced-motion: reduce)').matches }
+} catch { /* Optional preferences. */ }
 
-function save() { try { localStorage.setItem('xiaoxing-desktop', JSON.stringify({ paused: pause.checked, wander: wander.checked })) } catch {} }
+function save() { try { localStorage.setItem('xiaoxing-desktop', JSON.stringify({ paused: userPaused, wander: wander.checked })) } catch {} }
 function pausePlayback() { machine?.setPaused(pause.checked || dragging || document.hidden) }
+function syncMotion() {
+  pause.checked = userPaused || reduced.matches
+  pause.disabled = reduced.matches
+  $('pause-caption').textContent = reduced.matches ? '跟随系统 · 已暂停动画' : '安静模式 · 暂停动画'
+  wander.disabled = pause.checked
+  document.querySelectorAll<HTMLButtonElement>('[data-action], #wake').forEach(button => {
+    button.disabled = pause.checked || !machine
+  })
+  pausePlayback()
+  scheduleWander()
+}
 function scheduleWander() {
   clearTimeout(wanderTimer)
   const state = machine?.snapshot()
@@ -55,6 +69,7 @@ function togglePanel(next = !open) {
 }
 async function walk() {
   const state = await api.config()
+  if (pause.checked || dragging || document.hidden) return
   const left = state.bounds.x + state.bounds.width / 2 > state.workArea.x + state.workArea.width / 2
   machine?.request(left ? 'walk-left' : 'walk-right')
   togglePanel(false)
@@ -87,17 +102,20 @@ function hitCharacter(x: number, y: number): boolean {
   catch { return true }
 }
 document.addEventListener('pointermove', event => {
-  if (dragging || hitPending) return
-  hitPending = true
-  requestAnimationFrame(() => {
-    hitPending = false
-    const inPanel = open && event.target instanceof Element && !!event.target.closest('#panel')
-    setIgnore(!inPanel && !hitCharacter(event.clientX, event.clientY))
+  if (dragging) return
+  hover = { x: event.clientX, y: event.clientY }
+  if (hitFrame) return
+  hitFrame = requestAnimationFrame(() => {
+    hitFrame = 0
+    if (!dragging && !open && hover) setIgnore(!hitCharacter(hover.x, hover.y))
   })
 })
-document.addEventListener('pointerleave', () => { if (!dragging) setIgnore(true) })
+document.addEventListener('pointerleave', () => {
+  hover = undefined
+  if (!dragging) setIgnore(true)
+})
 character.addEventListener('pointerdown', event => {
-  if (event.button !== 0) return
+  if (event.button !== 0 || pointer) return
   character.setPointerCapture(event.pointerId)
   pointer = { id: event.pointerId, x: event.screenX, y: event.screenY, moved: false }
   dragging = true; setIgnore(false); api.drag('start', { x: event.screenX, y: event.screenY }); pausePlayback(); clearTimeout(wanderTimer)
@@ -105,7 +123,7 @@ character.addEventListener('pointerdown', event => {
 character.addEventListener('pointermove', event => {
   if (!pointer || event.pointerId !== pointer.id) return
   if (Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) > 5) pointer.moved = true
-  if (pointer.moved) { togglePanel(false); api.drag('move', { x: event.screenX, y: event.screenY }) }
+  if (pointer.moved) { if (open) togglePanel(false); api.drag('move', { x: event.screenX, y: event.screenY }) }
 })
 function endDrag(toggle: boolean) {
   const moved = pointer?.moved
@@ -137,7 +155,9 @@ $('corner').onclick = () => { api.corner(); togglePanel(false) }
 $('hide').onclick = () => { togglePanel(false); api.hide() }
 $('quit').onclick = () => api.quit()
 $('open-site').onclick = () => { void api.openStarMap().then(opened => { if (opened) togglePanel(false); else message.textContent = '请先打开星图页面。' }) }
-pause.onchange = () => { pausePlayback(); save(); scheduleWander() }
+pause.onchange = () => { userPaused = pause.checked; syncMotion(); save() }
+reduced.addEventListener('change', syncMotion)
+syncMotion()
 wander.onchange = () => { save(); scheduleWander() }
 document.addEventListener('visibilitychange', () => { pausePlayback(); scheduleWander() })
 document.querySelectorAll<HTMLButtonElement>('[data-size]').forEach(button => button.onclick = () => {
@@ -216,7 +236,7 @@ async function start() {
         }
         info.lastFrameAt = now; info.lastMediaTime = mediaTime; info.frameCallbacks++
       }
-      if (token !== travelToken || dragging) return
+      if (token !== travelToken || dragging || document.hidden || pause.checked) return
       const next = clipTravel(clip, mediaTime, 1)
       const delta = (next - lastTravel) * character.clientHeight
       lastTravel = next
@@ -224,8 +244,8 @@ async function start() {
       if (delta) api.moveBy(delta, 0)
     },
   }, config.review ? config.reviewPlaybackRate : 1)
-  pausePlayback(); machine.start()
-  document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(button => button.disabled = false)
+  syncMotion()
+  machine.start()
 }
 start().catch(error => { message.textContent = error instanceof Error ? error.message : '动作加载失败'; document.body.dataset.phase = 'unavailable' })
-window.addEventListener('beforeunload', () => { clearTimeout(wanderTimer); clearInterval(diagnosticTimer); diagnosticLongTaskObserver?.disconnect(); machine?.dispose(); deck?.dispose() })
+window.addEventListener('beforeunload', () => { cancelAnimationFrame(hitFrame); reduced.removeEventListener('change', syncMotion); clearTimeout(wanderTimer); clearInterval(diagnosticTimer); diagnosticLongTaskObserver?.disconnect(); machine?.dispose(); deck?.dispose() })
