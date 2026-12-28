@@ -149,6 +149,13 @@ export function useCareerSession(active: boolean) {
     setStatus('')
     setMessages([])
     setBusy(false)
+    // Text entered before the first thread loads belongs to this account's
+    // initial conversation. Later thread switches use only their own drafts.
+    const initialDraft = drafts.current.get('')
+    if (initialDraft) {
+      drafts.current.delete('')
+      if (!drafts.current.has(id)) drafts.current.set(id, initialDraft)
+    }
     showDraft(drafts.current.get(id) || empty)
     localStorage.setItem(careerThreadKey(), id)
     await sync(id, seq)
