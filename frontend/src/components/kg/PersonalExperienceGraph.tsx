@@ -32,7 +32,7 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
   const [selected, setSelected] = useState('person')
   const [filter, setFilter] = useState('all')
   const [expanded, setExpanded] = useState(false)
-  const [playing, setPlaying] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [playing, setPlaying] = useState(false)
   const [fallback, setFallback] = useState(false)
   const [compact, setCompact] = useState(() => window.innerWidth < 760)
   useEffect(() => {
@@ -45,7 +45,10 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
   const sceneActions = useRef<{ reset: () => void; zoom: (factor: number) => void; draw: () => void } | null>(null)
   const active = useRef(selected)
   const animate = useRef(playing)
-  const select = useCallback((id: string) => setSelected(id), [])
+  const select = useCallback((id: string) => {
+    setPlaying(false)
+    setSelected(id)
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -189,12 +192,13 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
         const p = group.position.clone().project(camera), px = (p.x * .5 + .5) * w, py = (-p.y * .5 + .5) * h
         const bw = label.offsetWidth, bh = label.offsetHeight
         let best = { x: 0, y: 0, score: Infinity }
-        for (const dy of [18, -32, 42, -56, 66, -80, 90, -104, 114, -128, 138, -152]) for (const dx of [0, -40, 40, -80, 80, -120, 120]) {
+        candidate: for (const dy of [18, -32, 42, -56, 66, -80, 90, -104, 114, -128, 138, -152]) for (const dx of [0, -40, 40, -80, 80, -120, 120]) {
           const x = Math.max(8, Math.min(w - bw - 8, px - bw / 2 + dx)), y = Math.max(8, Math.min(h - bh - 8, py + dy))
           const overlaps = used.reduce((sum, r) => sum + Math.max(0, Math.min(x + bw + 3, r.x + r.w) - Math.max(x - 3, r.x)) * Math.max(0, Math.min(y + bh + 3, r.y + r.h) - Math.max(y - 3, r.y)), 0)
           const nodeOverlap = nodeBounds.reduce((sum, r) => sum + Math.max(0, Math.min(x + bw, r.x + r.w) - Math.max(x, r.x)) * Math.max(0, Math.min(y + bh, r.y + r.h) - Math.max(y, r.y)), 0)
           const score = overlaps * 1000 + nodeOverlap * 100 + Math.abs(dy - 18) + Math.abs(dx) * .6
           if (score < best.score) best = { x, y, score }
+          if (!score) break candidate
         }
         label.style.transform = `translate(${best.x}px,${best.y}px)`;label.setAttribute('aria-pressed', String(active.current === n.id))
         used.push({ x: best.x, y: best.y, w: bw, h: bh })
@@ -202,7 +206,13 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
       }
     }
     const draw = () => {
-      controls.autoRotate = animate.current
+      if (!inView || document.hidden || !host.clientWidth || !host.clientHeight) {
+        cancelAnimationFrame(frame)
+        frame = 0
+        last = 0
+        return
+      }
+      controls.autoRotate = animate.current && !interacting
       const neighbors = new Set([active.current])
       visible.edges.forEach(e => { if (e.source === active.current) neighbors.add(e.target); if (e.target === active.current) neighbors.add(e.source) })
       entries.forEach(({ group }, id) => group.children.forEach(child => { if (child instanceof THREE.Mesh) child.material.opacity = active.current === 'person' || neighbors.has(id) ? 1 : .55 }))
@@ -214,18 +224,28 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
     }
     const resize = () => {
       const w = host.clientWidth, h = host.clientHeight
+      if (!w || !h) return
       renderer.setSize(w, h);camera.aspect = w / h;camera.fov = w < 420 ? 65 : 46;camera.updateProjectionMatrix();draw()
     }
     const tick = (t: number) => {
       frame = 0
       if (!inView || document.hidden || !animate.current || interacting) { last = 0;return }
-      if (t - last < 40) { frame = requestAnimationFrame(tick);return }
       const delta = last ? Math.min((t - last) / 1000, .1) : 0;last = t
-      controls.autoRotate = true;controls.update(delta);draw()
+      // OrbitControls fires change synchronously if the camera moved.
+      // Draw once on that event and keep scheduling even for a zero-delta tick.
+      controls.autoRotate = true
+      if (!controls.update(delta)) draw()
     }
     controls.addEventListener('change', draw)
-    controls.addEventListener('start', () => { interacting = true })
-    controls.addEventListener('end', () => { interacting = false;draw() })
+    controls.addEventListener('start', () => {
+      interacting = true
+      controls.autoRotate = false
+      cancelAnimationFrame(frame)
+      frame = 0
+      last = 0
+      setPlaying(false)
+    })
+    controls.addEventListener('end', () => { interacting = false })
     controls.autoRotate = false
     const resizeObserver = new ResizeObserver(resize);resizeObserver.observe(host)
     const observer = new IntersectionObserver(([e]) => { inView = e.isIntersecting;draw() });observer.observe(host)
@@ -241,7 +261,7 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
       if (hit) select(hit.object.userData.id)
     }
     renderer.domElement.addEventListener('pointerdown', down);renderer.domElement.addEventListener('pointerup', up)
-    sceneActions.current = { draw, reset: () => { camera.position.set(7, 16, cameraDistance);controls.target.set(0, 0, 0);controls.update();setSelected('person');draw() }, zoom: factor => { camera.position.multiplyScalar(factor).clampLength(controls.minDistance, controls.maxDistance);controls.update();draw() } }
+    sceneActions.current = { draw, reset: () => { camera.position.set(7, 16, cameraDistance);controls.target.set(0, 0, 0);controls.update();select('person') }, zoom: factor => { camera.position.multiplyScalar(factor).clampLength(controls.minDistance, controls.maxDistance);controls.update();setPlaying(false) } }
     resize();host.dataset.ready = 'true'
     return () => {
       cancelAnimationFrame(frame);resizeObserver.disconnect();observer.disconnect();controls.dispose();sceneActions.current = null
@@ -259,7 +279,7 @@ export default function PersonalExperienceGraph({ onOpenResume }: { onOpenResume
   const fullScreen = () => { if (document.fullscreenElement) void document.exitFullscreen();else void shell.current?.requestFullscreen().catch(() => {}) }
   return <section ref={shell} className="peg-shell" data-theme="dark" aria-label="项目与技术图谱">
     <header className="peg-header"><div><h2>项目与技术能力图谱</h2><p className="peg-subtitle">拖动旋转 · 滚轮缩放 · 点击节点查看对应经历</p></div>
-      <div className="peg-tools"><button onClick={() => setVersion(v => v + 1)} aria-label="刷新图谱"><RefreshCw size={15} /></button><button onClick={() => setPlaying(v => !v)} disabled={fallback || !data} aria-label={playing ? '暂停旋转' : '播放旋转'}>{playing ? <Pause size={15} /> : <Play size={15} />}<span>{playing ? '暂停旋转' : '播放旋转'}</span></button><button onClick={() => sceneActions.current?.reset()} aria-label="复位图谱"><RotateCcw size={15} /><span>复位</span></button><button onClick={fullScreen} aria-label="全屏图谱"><Expand size={15} /></button></div>
+      <div className="peg-tools"><button onClick={() => setVersion(v => v + 1)} aria-label="刷新图谱"><RefreshCw size={15} /></button><button onClick={() => setPlaying(v => !v)} disabled={fallback || !data} aria-label={playing ? '暂停旋转' : '开始旋转'}>{playing ? <Pause size={15} /> : <Play size={15} />}<span>{playing ? '暂停旋转' : '开始旋转'}</span></button><button onClick={() => sceneActions.current?.reset()} aria-label="复位图谱"><RotateCcw size={15} /><span>复位</span></button><button onClick={fullScreen} aria-label="全屏图谱"><Expand size={15} /></button></div>
     </header>
     {loading ? <div className="peg-state" role="status">正在读取你的经历与技术关系…</div> : error ? <div className="peg-state" role="alert">{error}<button onClick={() => setVersion(v => v + 1)}>重新读取</button></div> : data && <>
       <div className="peg-summary"><span>{data.summary.experiences} 段经历</span><span>{data.summary.skills} 项技术</span><span>{data.summary.supportedSkills} 项有经历关联</span><span className="peg-source">{data.sourceResume.id ? `来自：${data.sourceResume.title || '当前简历'}` : '来自个人资料与技能记录'}</span></div>

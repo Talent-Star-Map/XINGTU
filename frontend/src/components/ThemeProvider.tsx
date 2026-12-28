@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import { createContext, useContext, useState, useLayoutEffect, ReactNode } from 'react'
 
 type Theme = 'dark' | 'light'
 
@@ -13,7 +13,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return (saved === 'light' || saved === 'dark') ? saved : 'light'
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     localStorage.setItem('xingtu_theme', theme)
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])

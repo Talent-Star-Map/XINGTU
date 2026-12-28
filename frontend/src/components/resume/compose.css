@@ -1,0 +1,128 @@
+.resume-compose {
+  --ink: var(--color-on-surface);
+  --muted: var(--color-on-surface-variant);
+  --line: var(--color-outline-variant);
+  --blue: var(--color-primary);
+  --tint: color-mix(in srgb, var(--blue) 8%, transparent);
+  background:var(--color-surface-container-lowest);
+  color:var(--ink);
+  padding:0;
+  border:1px solid var(--line);
+  border-radius:1.25rem;
+  box-shadow:0 12px 50px rgb(12 36 72 / 15%);
+  max-width:none;
+  width:min(37rem, 96%);
+  max-height:none;
+  margin:auto;
+  overflow:hidden;
+}
+.resume-compose::backdrop {background: rgb(10 26 46 / 38%);}
+.resume-compose form {display:flex; flex-direction:column; max-height: min(91dvh, 54rem);}
+.resume-compose header,.resume-compose footer > div,.compose-options,.compose-add,.resume-compose summary {
+  display:flex; justify-content:space-between; gap:.7rem; align-items:center;
+}
+.resume-compose header,.resume-compose footer {flex:none; padding: 1rem 1.55rem;}
+.resume-compose header {border-bottom:1px solid var(--line);}
+.resume-compose header h2 {font-size:1.24rem; font-weight:650;}
+.resume-compose header button,.compose-add button {min-height:2.4rem; min-width:2.4rem; border-radius:.55rem; display:grid; place-items:center;}
+.resume-compose header button:hover {background:var(--tint); color:var(--blue);}
+.compose-body {padding:1.4rem 1.55rem; overflow:auto; overscroll-behavior:contain; min-height:0;}
+.resume-compose fieldset {min-width:0;}
+.resume-compose :is(input:not([type=checkbox]), select, textarea) {
+  display:block; width:100%; min-width:0; background:var(--color-surface-container-lowest);
+  padding:.6rem .75rem; border-radius:.6rem; border:1px solid color-mix(in srgb,var(--color-outline) 45%, transparent);
+  font-size:1rem; color:var(--ink);
+}
+.resume-compose :is(input:not([type=checkbox]), select, textarea):focus {
+  border-color:var(--blue); outline:3px solid color-mix(in srgb,var(--blue) 12%,transparent);
+}
+.resume-compose .compose-label {display:block; font-weight:600; margin-bottom:.5rem; font-size:.96rem;}
+.resume-compose .compose-label span {font-size:.84rem; color:var(--muted); padding-left:.3rem; font-weight:400;}
+.compose-source {display:flex; gap:.68rem; align-items:flex-start; padding:1rem; margin-block:1.1rem; background:var(--color-surface); border-radius:.75rem;}
+.compose-source svg {color:var(--blue); margin-top:.13rem; flex:none;}
+.compose-source > div {min-width:0; overflow-wrap:anywhere;}
+.compose-source b {font-weight:600;}
+.compose-source p,.resume-compose footer p,.resume-compose small {font-size:.88rem; color:var(--muted); margin-top:.25rem;}
+.compose-links {display:flex; gap:.9rem; margin-top:.35rem; flex-wrap:wrap;}
+.compose-links button,.compose-link {color:var(--blue); min-height:1.8rem; font-size:.9rem;}
+.compose-links button:hover,.compose-link:hover {text-decoration:underline; text-underline-offset:.2rem;}
+.compose-skills {display:flex; flex-wrap:wrap; gap:.45rem; max-height:10rem; overflow:auto;}
+.compose-skills button,.resume-compose footer button {
+  display:inline-flex; gap:.32rem; align-items:center; justify-content:center; border-radius:.58rem;
+}
+.compose-skills button {
+  border:1px solid var(--line); min-height:2.22rem; padding:.34rem .66rem; line-height:1.3;
+  max-width:100%; overflow-wrap:anywhere; font-size:.88rem; color:var(--muted);
+}
+.compose-skills button[aria-pressed=true] {background:var(--tint); border-color:color-mix(in srgb,var(--blue) 28%,transparent); color:var(--blue);}
+.compose-skills button svg {flex:none;}
+.compose-add {margin-top:.7rem;}
+.compose-add button {color:var(--blue); background:var(--tint); min-height:2.8rem; min-width:4.2rem;}
+.resume-compose details {margin-top:1.2rem; border-block:1px solid var(--line); font-size:.92rem;}
+.resume-compose summary {cursor:pointer; list-style:none; padding-block:.85rem;}
+.resume-compose summary::-webkit-details-marker {display:none;}
+.resume-compose summary svg {transition:transform var(--xt-brief) var(--xt-ease);}
+.resume-compose details[open] summary svg {transform:rotate(180deg);}
+.resume-compose details label {display:block; flex:1; min-width:0; margin-bottom:.8rem; color:var(--muted);}
+.resume-compose details :is(input,select,textarea) {margin-top:.3rem;}
+.compose-polish {display:flex; align-items:flex-start; gap:.62rem; margin-top:.8rem; cursor:pointer;}
+.compose-polish input {width:1.14rem; height:1.14rem; margin-top:.18rem; accent-color:var(--blue);}
+.compose-polish strong {font-weight:600;}
+.compose-polish small {display:block; margin-top:.15rem; line-height:1.55;}
+.resume-compose footer {border-top:1px solid var(--line);}
+.resume-compose footer p {margin:0;}
+.resume-compose [role=alert] {color:var(--color-error); margin-bottom:.6rem;}
+.resume-compose footer button {min-height:2.85rem; background:var(--blue); color:var(--color-on-primary); padding-inline:1.1rem; font-weight:600; flex:none;}
+.resume-compose button:disabled {opacity:.5; cursor:not-allowed;}
+.resume-file-picker {
+  display:flex; flex-direction:column; align-items:center; gap:.35rem; width:100%; min-height:8rem;
+  padding:1.25rem .9rem; margin-bottom:.85rem; border:1px dashed var(--line); border-radius:.85rem;
+  color:var(--blue); background:var(--color-surface); overflow-wrap:anywhere;
+}
+.resume-file-picker > * {pointer-events:none; max-width:100%;}
+.resume-file-picker:hover,.resume-file-picker[data-drag=true] {background:var(--tint); border-color:var(--blue);}
+.resume-compose .compose-polish input {flex:none;}
+.resume-compose footer button {display:inline-flex; align-items:center; gap:.45rem; border-radius:.65rem;}
+.compose-reopen {position:fixed; bottom:1.4rem; left:50%; transform:translateX(-50%); z-index:45; background:var(--color-primary); color:var(--color-on-primary); border-radius:1.3rem; padding:.6rem 1rem; white-space:nowrap;}
+@media (max-width: 550px) {
+  .resume-compose {width:100%; border-radius:1.2rem 1.2rem 0 0; margin:auto auto 0;}
+  .resume-compose form {max-height:95dvh;}
+  .resume-compose header,.resume-compose footer,.compose-body {padding:.9rem 1rem;}
+  .resume-compose footer {padding-bottom:max(.9rem,env(safe-area-inset-bottom));}
+  .resume-compose :is(input:not([type=checkbox]),select,textarea) {font-size:16px;}
+  .compose-skills button {min-height:2.6rem;}
+}
+
+.resume-card-actions {margin-top:.65rem;}
+.resume-card-actions button {width:2.4rem;height:2.4rem;display:grid;place-items:center;margin:0;background:var(--color-surface-container-lowest);color:var(--color-on-surface-variant);}
+.resume-card-actions button:first-child {color:var(--color-primary);}
+.resume-card-actions button:last-child {color:var(--color-error); margin-left:.35rem;}
+.resume-workbench .resume-card-actions button:hover {background:var(--color-surface);}
+.resume-filters > div:first-child {min-width:0;flex-shrink:1;}
+.resume-filters > div:last-child {flex-shrink:0;}
+@media (max-width:600px) {
+  .resume-workbench > header > div {padding-block:.8rem;}
+  .resume-workbench > header > div > div:nth-child(2) {display:grid;grid-template-columns:auto auto;flex:1 1 100%;}
+  .resume-workbench > header button {justify-content:center; padding:0 .4rem; min-height:2.6rem;}
+  .resume-workbench > header button:nth-child(2) {order:-2;}
+  .resume-workbench > header button:nth-child(3) {order:-1;}
+  .resume-filters {padding-block:.6rem;gap:.4rem;}
+  .resume-filters select {width:5.8rem;padding-inline:.18rem;}
+  .resume-filters > div:last-child {gap:.4rem;}
+  .resume-filters > div:last-child button {padding-inline:.36rem;}
+}
+
+.resume-share {width:min(31rem,96%);}
+.resume-share > div {display:flex;flex-direction:column;max-height:94dvh;}
+.resume-share .compose-body {line-height:1.65;font-size:.96rem;}
+.resume-share header p,.resume-share small {font-size:.85rem;color:var(--muted);}
+.resume-share fieldset,.resume-share [role=status],.resume-share .share-url {margin-top:1rem;}
+.resume-share .share-url {display:flex;gap:.5rem;align-items:center;}
+.resume-share .share-url button,.resume-share footer button {display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:2.7rem;border-radius:.65rem;}
+.resume-share .share-url button {flex:none;padding-inline:.85rem;background:var(--tint);color:var(--blue);}
+.resume-share footer .muted {background:transparent;color:var(--muted);padding-inline:.25rem;}
+.resume-share footer .danger {background:var(--color-error);color:var(--color-on-error,white);}
+.resume-share .compose-skills button {justify-content:center;flex:1;padding-inline:.4rem;}
+.resume-share legend {font-weight:600;margin-bottom:.4rem;}
+.resume-share small {display:block;margin-top:.7rem;}
+@media (max-width:550px) {.resume-share {width:100%;}}

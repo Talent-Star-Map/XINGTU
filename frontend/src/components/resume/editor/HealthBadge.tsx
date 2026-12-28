@@ -1,90 +1,53 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ChevronDown, AlertTriangle, CheckCircle2 } from 'lucide-react'
-import type { HealthReport } from '../../../lib/resumeHealth'
+import { ClipboardCheck, ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import type { HealthReport, HealthItem } from '../../../lib/resumeHealth'
 
-const LEVEL_COLOR: Record<HealthReport['level'], string> = {
-  excellent: '#10b981',
-  good: 'var(--accent-blue, #3b82f6)',
-  fair: '#f59e0b',
-  poor: '#ef4444',
-}
-
-/** 编辑器工具栏上的健康度胶囊 + 展开明细
- *
- *  放在工具栏而不是预览面板，是因为右侧预览区已经被模板占满，
- *  再塞一块会挤压简历画布；工具栏空间刚好，点开才展开明细。
- */
-export default function HealthBadge({ report }: { report: HealthReport }) {
+export default function HealthBadge({ report, onCheck }: { report: HealthReport; onCheck: (item: HealthItem) => void }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const color = LEVEL_COLOR[report.level]
-
+  const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    const outside = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
-    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onEsc)
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      trigger.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
     return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onEsc)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
     }
   }, [open])
 
-  return (
-    <div ref={ref} className="relative">
-      <button onClick={() => setOpen(v => !v)}
-        className="h-8 px-2 inline-flex items-center gap-1.5 rounded text-xs hover:bg-zinc-100"
-        style={{ color }} title="简历健康度">
-        <Activity className="h-3.5 w-3.5" />
-        <span className="tabular-nums font-medium">{report.total}<span className="text-[10px] opacity-50">/100</span></span>
-        <span className="opacity-70">{report.levelText}</span>
-        <ChevronDown className="h-3 w-3 opacity-60" />
-      </button>
-
-      {open && (
-        <div className="absolute right-0 top-full mt-1 w-80 rounded-xl border shadow-xl z-50 overflow-hidden"
-          style={{ background: 'var(--color-surface)', borderColor: 'var(--color-outline-variant)' }}>
-          <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--color-outline-variant)' }}>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold" style={{ color: 'var(--color-on-surface)' }}>简历健康度</span>
-              <span className="text-sm font-bold tabular-nums" style={{ color }}>{report.total} / 100</span>
-            </div>
-            <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-              <div className="h-full rounded-full transition-all" style={{ width: `${report.total}%`, background: color }} />
-            </div>
-            <p className="mt-1.5 text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {report.issues.length === 0 ? '各项都齐了，可以直接导出投递' : `还有 ${report.issues.length} 项可以改进`}
-            </p>
-          </div>
-
-          <ul className="max-h-72 overflow-auto py-1">
-            {report.items.map(item => {
-              const ok = item.score >= item.max
-              return (
-                <li key={item.key} className="px-4 py-2 flex items-start gap-2">
-                  {ok
-                    ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: '#10b981' }} />
-                    : <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: '#f59e0b' }} />}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium" style={{ color: 'var(--color-on-surface)' }}>{item.label}</span>
-                      <span className="text-[10px] tabular-nums shrink-0" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        {item.score}/{item.max}
-                      </span>
-                    </div>
-                    <p className="text-[10px] leading-relaxed mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                      {item.hint}
-                    </p>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      )}
-    </div>
-  )
+  return <div ref={ref} className="editor-health relative">
+    <button ref={trigger} onClick={() => setOpen(v => !v)} aria-expanded={open} aria-label="投递前检查">
+      <ClipboardCheck size={16}/>检查
+      {!!report.issues.length && <span className="tabular-nums">{report.issues.length}</span>}
+      <ChevronDown size={13}/>
+    </button>
+    {open && <div className="absolute right-0 top-full mt-1 w-80 rounded-xl border shadow-xl z-50 overflow-y-auto"
+      style={{ background: 'var(--panel)', borderColor: 'var(--rule)' }}>
+      <div className="px-4 py-3">
+        <strong>投递前检查</strong>
+        <p className="text-sm" style={{ color: 'var(--muted)' }}>{report.issues.length
+          ? '根据目标岗位选择要补充的内容，修改后这里会自动更新。'
+          : '基本信息已填写。导出前请核对经历、联系方式和预览排版。'}</p>
+      </div>
+      {report.issues.map(item => <button key={item.section + (item.field || '')} className="editor-check-row"
+        onClick={() => { setOpen(false); onCheck(item) }}>
+        <span className="min-w-0 flex-1">
+          <strong className="block text-sm">{item.missing ? '添加' : ''}{item.label}</strong>
+          <span className="block text-sm" style={{ color: 'var(--muted)' }}>{item.hint}</span>
+        </span>
+        {item.missing ? <Plus size={15}/> : <ChevronRight size={15}/>}
+      </button>)}
+    </div>}
+  </div>
 }

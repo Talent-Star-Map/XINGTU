@@ -132,14 +132,14 @@ export function EditorSidebar({
           </div>
         </div>
 
-        {/* 添加模块 — 只显示 ADD_MODULE_TYPES(资格证书/语言/GitHub/二维码/自定义)
-            不重复简历模块默认类型(个人信息/简介/教育/技能/项目) */}
         <div>
           <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2 px-2">
             添加模块
           </h3>
           <div className="space-y-0.5">
-            {ADD_MODULE_TYPES.map((type) => {
+            {[...RESUME_MODULE_TYPES, ...ADD_MODULE_TYPES].filter(type =>
+              type === 'custom' || !callbacks.existingSectionTypes.has(type)
+            ).map((type) => {
               const Icon = SECTION_ICONS[type] || Plus
               return (
                 <button

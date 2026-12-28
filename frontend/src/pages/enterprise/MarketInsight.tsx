@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Briefcase, Maximize2, PanelLeft, X } from 'lucide-react'
 import MarketGraph2D, { MarketGraphHandle, MarketNode } from '../../components/enterprise/MarketGraph2D'
+import './market-insight.css'
 import { EPNav } from '../../lib/NavContext'
 
 interface TrendItem { name: string; net: number; added: number; removed: number }
@@ -35,7 +36,7 @@ function SalaryBand({ job }: { job: MarketNode }) {
     return (
       <div className="space-y-1">
         <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-          对标样本不足({bench} 个),暂不计算分位
+          {bench < 5 ? '相近岗位样本不足 5 个，暂不比较薪资。' : '薪资信息不完整，暂不比较。'}
         </p>
         <p className="text-xs" style={{ color: 'var(--color-on-surface)' }}>
           本岗位 {lo && hi ? `${lo}K – ${hi}K` : '面议'}
@@ -69,23 +70,54 @@ export default function MarketInsight() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
   const [selectedId, setSelectedId] = useState<string | undefined>()
-  const [navOpen, setNavOpen] = useState(true)
+  const [navOpen, setNavOpen] = useState(() => matchMedia('(min-width: 1024px)').matches)
+  const [attempt, setAttempt] = useState(0)
+  const openButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
+    const abort = new AbortController()
     setLoading(true)
-    fetch(`/api/enterprise/market-graph`)
-      .then((r) => r.json())
-      .then((j) => {
-        if (!j.success) throw new Error(j.error?.message || j.message || '加载失败')
-        setData(j.data)
+    setErr('')
+    fetch('/api/enterprise/market-graph', { signal: abort.signal })
+      .then(r => r.json())
+      .then(j => {
+        if (!j.success || !j.data?.stats || !Array.isArray(j.data.nodes) || !Array.isArray(j.data.links)) throw new Error()
+        if (!abort.signal.aborted) setData(j.data)
       })
-      .catch((e) => setErr(String(e?.message || e)))
-      .finally(() => setLoading(false))
+      .catch(() => { if (!abort.signal.aborted) setErr('岗位图谱暂时无法加载。') })
+      .finally(() => { if (!abort.signal.aborted) setLoading(false) })
+    return () => abort.abort()
+  }, [attempt])
+
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 1024px)')
+    const change = () => setNavOpen(wide.matches)
+    wide.addEventListener('change', change)
+    return () => wide.removeEventListener('change', change)
   }, [])
 
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented ||
+          (event.target instanceof HTMLElement && event.target.closest('header, dialog'))) return
+      if (selectedId) setSelectedId(undefined)
+      else if (navOpen) setNavOpen(false)
+      else return
+      openButton.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [navOpen, selectedId])
+
+  useEffect(() => {
+    if (!selectedId) return
+    closeButton.current?.focus({ preventScroll: true })
+  }, [selectedId])
+
   const select = (id?: string) => {
+    if (id && matchMedia('(max-width: 1023px)').matches) setNavOpen(false)
     setSelectedId(id)
-    if (id) setTimeout(() => graphRef.current?.focusNode(id), 80)
   }
 
   const jobs = useMemo(() => (data?.nodes || []).filter((n) => n.type === 'OwnJob'), [data])
@@ -126,7 +158,7 @@ export default function MarketInsight() {
       .sort((a, b) => (b.demand || 0) / ((b.supply || 0) + 1) - (a.demand || 0) / ((a.supply || 0) + 1)),
     [skills],
   )
-  const topRise = data?.trends.rising?.[0]
+  const topRise = data?.trends?.rising?.[0]
   const topRiseSkill = useMemo(
     () => (topRise ? skills.find((s) => s.label.toLowerCase() === topRise.name.toLowerCase()) : undefined),
     [topRise, skills],
@@ -141,79 +173,66 @@ export default function MarketInsight() {
   }, [selected, skillByKey])
 
   return (
-    <div className="h-full flex flex-col" style={{ background: 'transparent' }}>
+    <div className="market-view h-full flex flex-col" style={{ background: 'transparent' }}>
       {/* ── 单行头部 ── */}
-      <header className="flex items-center justify-between px-5 h-12 shrink-0">
+      <header className="flex items-center px-3 py-2 shrink-0">
         <div className="flex items-center gap-2.5">
-          <span className="ent-pulse" />
           <h1 className="text-sm font-semibold tracking-tight" style={{ color: 'var(--color-on-surface)' }}>岗位图谱</h1>
-          <span className="text-xs tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>
-            在招 {data?.stats.jobs ?? 0} · 技能 {data?.stats.skills ?? 0} · 候选命中 {data?.stats.candidates ?? 0}
-          </span>
+          {data && <span className="text-xs tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>
+            在招 {data.stats.jobs} · 技能 {data.stats.skills} · 匹配候选人 {data.stats.candidates}
+          </span>}
         </div>
-        <span className="text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>数据实时</span>
       </header>
 
       {loading ? (
-        <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>加载图谱...</div>
+        <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }} role="status">正在加载岗位图谱…</div>
       ) : err ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-2 text-sm" style={{ color: 'var(--accent-red)' }}>
           <AlertTriangle className="w-6 h-6" />
-          <span>图谱加载失败:{err}</span>
+          <span role="alert">{err}</span>
+          <button onClick={() => setAttempt(x => x + 1)} className="px-4 py-2 border rounded-lg">重试</button>
         </div>
       ) : jobs.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-2 text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>
           <Briefcase className="w-8 h-8" />
-          <span>发布岗位后,图谱会从你的招聘需求生成</span>
+          <span>发布岗位后，这里会显示所需技能和匹配的候选人数。</span>
           <button onClick={() => setPage('jobs')} className="px-3 py-1.5 rounded-lg text-xs border"
                   style={{ borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }}>
             去岗位管理
           </button>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 relative">
-          <div className="absolute inset-0">
-            <MarketGraph2D ref={graphRef} data={graphData} selectedId={selectedId} onSelect={setSelectedId} />
+        <div className="market-layout">
+          <div className="market-map">
+            <MarketGraph2D ref={graphRef} data={graphData} selectedId={selectedId} onSelect={select} />
           </div>
-
-          {/* 顶部:图例 + 工具 */}
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 rounded-full ent-panel px-3 py-1.5 text-[11px]"
-               style={{ color: 'var(--color-on-surface-variant)' }}>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--ent-job)' }} /> 岗位
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full" style={{ background: 'var(--ent-skill)' }} /> 技能(大小=热度)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full border" style={{ borderColor: 'var(--accent-green)' }} /> 涨
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full border" style={{ borderColor: 'var(--accent-red)' }} /> 跌
-            </span>
-            <span style={{ color: 'var(--color-outline)' }}>|</span>
-            <button onClick={() => graphRef.current?.fit()} title="适配视图"
-                    className="p-1 rounded hover:bg-[var(--color-surface-container)]">
-              <Maximize2 className="w-3.5 h-3.5" />
+          <div className="market-tools">
+            <button ref={openButton} onClick={() => {
+              if (!navOpen && matchMedia('(max-width: 1023px)').matches) setSelectedId(undefined)
+              setNavOpen(!navOpen)
+            }} title={navOpen ? '收起导航' : '展开导航'} aria-expanded={navOpen}>
+              <PanelLeft size={16} />列表
             </button>
-            {selectedId && (
-              <button onClick={() => setSelectedId(undefined)} title="清除聚焦"
-                      className="p-1 rounded hover:bg-[var(--color-surface-container)]">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <div className="market-legend">
+              <span><i style={{ background: 'var(--ent-job)' }} />岗位</span>
+              <span title="技能圆点越大，市场需求越高"><i style={{ background: 'var(--ent-skill)' }} />技能</span>
+              <span><i style={{ border: '1px solid var(--accent-green)' }} />涨</span>
+              <span><i style={{ border: '1px solid var(--accent-red)' }} />跌</span>
+            </div>
+            <button onClick={() => {
+              setSelectedId(undefined)
+              setNavOpen(open => open && matchMedia('(min-width: 1024px)').matches)
+              graphRef.current?.fit()
+            }} title="适配视图"><Maximize2 size={15} />全图</button>
           </div>
 
           {/* 左:岗位导航(可收起) */}
-          {navOpen ? (
-            <aside className="absolute left-3 top-3 bottom-3 w-[232px] rounded-xl ent-panel flex flex-col overflow-hidden">
+          {navOpen && (
+            <aside className="market-list rounded-xl ent-panel flex flex-col overflow-hidden">
               <div className="flex items-center justify-between px-3 py-2 border-b shrink-0"
                    style={{ borderColor: 'var(--color-outline-variant)' }}>
-                <span className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>在招岗位</span>
-                <button onClick={() => setNavOpen(false)} title="收起导航"
-                        className="p-1 rounded hover:bg-[var(--color-surface-container)]" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  <PanelLeft className="w-3.5 h-3.5" />
-                </button>
+                <h2 className="text-xs font-medium">在招岗位</h2>
+                <button onClick={() => { setNavOpen(false); openButton.current?.focus() }} title="关闭列表"><X size={17}/></button>
               </div>
               <div className="flex-1 overflow-y-auto">
                 {jobs.map((j) => (
@@ -253,21 +272,20 @@ export default function MarketInsight() {
                 </div>
               </div>
             </aside>
-          ) : (
-            <button onClick={() => setNavOpen(true)} title="展开导航"
-                    className="absolute left-3 top-3 p-2 rounded-xl ent-panel"
-                    style={{ color: 'var(--color-on-surface-variant)' }}>
-              <PanelLeft className="w-4 h-4" />
-            </button>
           )}
 
-          {/* 右:诊断(仅选中时出现) */}
           {selected && (
-            <aside className="absolute right-3 top-3 bottom-3 w-[300px] rounded-xl ent-panel overflow-y-auto px-4 py-4">
+            <aside className="market-detail rounded-xl ent-panel overflow-y-auto px-3 pb-3" key={selected.id}>
+              <div className="market-detail-title">
+                <h3 className="text-sm font-semibold">{selected.label}</h3>
+                <button ref={closeButton} title="关闭详情" onClick={() => {
+                  setSelectedId(undefined)
+                  openButton.current?.focus({ preventScroll: true })
+                }}><X size={17}/></button>
+              </div>
               {selected.type === 'OwnJob' ? (
                 <div className="space-y-4">
                   <div>
-                    <h3 className="text-sm font-semibold" style={{ color: 'var(--color-on-surface)' }}>{selected.label}</h3>
                     <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>
                       候选 {selected.candidate_count ?? 0}
                       {(selected.shortage_skills ?? 0) > 0 && (
@@ -324,7 +342,6 @@ export default function MarketInsight() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <h3 className="text-sm font-semibold" style={{ color: 'var(--color-on-surface)' }}>{selected.label}</h3>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div className="rounded-lg px-2.5 py-2" style={{ background: 'var(--color-surface-container-low)' }}>
                       <div style={{ color: 'var(--color-on-surface-variant)' }}>市场需求</div>
@@ -354,7 +371,7 @@ export default function MarketInsight() {
                   {(selected.supply || 0) === 0 && (selected.demand || 0) >= 10 && (
                     <p className="text-xs flex items-start gap-1.5" style={{ color: 'var(--accent-red)' }}>
                       <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                      零供给:放宽要求、加价,或换成可培养技能
+                      人才池暂未匹配到这项技能，可考虑把它列为入职后培养项。
                     </p>
                   )}
                 </div>
@@ -362,33 +379,19 @@ export default function MarketInsight() {
             </aside>
           )}
 
-          {/* 底:一行结论(无选中)/ 聚焦提示(有选中) */}
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10">
-            {selected ? (
-              <div className="px-3 py-1 rounded-full ent-panel text-xs flex items-center gap-2"
-                   style={{ color: 'var(--color-on-surface-variant)' }}>
-                已聚焦:{selected.label}
-                <button onClick={() => setSelectedId(undefined)} className="p-0.5 rounded hover:bg-[var(--color-surface-container)]" title="退出聚焦">
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ) : (
-              <div className="px-3 py-1 rounded-full ent-panel text-[11px] flex items-center gap-2 tabular-nums"
-                   style={{ color: 'var(--color-on-surface-variant)' }}>
-                <button onClick={() => worstJob && select(worstJob.id)} className="hover:underline">
-                  {aboveMedian}/{eligibleJobs.length} 岗位薪资高于对标中位
-                </button>
-                <span style={{ color: 'var(--color-outline)' }}>·</span>
-                <button onClick={() => tightest[0] && select(tightest[0].id)} className="hover:underline">
-                  最紧技能:{tightest[0]?.label ?? '—'} {tightest[0]?.demand ?? 0}/{tightest[0]?.supply ?? 0}
-                </button>
-                <span style={{ color: 'var(--color-outline)' }}>·</span>
-                <button onClick={() => topRiseSkill && select(topRiseSkill.id)} className="hover:underline">
-                  增长:{topRise?.name ?? '—'} {topRise ? `+${topRise.net}` : ''}
-                </button>
-              </div>
-            )}
-          </div>
+          {!selected && (worstJob || tightest[0] || topRiseSkill) && (
+            <div className="market-highlights">
+              {worstJob && <button onClick={() => select(worstJob.id)} title="查看薪资分位最低的岗位">
+                {aboveMedian}/{eligibleJobs.length} 个岗位薪资达到市场中位
+              </button>}
+              {tightest[0] && <button onClick={() => select(tightest[0].id)}>
+                {tightest[0].label} · 需求 {tightest[0].demand ?? 0} 岗 · 匹配 {tightest[0].supply ?? 0} 人
+              </button>}
+              {topRiseSkill && topRise && <button onClick={() => select(topRiseSkill.id)}>
+                {topRise.name} · 需求净增 {topRise.net}
+              </button>}
+            </div>
+          )}
         </div>
       )}
     </div>

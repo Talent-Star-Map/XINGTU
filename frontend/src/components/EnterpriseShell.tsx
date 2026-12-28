@@ -1,3 +1,5 @@
+import { useHeaderMenus } from './useHeaderMenus'
+import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import { useState, useEffect, lazy, Suspense, type ComponentType } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -37,8 +39,7 @@ interface Props { onLogout: () => void }
 export default function EnterpriseShell({ onLogout }: Props) {
   const [page, setPageState] = useState<Page>('dashboard')
   const [navParams, setNavParams] = useState<EPNavParams>({})
-  const [mobileMenu, setMobileMenu] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
+  const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   // 未读消息数
   const [unreadCount, setUnreadCount] = useState(0)
   const { theme, toggle } = useTheme()
@@ -54,6 +55,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
   // 定时轮询未读消息数
   useEffect(() => {
     const fetchUnread = async () => {
+      if (document.hidden) return
       try {
         const r = await fetch('/api/enterprise/conversations?size=1')
         const d = await r.json()
@@ -65,12 +67,13 @@ export default function EnterpriseShell({ onLogout }: Props) {
     fetchUnread()
     // 读到消息时立即刷新（ChatDialog 广播 xingtu:msg-read），否则红点要等下一轮轮询才消失
     window.addEventListener('xingtu:msg-read', fetchUnread)
+    document.addEventListener('visibilitychange', fetchUnread)
     const interval = setInterval(fetchUnread, 15000) // 15秒轮询
-    return () => { clearInterval(interval); window.removeEventListener('xingtu:msg-read', fetchUnread) }
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', fetchUnread); window.removeEventListener('xingtu:msg-read', fetchUnread) }
   }, [])
 
   return (
-    <div className="ent-theme flex flex-col h-full w-full" style={{ background: 'var(--color-background)' }}>
+    <div className="xt-shell xt-enterprise ent-theme flex flex-col h-full w-full" style={{ background: 'var(--color-background)' }}>
       {/* ── 顶部导航 ── */}
       <header className="shrink-0 border-b z-50" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
         <div className="flex items-center justify-between h-20 px-6 xl:px-14 mx-auto">
@@ -79,11 +82,11 @@ export default function EnterpriseShell({ onLogout }: Props) {
               <BrandLogo />
               <span className="brand-role-badge text-xs px-3 py-0.5 rounded ml-1.5 font-semibold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>企业版</span>
             </div>
-            <nav className="hidden md:flex items-center gap-0.5 xl:gap-1.5">
+            <nav className="hidden xl:flex items-center gap-0.5 xl:gap-1.5">
               {navItems.map(item => {
                 const active = page === item.key
                 return (
-                  <button key={item.key} onClick={() => setPage(item.key)}
+                  <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => setPage(item.key)}
                     className="relative px-2.5 xl:px-4 py-2.5 rounded-md transition-colors flex items-center gap-2 whitespace-nowrap"
                     style={{ color: active ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)' }}
                   >
@@ -111,12 +114,13 @@ export default function EnterpriseShell({ onLogout }: Props) {
           </div>
 
           <div className="flex items-center gap-2">
-            <button onClick={toggle} className="p-3 rounded-md transition-colors hover:bg-[var(--color-surface-container-high)]" style={{ color: 'var(--color-on-surface-variant)' }}>
+            <XiaoguiPet inHeader compact={page === 'market' || page === 'messages'} />
+            <button onClick={toggle} aria-label="切换主题" className="p-3 rounded-md transition-colors hover:bg-[var(--color-surface-container-high)]" style={{ color: 'var(--color-on-surface-variant)' }}>
               {theme === 'dark' ? <Sun className="h-6 w-6" /> : <Moon className="h-6 w-6" />}
             </button>
-            <div className="relative">
-              <button
-                onClick={() => setProfileOpen(!profileOpen)}
+            <div className="relative" data-header-menu="account">
+              <button data-header-menu="account"
+                aria-expanded={profileOpen} aria-label="企业账号菜单" onClick={() => setProfileOpen(!profileOpen)}
                 className="flex items-center gap-2 px-2 py-1 rounded-md transition-colors"
                 style={{ background: profileOpen ? 'var(--color-surface-container-high)' : 'transparent' }}
               >
@@ -132,7 +136,6 @@ export default function EnterpriseShell({ onLogout }: Props) {
                     transition={{ duration: 0.15 }}
                     className="absolute right-0 top-full mt-1.5 w-56 rounded-lg border py-2 z-50"
                     style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
-                    onMouseLeave={() => setProfileOpen(false)}
                   >
                     <button
                       onClick={() => { setPage('company'); setProfileOpen(false) }}
@@ -153,23 +156,19 @@ export default function EnterpriseShell({ onLogout }: Props) {
                 )}
               </AnimatePresence>
             </div>
-            <button className="md:hidden p-2" onClick={() => setMobileMenu(!mobileMenu)} style={{ color: 'var(--color-on-surface-variant)' }}>
+            <button data-header-menu="navigation" aria-label="菜单" aria-expanded={mobileMenu} className="xl:hidden p-2" onClick={() => setMobileMenu(!mobileMenu)} style={{ color: 'var(--color-on-surface-variant)' }}>
               {mobileMenu ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
             </button>
           </div>
         </div>
 
-        <AnimatePresence>
-          {mobileMenu && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-              className="md:hidden border-t overflow-hidden" style={{ borderColor: 'var(--color-outline-variant)' }}
-            >
-              <div className="px-8 py-4 flex flex-wrap gap-2">
+        {mobileMenu && (
+            <nav data-header-menu="navigation" aria-label="企业移动导航" className="xt-mobile-menu xl:hidden border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
+              <div className="px-4 py-2 flex flex-col gap-1">
                 {navItems.map(item => {
                   const active = page === item.key
                   return (
-                    <button key={item.key} onClick={() => { setPage(item.key); setMobileMenu(false) }}
+                    <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => { setPage(item.key); setMobileMenu(false) }}
                       className="flex items-center gap-2 px-4 py-2.5 rounded-md text-base font-medium"
                       style={{
                         background: active ? 'var(--color-surface-container-high)' : 'transparent',
@@ -187,16 +186,15 @@ export default function EnterpriseShell({ onLogout }: Props) {
                   )
                 })}
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </nav>
+        )}
       </header>
 
       {/* ── 主内容区 ── */}
       <main className="flex-1 overflow-y-auto">
         <EPNav.Provider value={{ setPage, page, params: navParams }}>
           <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
-            <PageComp />
+            <div key={page} className="xt-screen h-full"><PageComp /></div>
           </Suspense>
         </EPNav.Provider>
       </main>

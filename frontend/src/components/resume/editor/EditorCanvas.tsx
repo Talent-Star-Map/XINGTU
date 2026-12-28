@@ -15,6 +15,7 @@ import { SECTION_LABELS } from './icons'
 
 interface Callbacks {
   onUpdateContent: (sectionId: string, content: any) => void
+  onRestore: (id: string) => void
   onRenameSection: (sectionId: string, title: string) => void
   onDeleteSection: (sectionId: string) => void
   onMoveSection: (sectionId: string, direction: 'up' | 'down') => void
@@ -41,11 +42,11 @@ export function EditorCanvas({
   const sorted = [...resumeSections].sort((a, b) => a.sort_order - b.sort_order)
 
   return (
-    <main className="flex-1 overflow-y-auto" style={{ background: 'var(--color-background)' }}>
+    <main className="editor-fields flex-1 overflow-y-auto" style={{ background: 'var(--color-background)' }}>
       <div className="max-w-3xl mx-auto px-6 py-6 space-y-4">
         {sorted.length === 0 && (
           <div className="text-center py-20 text-zinc-400">
-            暂无模块,点击左侧"添加模块"开始构建简历
+            在「模块」中选择要添加的内容
           </div>
         )}
         {sorted.map((section, idx) => {
@@ -53,6 +54,7 @@ export function EditorCanvas({
           return (
             <SectionCard
               key={section.id}
+              sectionId={String(section.id)}
               sectionType={secType}
               title={section.title || SECTION_LABELS[secType] || secType}
               isSelected={selectedSectionId === String(section.id)}
@@ -66,10 +68,16 @@ export function EditorCanvas({
                 }
               }}
               optimizing={optimizingId === String(section.id)}
-              onAIOptimize={secType === 'personal_info' || secType === 'qr_codes'
-                ? undefined  // 这两类暂不接 AI 优化
-                : () => callbacks.onAIOptimize(section)}
+              onAIOptimize={['summary', 'work_experience', 'projects'].includes(secType)
+                ? () => callbacks.onAIOptimize(section) : undefined}
+              aiBusy={optimizingId !== null}
+              moveUp={idx > 0 ? () => callbacks.onMoveSection(String(section.id), 'up') : undefined}
+              moveDown={idx < sorted.length - 1 ? () => callbacks.onMoveSection(String(section.id), 'down') : undefined}
             >
+              {(section.visible === false || section.visible === 0) && <div className="editor-notice">
+                此模块已隐藏，分享与导出时不显示。
+                <button onClick={() => callbacks.onRestore(String(section.id))}>恢复显示</button>
+              </div>}
               {renderForm(secType, section.content || {}, (c) => callbacks.onUpdateContent(String(section.id), c))}
             </SectionCard>
           )

@@ -21,7 +21,7 @@ export function ClassicTemplate({ resume }: { resume: Resume }) {
   const pi = (personalInfo?.content || {}) as PersonalInfoContent;
 
   return (
-    <div className="mx-auto max-w-[210mm] bg-white shadow-lg" style={{ fontFamily: 'Inter, sans-serif' }}>
+    <div className="mx-auto max-w-[210mm] bg-white text-zinc-900 p-6 break-words" style={{ fontFamily: 'Inter, sans-serif' }}>
       {/* Header */}
       <div className="mb-6 border-b-2 border-zinc-800 pb-4">
         <div className="flex items-center justify-center gap-4">
@@ -29,7 +29,7 @@ export function ClassicTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={64} className="shrink-0" />
           )}
           <div className="text-center">
-            <h1 className="text-2xl font-bold text-zinc-900">{pi.fullName || 'Your Name'}</h1>
+            {pi.fullName && <h1 className="text-2xl font-bold text-zinc-900">{pi.fullName}</h1>}
             {pi.jobTitle && <p className="mt-1 text-lg text-zinc-600">{pi.jobTitle}</p>}
           </div>
         </div>
@@ -47,6 +47,8 @@ export function ClassicTemplate({ resume }: { resume: Resume }) {
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
           {pi.website && <span>{pi.website}</span>}
+          {pi.github && <span>{pi.github}</span>}
+          {pi.linkedin && <span>{pi.linkedin}</span>}
         </div>
       </div>
 
@@ -85,7 +87,7 @@ function SectionContent({ section, lang }: { section: any; lang?: string }) {
                 {item.company && <span className="text-sm text-zinc-600"> at {item.company}</span>}
                 {item.location && <span className="text-sm text-zinc-400"> , {item.location}</span>}
               </div>
-              <span className="text-xs text-zinc-400">{item.startDate} - {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="text-xs text-zinc-400">{[item.startDate, item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')].filter(Boolean).join(' – ')}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -116,7 +118,7 @@ function SectionContent({ section, lang }: { section: any; lang?: string }) {
                 {item.institution && <span className="text-sm text-zinc-600"> - {item.institution}</span>}
                 {item.location && <span className="text-sm text-zinc-400"> , {item.location}</span>}
               </div>
-              <span className="text-xs text-zinc-400">{item.startDate} - {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs text-zinc-400">{[item.startDate, item.endDate].filter(Boolean).join(' – ')}</span>
             </div>
             {item.gpa && <p className="text-sm text-zinc-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -156,10 +158,11 @@ function SectionContent({ section, lang }: { section: any; lang?: string }) {
               <span className="font-semibold text-zinc-800 text-sm">{item.name}</span>
               {item.startDate && (
                 <span className="text-xs text-zinc-400">
-                  {item.startDate} - {item.endDate || (lang === 'zh' ? '至今' : 'Present')}
+                  {[item.startDate, item.endDate].filter(Boolean).join(' – ')}
                 </span>
               )}
             </div>
+            {item.url && /^https?:\/\//i.test(item.url) && <a className="text-xs text-zinc-600 break-all underline" rel="noreferrer" href={item.url}>{item.url}</a>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <p className="mt-0.5 text-xs text-zinc-400">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>

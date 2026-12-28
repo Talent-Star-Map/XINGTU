@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
-import { Share2, X, Copy, Loader2, Eye, ShieldOff, Link2, Clock } from 'lucide-react'
-
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Check, X, Copy, RotateCw, ShieldOff } from 'lucide-react'
+import './compose.css'
 
 interface ShareInfo {
   exists: boolean
@@ -9,194 +8,145 @@ interface ShareInfo {
   token?: string
   visit_count?: number
   expire_at?: string
-  created_at?: string
 }
 
 interface Props {
   resumeId: number
   resumeTitle: string
   onClose: () => void
-  onToast: (msg: string) => void
 }
 
-const EXPIRE_OPTIONS = [
-  { value: 0, label: '永久有效' },
-  { value: 7, label: '7 天' },
-  { value: 30, label: '30 天' },
-]
+const days = [7, 30, 0]
 
-export default function ShareResumeDialog({ resumeId, resumeTitle, onClose, onToast }: Props) {
-  const [info, setInfo] = useState<ShareInfo | null>(null)
+export default function ShareResumeDialog({ resumeId, resumeTitle, onClose }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const linkField = useRef<HTMLInputElement>(null)
+  const [info, setInfo] = useState<ShareInfo>()
+  const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [expireDays, setExpireDays] = useState(0)
+  const [confirm, setConfirm] = useState(false)
+  const [expireDays, setExpireDays] = useState(7)
+  const [attempt, retry] = useState(0)
+  const link = info?.token ? window.location.origin + '/share/' + info.token : ''
 
-  const load = useCallback(async () => {
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+
+  useEffect(() => {
+    const request = new AbortController()
+    let active = true
+    const timeout = setTimeout(() => request.abort(), 12000)
     setLoading(true)
-    try {
-      const r = await fetch(`/api/resume-center/share-info/${resumeId}`)
-      const d = await r.json()
-      if (d.success) setInfo(d.data)
-    } catch {
-      onToast('分享状态读取失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [resumeId, onToast])
+    setInfo(undefined)
+    setMessage('')
+    setConfirm(false)
+    fetch('/api/resume-center/share-info/' + resumeId, { signal: request.signal, cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => {
+        if (!d.success || !d.data) throw new Error()
+        if (active) setInfo(d.data)
+      })
+      .catch(() => { if (active) setMessage('暂时无法读取分享状态。请重新检查后再操作。') })
+      .finally(() => { clearTimeout(timeout); if (active) setLoading(false) })
+    return () => { active = false; clearTimeout(timeout); request.abort() }
+  }, [resumeId, attempt])
 
-  useEffect(() => { load() }, [load])
-
-  const create = async () => {
+  async function change(method: 'POST' | 'DELETE') {
+    if (!info || busy) return
     setBusy(true)
+    setMessage('')
+    const request = new AbortController()
+    const timeout = setTimeout(() => request.abort(), 15000)
     try {
-      const r = await fetch(`/api/resume-center/share/${resumeId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expire_days: expireDays }),
+      const r = await fetch('/api/resume-center/share/' + resumeId, {
+        method, signal: request.signal,
+        ...(method === 'POST' ? {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expire_days: expireDays }),
+        } : {}),
       })
       const d = await r.json()
-      if (!d.success) { onToast(d.error?.message || '生成失败'); return }
-      await load()
-      onToast(d.data.reused ? '已复用现有链接' : '分享链接已生成')
+      if (!d.success) throw new Error()
+      if (method === 'POST') {
+        setInfo({ ...d.data, exists: true })
+        setMessage(d.data.reused ? '已有可用的分享链接。' : '链接已生成。复制后可自行发送。')
+      } else {
+        setInfo({ exists: false })
+        setMessage('分享已撤销，原链接已失效。')
+      }
     } catch {
-      onToast('网络错误')
+      // The server may already have committed the change. Check before offering another write.
+      setInfo(undefined)
+      setMessage('未能确认操作结果，请重新检查链接状态。')
     } finally {
+      clearTimeout(timeout)
       setBusy(false)
+      setConfirm(false)
     }
   }
 
-  const revoke = async () => {
-    if (!confirm('撤销后原链接立即失效，确定吗？')) return
-    setBusy(true)
-    try {
-      const r = await fetch(`/api/resume-center/share/${resumeId}`, { method: 'DELETE' })
-      const d = await r.json()
-      if (!d.success) { onToast(d.error?.message || '撤销失败'); return }
-      setInfo({ exists: false })
-      onToast('分享已撤销')
-    } catch {
-      onToast('网络错误')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const link = info?.token ? `${window.location.origin}/share/${info.token}` : ''
-
-  const copy = async () => {
+  async function copy() {
     try {
       await navigator.clipboard.writeText(link)
-      onToast('链接已复制')
+      setMessage('已复制链接。')
     } catch {
-      onToast('复制失败，请手动选中复制')
+      linkField.current?.select()
+      setMessage('请手动复制已选中的链接。')
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }}
-      onClick={onClose}>
-      <motion.div initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden"
-        style={{ background: 'var(--color-surface-container-lowest)' }}
-        onClick={e => e.stopPropagation()}>
+  function dismiss() {
+    if (busy) return
+    if (confirm) setConfirm(false)
+    else onClose()
+  }
 
-        <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: 'var(--color-outline-variant)' }}>
-          <div>
-            <h3 className="text-base font-semibold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-              <Share2 className="h-4 w-4" style={{ color: 'var(--accent-blue)' }} /> 分享简历
-            </h3>
-            <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--color-on-surface-variant)' }}>{resumeTitle}</p>
-          </div>
-          <button onClick={onClose} style={{ color: 'var(--color-on-surface-variant)' }}><X className="h-4 w-4" /></button>
+  return <dialog ref={dialog} className="resume-compose resume-share" aria-labelledby="share-title"
+    onCancel={e => { e.preventDefault(); dismiss() }}
+    onClick={e => { if (e.target === e.currentTarget) dismiss() }}>
+    <div>
+      <header>
+        <div className="min-w-0">
+          <h2 id="share-title">{confirm ? '撤销这份简历的分享？' : '分享简历'}</h2>
+          <p className="truncate">{resumeTitle}</p>
         </div>
-
-        <div className="px-6 py-5">
-          {loading ? (
-            <div className="flex items-center justify-center py-8 gap-2 text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>
-              <Loader2 className="h-4 w-4 animate-spin" /> 读取分享状态…
-            </div>
-          ) : info?.exists ? (
-            <>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
-                  <input readOnly value={link}
-                    className="w-full h-10 pl-9 pr-3 rounded-xl text-xs border outline-none"
-                    style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
-                </div>
-                <button onClick={copy} className="h-10 px-4 rounded-xl text-sm font-medium flex items-center gap-1.5"
-                  style={{ background: 'var(--accent-blue)', color: '#fff' }}>
-                  <Copy className="h-4 w-4" /> 复制
-                </button>
+        <button disabled={busy} aria-label="关闭" onClick={onClose}><X size={18}/></button>
+      </header>
+      <div className="compose-body" aria-busy={loading || busy}>
+        {loading ? <p role="status">正在检查分享状态…</p> : !info ? null : confirm
+          ? <p>原链接将立即失效，再次分享需要发送新链接。已经下载的副本无法收回。</p>
+          : <>
+            <p>拿到链接的人无需登录，即可查看简历中所有可见内容，包括联系方式。之后保存的修改也会同步到这个链接。</p>
+            {info.exists ? <>
+              <div className="share-url">
+                <input ref={linkField} aria-label="简历链接" readOnly value={link} onFocus={e => e.target.select()}/>
+                <button onClick={copy}><Copy size={16}/>复制</button>
               </div>
-
-              <div className="mt-4 grid grid-cols-2 gap-3">
-                <div className="rounded-xl p-3" style={{ background: 'var(--color-surface-container)' }}>
-                  <p className="text-[11px] flex items-center gap-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    <Eye className="h-3 w-3" /> 访问次数
-                  </p>
-                  <p className="text-xl font-bold tabular-nums mt-0.5" style={{ color: 'var(--color-on-surface)' }}>
-                    {info.visit_count || 0}
-                  </p>
-                </div>
-                <div className="rounded-xl p-3" style={{ background: 'var(--color-surface-container)' }}>
-                  <p className="text-[11px] flex items-center gap-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    <Clock className="h-3 w-3" /> 有效期
-                  </p>
-                  <p className="text-sm font-semibold mt-1" style={{ color: 'var(--color-on-surface)' }}>
-                    {info.expire_at || '永久有效'}
-                  </p>
-                </div>
+              <small>{info.expire_at ? '有效至 ' + info.expire_at + '（北京时间）' : '永久有效'} · 已访问 {info.visit_count || 0} 次</small>
+            </> : <fieldset disabled={busy}>
+              <legend>{info.expired ? '原链接已过期。请选择新链接的有效期' : '链接有效期'}</legend>
+              <div className="compose-skills">
+                {days.map(n => <button key={n} aria-pressed={expireDays === n}
+                  onClick={() => setExpireDays(n)}>{expireDays === n && <Check size={14}/>}{n ? n + ' 天' : '永久'}</button>)}
               </div>
-
-              <p className="mt-3 text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-                拿到链接的人无需登录即可查看这份简历，分享记录会统计访问次数。
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="text-sm mb-3" style={{ color: 'var(--color-on-surface)' }}>选择链接有效期</p>
-              <div className="flex gap-2">
-                {EXPIRE_OPTIONS.map(o => (
-                  <button key={o.value} onClick={() => setExpireDays(o.value)}
-                    className="h-9 px-4 rounded-lg text-sm border transition-colors"
-                    style={{
-                      borderColor: expireDays === o.value ? 'var(--accent-blue)' : 'var(--color-outline-variant)',
-                      background: expireDays === o.value ? 'var(--accent-blue-dim, #dbeafe)' : 'transparent',
-                      color: expireDays === o.value ? 'var(--accent-blue)' : 'var(--color-on-surface-variant)',
-                    }}>
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-3 text-[11px] leading-relaxed" style={{ color: 'var(--color-on-surface-variant)' }}>
-                生成后可以随时撤销；同一份简历再次分享会复用已有链接，不会重复生成。
-              </p>
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between px-6 py-3 border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-          {info?.exists ? (
-            <button onClick={revoke} disabled={busy}
-              className="text-xs flex items-center gap-1 disabled:opacity-50"
-              style={{ color: 'var(--accent-red, #ef4444)' }}>
-              <ShieldOff className="h-3.5 w-3.5" /> 撤销分享
-            </button>
-          ) : <span />}
-          <div className="flex items-center gap-2">
-            <button onClick={onClose} className="h-9 px-4 rounded-lg text-sm border"
-              style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>关闭</button>
-            {!info?.exists && (
-              <button onClick={create} disabled={busy}
-                className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
-                style={{ background: 'var(--accent-blue)', color: '#fff' }}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />} 生成链接
-              </button>
-            )}
-          </div>
-        </div>
-      </motion.div>
+              <small>可随时撤销分享。撤销不会删除已下载的副本。</small>
+            </fieldset>}
+          </>}
+        {message && <p role={info ? 'status' : 'alert'}>{message}</p>}
+      </div>
+      {!loading && <footer><div>
+        {info?.exists && !confirm
+          ? <button className="muted" onClick={() => { setMessage(''); setConfirm(true) }}><ShieldOff size={16}/>撤销分享</button>
+          : <button className="muted" onClick={dismiss} disabled={busy}>取消</button>}
+        {!info ? <button onClick={() => retry(n => n + 1)}><RotateCw size={16}/>重新检查</button>
+          : confirm ? <button className="danger" disabled={busy} onClick={() => change('DELETE')}>{busy ? '正在撤销…' : '确认撤销'}</button>
+          : info.exists ? <button onClick={onClose}>完成</button>
+          : <button disabled={busy} onClick={() => change('POST')}>{busy ? '正在生成…' : '生成链接'}</button>}
+      </div></footer>}
     </div>
-  )
+  </dialog>
 }

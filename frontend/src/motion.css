@@ -1,0 +1,81 @@
+/* One timing vocabulary. Keep moving layers out of the resting layout. */
+:root {
+  --xt-press: 80ms;
+  --xt-brief: 140ms;
+  --xt-enter: 190ms;
+  --xt-ease: cubic-bezier(.2,0,0,1);
+  --xt-exit: cubic-bezier(.4,0,1,1);
+}
+@keyframes xt-in {from {opacity:0; transform:translateY(4px);} to {opacity:1;transform:none;}}
+@keyframes xt-fade {from {opacity:0;} to {opacity:1;}}
+@keyframes xt-check {from {opacity:.2; transform:scale(.9);} to {opacity:1; transform:none;}}
+@media screen and (prefers-reduced-motion:no-preference) {
+  .xt-stat {display:inline-block;animation:xt-fade var(--xt-brief) var(--xt-ease);}
+  .xt-screen:not([hidden]) {animation:xt-fade var(--xt-brief) var(--xt-ease);}
+  dialog[open], .xt-mobile-menu, .editor-export ul, .editor-health > div, .editor-notice {
+    animation:xt-in var(--xt-enter) var(--xt-ease);
+  }
+  dialog[open]::backdrop {animation:xt-fade var(--xt-brief) var(--xt-ease);}
+  .save-state[data-state=saved] svg, .compose-skills [aria-pressed=true] svg {animation:xt-check var(--xt-brief) var(--xt-ease);}
+  :where(button, a, input, textarea, select, summary) {
+    transition:color var(--xt-brief) var(--xt-ease), background-color var(--xt-brief) var(--xt-ease),
+      border-color var(--xt-brief) var(--xt-ease), opacity var(--xt-brief) var(--xt-ease);
+  }
+  :where(button:not(:disabled), summary):active:not([aria-grabbed=true],.is-dragging,.xiaogui-character) {
+    opacity:.76; transition-duration:var(--xt-press);
+  }
+  .transition-all {transition-property:color,background-color,border-color,box-shadow,opacity,transform,fill,stroke;}
+  :is(.transition-all,.transition-colors,.transition-opacity,.transition-shadow,.transition-transform,.transition) {
+    transition-duration:var(--xt-brief); transition-timing-function:var(--xt-ease);
+  }
+}
+:where(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline:2px solid var(--color-primary); outline-offset:2px;
+}
+.xt-measure {transform-origin:left;transition:transform var(--xt-enter) var(--xt-ease);}
+@media (max-width:460px) {
+  .xt-metrics {gap:.6rem;}
+  .xt-metrics > button {padding:.75rem;min-width:0;}
+  .xt-metrics .text-3xl {font-size:clamp(1.2rem,6.5vw,1.75rem) !important;}
+}
+.xt-shell > header {position:relative;}
+.xt-mobile-menu {
+  position:absolute; inset:100% 0 auto; max-height:calc(100dvh - 4rem); overflow:auto;
+  overscroll-behavior:contain; background:var(--color-surface); z-index:10; box-shadow:0 12px 24px rgb(0 15 45 / 9%);
+}
+.xt-enterprise .xt-mobile-menu {max-height:calc(100dvh - 5rem);}
+.xt-admin .xt-mobile-menu {top:4rem;}
+@media (max-width:600px) {
+  .xt-shell > header > div:first-child {padding-inline:.68rem;gap:.4rem;height:3.7rem;}
+  .xt-shell > header > div:first-child > div {gap:.14rem;}
+  .xt-shell > header > div:first-child button:not(.xiaogui-pet *) {padding:.55rem;}
+  .xt-admin .xt-mobile-menu {top:3.7rem;}
+  .xt-shell .brand-role-badge {display:none;}
+}
+.xt-inbox {max-height:calc(100dvh - 5rem);max-width:calc(100vw - 13rem);}
+.xt-resize::after {content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(45deg,transparent 0 3px,currentColor 3px 4px);clip-path:polygon(0 20%,80% 100%,0 100%);opacity:.45;}
+.xt-chat-dialog {
+  margin:auto; width:min(36rem,calc(100vw - 1.5rem));height:min(600px,calc(100dvh - 2rem));
+  padding:0;max-width:none;max-height:none;overflow:hidden; color:var(--color-on-surface);
+  border-color:var(--color-outline-variant);background:var(--color-surface);
+}
+.xt-chat-dialog::backdrop {background:rgb(9 15 34 / .42);}
+@media (max-width:640px) {
+  .xt-inbox {position:fixed; inset:4.3rem .6rem auto; margin:0; width:auto !important; max-width:none;}
+  .xt-resize {display:none;}
+  .xt-chat-dialog > div > div {padding:.8rem;}
+}
+@media (prefers-reduced-motion:reduce), print {
+  :root {--xt-brief:0s;--xt-press:0s;--xt-enter:0s;}
+  *, *::before, *::after, dialog::backdrop {
+    scroll-behavior:auto !important;
+    animation-delay:0s !important;
+    animation-duration:.001ms !important;
+    animation-iteration-count:1 !important;
+    transition-delay:0s !important;
+    transition-duration:0s !important;
+  }
+  :is([class*="hover:scale-"],[class*="hover:-translate-"],[class*="active:scale-"]) {
+    --tw-scale-x:1 !important;--tw-scale-y:1 !important;--tw-translate-y:0 !important;
+  }
+}

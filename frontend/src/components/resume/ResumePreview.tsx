@@ -18,8 +18,8 @@ class PreviewErrorBoundary extends Component<{ children: ReactNode }, { hasError
   render() {
     if (this.state.hasError) {
       return (
-        <div className="p-4 text-center text-sm text-red-500">
-          简历预览渲染失败：{this.state.error}
+        <div role="alert" className="resume-load-error p-4 text-center text-sm text-red-500">
+          此模板暂时无法预览。请换一个模板，已填内容会保留。
         </div>
       )
     }
@@ -45,11 +45,11 @@ export function adaptResume(data: any): Resume {
     },
     isDefault: false,
     language: data.language || 'zh',
-    sections: (data.sections || []).map((s: any) => ({
+    sections: (data.sections || []).filter((s: any) => s.visible !== 0 && s.visible !== false).map((s: any) => ({
       id: String(s.id ?? ''),
-      type: s.section_type,
+      type: s.section_type || s.type,
       title: s.title,
-      visible: s.visible !== 0,
+      visible: s.visible !== 0 && s.visible !== false,
       content: s.content || {},
     })),
     createdAt: data.created_at ? new Date(data.created_at) : new Date(),
@@ -116,11 +116,11 @@ function ResumePreviewImpl({ resume, scale = 1, className = '' }: ResumePreviewP
 
   // sections 适配 — useMemo 缓存,避免每次 render 都新建对象
   const adaptedSections = useMemo(() =>
-    (resume?.sections || []).map((s: any) => ({
+    (resume?.sections || []).filter((s: any) => s.visible !== false && s.visible !== 0).map((s: any) => ({
       id: String(s.id ?? ''),
-      type: s.section_type,
+      type: s.section_type || s.type,
       title: s.title,
-      visible: s.visible !== 0,
+      visible: s.visible !== 0 && s.visible !== false,
       content: s.content || {},
     })), [resume?.sections])
 
@@ -143,7 +143,7 @@ function ResumePreviewImpl({ resume, scale = 1, className = '' }: ResumePreviewP
   }), [resume?.id, resume?.user_id, resume?.title, resume?.template_key, language, adaptedSections, avatarStyle])
 
   return (
-    <PreviewErrorBoundary>
+    <PreviewErrorBoundary key={adapted.template}>
       <div
         className={`mx-auto bg-white shadow-lg ${className}`}
         style={{

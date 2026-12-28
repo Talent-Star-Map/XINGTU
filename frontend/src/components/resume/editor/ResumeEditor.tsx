@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { JSNav } from '../../../lib/NavContext'
+import { useResumeDraft } from './useResumeDraft'
+import './editor.css'
 import { EditorToolbar } from './EditorToolbar'
 import { EditorSidebar } from './EditorSidebar'
 import { EditorCanvas } from './EditorCanvas'
@@ -13,122 +16,105 @@ type ResumeItem = EditorResume
 
 interface Props {
   resume: ResumeItem
+  notice?: string
+  onDismiss?: () => void
   templates: { id: number; name: string; template_key: string; category: string; thumbnail: string }[]
   onBack: () => void
   onSave: (r: ResumeItem) => Promise<void>  // 父组件传,触发后端 PUT
-  onShare: () => void
+  onShare: (draft: ResumeItem) => void
   onPlaceholder: (key: string) => void
   onExport?: (format: 'pdf' | 'html' | 'docx' | 'txt' | 'json', fitOnePage: boolean) => void
   exporting?: boolean
 }
 
 
-const AUTOSAVE_DEBOUNCE_MS = 800
-const UNDO_STACK_MAX = 50
+export default function ResumeEditor({ resume: initial, notice, onDismiss, templates, onBack, onSave, onShare, onPlaceholder, onExport, exporting }: Props) {
+  const { resume, latest, state, edit, flush, undo, redo, undoCount, redoCount } = useResumeDraft(initial, onSave)
+  const { beforeLeave } = JSNav.use()
+  const [panel, setPanel] = useState<'modules' | 'edit' | 'preview'>('edit')
+  const root = useRef<HTMLDivElement>(null)
+  const acting = useRef(false)
+  const [waiting, setWaiting] = useState(false)
+  const [proposal, propose] = useState<{ section: ResumeSection; content: any } | null>(null)
 
-// ──────────────── 主组件 ────────────────
-export default function ResumeEditor({ resume: initial, templates, onBack, onSave, onShare, onPlaceholder, onExport, exporting }: Props) {
-  const [resume, setResume] = useState<ResumeItem>(initial)
+  useEffect(() => {
+    if (!beforeLeave) return
+    beforeLeave.current = flush
+    return () => { if (beforeLeave.current === flush) beforeLeave.current = null }
+  }, [beforeLeave, flush])
+
+  const afterSave = async (action: () => void) => {
+    if (acting.current) return
+    acting.current = true
+    setWaiting(true)
+    try {
+      if (await flush() && root.current) action()
+    } finally {
+      acting.current = false
+      setWaiting(false)
+    }
+  }
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(
     initial.sections[0] ? String(initial.sections[0].id) : null
   )
-  const [previewZoom, setPreviewZoom] = useState(0.8)
-  const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saving' | 'saved'>('saved')
+  const [previewZoom, setPreviewZoom] = useState(0)
   const [optimizingId, setOptimizingId] = useState<string | null>(null)
   const [analyzeOpen, setAnalyzeOpen] = useState(false)
 
-  // 健康度纯前端算，每次内容变化即时更新；分析弹窗要读库里的已保存内容，
-  // 所以点「匹配分析」前先强制保存一次，避免刚改完 800ms 内分析的是旧版本。
-  const health = useMemo(() => computeResumeHealth(resume.sections as any), [resume.sections])
-  const hasSkills = useMemo(() => collectResumeSkills(resume.sections as any).length > 0, [resume.sections])
-
-  // 撤销/重做栈 — 存的是 sections 数组的深拷贝(只对 sections 变化做记录)
-  const undoStackRef = useRef<string[]>([])
-  const redoStackRef = useRef<string[]>([])
-
-  // 自动保存定时器
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // 当 initial 变化(例如切换到另一份简历)→ 重置所有状态
-  useEffect(() => {
-    setResume(initial)
-    setSelectedSectionId(initial.sections[0] ? String(initial.sections[0].id) : null)
-    undoStackRef.current = []
-    redoStackRef.current = []
-    setAutoSaveState('saved')
-  }, [initial.id])  // eslint-disable-line react-hooks/exhaustive-deps
+  const health = useMemo(() => computeResumeHealth(resume.sections), [resume.sections])
+  const hasSkills = useMemo(() => collectResumeSkills(resume.sections).length > 0, [resume.sections])
 
   const existingTypes = useMemo(
     () => new Set(resume.sections.map(s => (s as any).type || (s as any).section_type).filter(Boolean)),
     [resume.sections]
   )
 
-  // ── 推送撤销快照 ──
-  const pushUndo = useCallback(() => {
-    const snap = JSON.stringify(resume.sections)
-    const stack = undoStackRef.current
-    if (stack[stack.length - 1] === snap) return  // 没变化不入栈
-    stack.push(snap)
-    if (stack.length > UNDO_STACK_MAX) stack.shift()
-    redoStackRef.current = []  // 新操作清空 redo
-  }, [resume.sections])
-
-  // ── 调度自动保存 ──
-  const scheduleAutoSave = useCallback(() => {
-    setAutoSaveState('idle')
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = setTimeout(async () => {
-      setAutoSaveState('saving')
-      try {
-        await onSave(resume)
-        setAutoSaveState('saved')
-      } catch (e) {
-        setAutoSaveState('idle')
-      }
-    }, AUTOSAVE_DEBOUNCE_MS)
-  }, [resume, onSave])
+  const focusSection = (id: string, field?: string) => {
+    setSelectedSectionId(id)
+    setPanel('edit')
+    requestAnimationFrame(() => {
+      const card = root.current?.querySelector<HTMLElement>('[data-section-id="' + CSS.escape(id) + '"]')
+      const input = field && card?.querySelector<HTMLElement>('[id$="' + CSS.escape(field) + '"]')
+      if (input) input.focus({ preventScroll: true })
+      else card?.focus({ preventScroll: true })
+      card?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    })
+  }
 
   // ── 修改 section 内容 ──
   const updateSectionContent = useCallback((sectionId: string, content: any) => {
-    pushUndo()
-    setResume(prev => ({
+    edit(prev => ({
       ...prev,
       sections: prev.sections.map(s =>
         String(s.id) === sectionId ? { ...s, content } : s
       ),
     }))
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
+  }, [edit])
 
   // ── 重命名 section ──
   const renameSection = useCallback((sectionId: string, title: string) => {
-    pushUndo()
-    setResume(prev => ({
+    edit(prev => ({
       ...prev,
       sections: prev.sections.map(s =>
         String(s.id) === sectionId ? { ...s, title } : s
       ),
     }))
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
+  }, [edit])
 
   // ── 删除 section ──
   const deleteSection = useCallback((sectionId: string) => {
-    pushUndo()
-    setResume(prev => ({
+    edit(prev => ({
       ...prev,
       sections: prev.sections
         .filter(s => String(s.id) !== sectionId)
         // 重新排序
         .map((s, i) => ({ ...s, sort_order: i })),
     }))
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
+  }, [edit])
 
   // ── 移动 section(↑↓ 按钮) ──
   const moveSection = useCallback((sectionId: string, dir: 'up' | 'down') => {
-    pushUndo()
-    setResume(prev => {
+    edit(prev => {
       const sorted = [...prev.sections].sort((a, b) => a.sort_order - b.sort_order)
       const idx = sorted.findIndex(s => String(s.id) === sectionId)
       const target = dir === 'up' ? idx - 1 : idx + 1
@@ -139,13 +125,11 @@ export default function ResumeEditor({ resume: initial, templates, onBack, onSav
         sections: sorted.map((s, i) => ({ ...s, sort_order: i })),
       }
     })
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
+  }, [edit])
 
   // ── 拖拽重排序:把 fromId 移动到目标索引位置 ──
   const reorderSection = useCallback((fromId: string, toIndex: number) => {
-    pushUndo()
-    setResume(prev => {
+    edit(prev => {
       const sorted = [...prev.sections].sort((a, b) => a.sort_order - b.sort_order)
       const fromIdx = sorted.findIndex(s => String(s.id) === fromId)
       if (fromIdx < 0) return prev
@@ -158,71 +142,21 @@ export default function ResumeEditor({ resume: initial, templates, onBack, onSav
         sections: sorted.map((s, i) => ({ ...s, sort_order: i })),
       }
     })
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
+  }, [edit])
 
-  // ── 添加 section ──
-  const addSection = useCallback((sectionType: string) => {
-    pushUndo()
-    setResume(prev => {
-      const newSection: ResumeSection = {
-        id: String(Date.now()),  // 本地临时 id,后端保存时会替换
-        resumeId: String(prev.id),
-        type: sectionType,
+  const addSection = (sectionType: string, field?: string) => {
+    const id = crypto.randomUUID()
+    edit(prev => ({
+      ...prev,
+      sections: [...prev.sections, {
+        id, section_type: sectionType,
         title: SECTION_LABELS[sectionType] || sectionType,
-        sortOrder: prev.sections.length,
-        visible: true,
-        content: DEFAULT_SECTION_CONTENT[sectionType] || {},
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as any
-      return { ...prev, sections: [...prev.sections, newSection] }
-    })
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
-
-  // ── 修改简历标题 ──
-  const updateTitle = useCallback((title: string) => {
-    pushUndo()
-    setResume(prev => ({ ...prev, title }))
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
-
-  // ── 修改模板 ──
-  const updateTemplate = useCallback((template_key: string) => {
-    pushUndo()
-    setResume(prev => ({ ...prev, template_key }))
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
-
-  // ── 修改语言 ──
-  const updateLanguage = useCallback((language: string) => {
-    pushUndo()
-    setResume(prev => ({ ...prev, language }))
-    scheduleAutoSave()
-  }, [pushUndo, scheduleAutoSave])
-
-  // ── 撤销 ──
-  const undo = useCallback(() => {
-    const stack = undoStackRef.current
-    if (stack.length === 0) return
-    const cur = JSON.stringify(resume.sections)
-    const prev = stack.pop()!
-    redoStackRef.current.push(cur)
-    setResume(r => ({ ...r, sections: JSON.parse(prev) }))
-    scheduleAutoSave()
-  }, [resume.sections, scheduleAutoSave])
-
-  // ── 重做 ──
-  const redo = useCallback(() => {
-    const stack = redoStackRef.current
-    if (stack.length === 0) return
-    const cur = JSON.stringify(resume.sections)
-    const next = stack.pop()!
-    undoStackRef.current.push(cur)
-    setResume(r => ({ ...r, sections: JSON.parse(next) }))
-    scheduleAutoSave()
-  }, [resume.sections, scheduleAutoSave])
+        sort_order: prev.sections.length, visible: 1,
+        content: structuredClone(DEFAULT_SECTION_CONTENT[sectionType] || {}),
+      }],
+    }))
+    focusSection(id, field)
+  }
 
   // ── AI 优化 ──
   const handleAIOptimize = useCallback(async (section: ResumeSection) => {
@@ -239,74 +173,61 @@ export default function ResumeEditor({ resume: initial, templates, onBack, onSav
         }),
       })
       const d = await r.json()
-      if (d.success) {
-        pushUndo()
-        setResume(prev => ({
-          ...prev,
-          sections: prev.sections.map(s =>
-            String(s.id) === String(section.id) ? { ...s, content: d.data.content } : s
-          ),
-        }))
-        scheduleAutoSave()
-        onPlaceholder(`AI 优化完成:${section.title}`)
-      } else {
-        onPlaceholder(d.error?.message || 'AI 优化失败')
-      }
-    } catch (e: any) {
-      onPlaceholder(`网络错误:${e?.message || e}`)
+      if (d.success && d.data?.content) {
+        const current = latest.current.sections.find(s => s.id === section.id)
+        if (current?.content !== section.content) onPlaceholder('你刚刚修改了这一段，已保留你的编辑。')
+        else propose({ section, content: d.data.content })
+      } else onPlaceholder(d.error?.message || '暂时无法润色，原文已保留。')
+    } catch {
+      onPlaceholder('连接中断，原文已保留。')
     } finally {
       setOptimizingId(null)
     }
-  }, [resume.language, pushUndo, scheduleAutoSave, onPlaceholder])
-
-  // ── 打开匹配分析（先落盘，保证分析的是最新内容）──
-  const openAnalyze = useCallback(async () => {
-    try {
-      await onSave(resume)
-    } catch {
-      // 保存失败也允许打开，弹窗里会明确提示分析失败的原因
-    } finally {
-      setAutoSaveState('saved')
-    }
-    setAnalyzeOpen(true)
-  }, [onSave, resume])
-
-  // 组件卸载时,如果有未保存的变更,立即保存一次
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current)
-        // 卸载时尝试触发保存(父组件的 onSave 会处理)
-      }
-    }
-  }, [])
+  }, [resume.language, latest, onPlaceholder])
 
   return (
-    <div className="flex flex-col h-full">
+    <div ref={root} className="resume-editor flex flex-col h-full" data-panel={panel}>
       <EditorToolbar
         title={resume.title}
-        onTitleChange={updateTitle}
-        onBack={onBack}
-        onShare={onShare}
-        autoSaveState={autoSaveState}
-        undoCount={undoStackRef.current.length}
-        redoCount={redoStackRef.current.length}
+        onTitleChange={title => edit(prev => ({ ...prev, title }))}
+        onBack={() => void afterSave(onBack)}
+        onShare={() => void afterSave(() => onShare(latest.current))}
+        autoSaveState={state}
+        onRetry={() => void flush()}
+        waiting={waiting}
+        undoCount={undoCount}
+        redoCount={redoCount}
         onUndo={undo}
         onRedo={redo}
-        onPlaceholder={onPlaceholder}
-        onExport={onExport}
+        onExport={onExport && ((format, fit) => void afterSave(() => onExport(format, fit)))}
         exporting={exporting}
         language={resume.language || 'zh'}
-        onLanguageChange={(lang) => updateLanguage(lang)}
+        onLanguageChange={language => edit(prev => ({ ...prev, language }))}
         health={health}
-        onAnalyze={openAnalyze}
+        onCheck={item => {
+          const candidates = resume.sections.filter(s => (s.type || s.section_type) === item.section)
+          const section = candidates.find(s => s.visible !== false && s.visible !== 0) || candidates[0]
+          if (section) focusSection(String(section.id), item.hidden ? undefined : item.field)
+          else addSection(item.section, item.field)
+        }}
+        onAnalyze={() => void afterSave(() => setAnalyzeOpen(true))}
       />
 
-      <div className="flex-1 flex overflow-hidden">
+      {notice && <div role="status" className="editor-notice">
+        <span>{notice}</span><button onClick={onDismiss}>知道了</button>
+      </div>}
+      <nav className="editor-tabs" aria-label="切换简历视图">
+        {(['modules', 'edit', 'preview'] as const).map((key, i) => (
+          <button key={key} aria-pressed={panel === key} onClick={() => setPanel(key)}>
+            {['模块', '编辑', '预览'][i]}
+          </button>
+        ))}
+      </nav>
+      <div className="editor-panes flex-1 flex overflow-hidden">
         <EditorSidebar
           resumeSections={resume.sections}
           callbacks={{
-            onSelectSection: setSelectedSectionId,
+            onSelectSection: focusSection,
             onAddSection: addSection,
             // 拖拽排序发生在侧栏列表，之前这个回调被误传给了 EditorCanvas
             onReorderSection: reorderSection,
@@ -322,6 +243,9 @@ export default function ResumeEditor({ resume: initial, templates, onBack, onSav
           callbacks={{
             onUpdateContent: updateSectionContent,
             onRenameSection: renameSection,
+            onRestore: id => edit(prev => ({
+              ...prev, sections: prev.sections.map(s => String(s.id) === id ? { ...s, visible: 1 } : s),
+            })),
             onDeleteSection: deleteSection,
             onMoveSection: moveSection,
             onSelectSection: setSelectedSectionId,
@@ -334,10 +258,22 @@ export default function ResumeEditor({ resume: initial, templates, onBack, onSav
           zoom={previewZoom}
           onZoomChange={setPreviewZoom}
           templates={templates}
-          onTemplateChange={updateTemplate}
+          onTemplateChange={template_key => edit(prev => ({ ...prev, template_key }))}
         />
       </div>
 
+      {proposal && (
+        <RewriteReview before={proposal.section} after={proposal.content}
+          close={() => propose(null)}
+          apply={() => {
+            if (latest.current.sections.find(s => s.id === proposal.section.id)?.content === proposal.section.content) {
+              updateSectionContent(String(proposal.section.id), proposal.content)
+              onPlaceholder('已应用润色，可撤销。')
+            } else onPlaceholder('原文已经变更，已保留你的编辑。')
+            propose(null)
+          }}
+        />
+      )}
       {analyzeOpen && (
         <MatchAnalysisDialog
           resumeId={resume.id}
@@ -349,4 +285,29 @@ export default function ResumeEditor({ resume: initial, templates, onBack, onSav
       )}
     </div>
   )
+}
+function RewriteReview({ before, after, apply, close }: {
+  before: ResumeSection; after: any; apply: () => void; close: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+  const passages = (content: any) => content.text ? [content.text] :
+    (content.items || []).flatMap((item: any) => [item.description, ...(item.highlights || [])].filter(Boolean))
+  return <dialog ref={dialog} className="rewrite-review" aria-label="核对润色结果" onCancel={close}>
+    <h2 className="text-lg font-semibold">{before.title} · 核对润色结果</h2>
+    <div className="my-4 grid gap-4 sm:grid-cols-2">
+      {[before.content, after].map((content, i) => <section key={i}>
+        <h3 className="text-sm">{i ? '建议写法' : '原文'}</h3>
+        {passages(content).map((line: string, j: number) => <p className="my-2 whitespace-pre-wrap break-words text-sm" key={j}>{line}</p>)}
+      </section>)}
+    </div>
+    <footer className="flex justify-end gap-3">
+      <button onClick={close}>保留原文</button>
+      <button className="editor-primary" onClick={apply}>应用润色</button>
+    </footer>
+  </dialog>
 }

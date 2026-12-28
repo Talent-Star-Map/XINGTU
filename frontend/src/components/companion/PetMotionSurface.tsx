@@ -40,7 +40,8 @@ export default function PetMotionSurface(props: PetMotionProps) {
       let pack: { id: string; approved: boolean; motion: MotionPack }
       try { pack = await response.json() }
       catch { throw new Error('动作素材暂时无法读取，请稍后重试。') }
-      if (disposed) return
+      const surface = container.current
+      if (disposed || !surface) return
       if (!pack || pack.id !== 'xiaoxing' || pack.approved !== true) throw new Error('小星动作仍在验收中。')
       current = new PetMotionMachine(pack.motion, event => {
         if (event.type === 'play') {
@@ -51,23 +52,24 @@ export default function PetMotionSurface(props: PetMotionProps) {
         else if (event.type === 'state') latest.current.onState?.(event.state)
         else if (event.type === 'dispose') deck!.dispose()
       })
-      deck = new PetVideoDeck(container.current!, base, {
+      deck = new PetVideoDeck(surface, base, {
         ready: token => {
-          if (disposed) return
+          if (disposed || container.current !== surface) return
           setPortrait(false)
           latest.current.onAvailability?.({ ready: true, error: null })
           current!.ready(token)
         },
-        ended: token => current!.ended(token),
+        ended: token => { if (!disposed && container.current === surface) current!.ended(token) },
         failed: (token, message) => {
+          if (disposed || container.current !== surface) return
           current!.failed(token, message)
           latest.current.onAvailability?.({ ready: false, error: message })
         },
         frame: (token, clip, time) => {
-          if (token !== travelToken || latest.current.paused || document.hidden) return
+          if (disposed || container.current !== surface || token !== travelToken || latest.current.paused || document.hidden) return
           // Keep the clock normalized so a size change cannot teleport the pet.
           const next = clipTravel(clip, time, 1)
-          const delta = (next - lastTravel) * container.current!.clientHeight
+          const delta = (next - lastTravel) * surface.clientHeight
           lastTravel = next
           if (delta) latest.current.onTravel?.(delta)
         },

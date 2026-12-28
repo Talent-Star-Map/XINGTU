@@ -24,9 +24,18 @@ export default function JobGraphExplorer() {
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const [showList, setShowList] = useState(false)
+  const [wide, setWide] = useState(() => matchMedia('(min-width: 64rem)').matches)
+  useEffect(() => {
+    const screen = matchMedia('(min-width: 64rem)')
+    const resize = () => setWide(screen.matches)
+    screen.addEventListener('change', resize)
+    return () => screen.removeEventListener('change', resize)
+  }, [])
+  const [flat, setFlat] = useState(false)
+  const [details, setDetails] = useState<GraphNode>()
   useEffect(() => {
     const abort = new AbortController()
-    setLoading(true); setError('')
+    setLoading(true); setError(''); setDetails(undefined)
     const params = new URLSearchParams({ stage, nature, role, skill, source, level, page: String(page) })
     fetch(`/api/kg/explorer/employment?${params}`, {
       signal: abort.signal, cache: 'no-store', headers: { Authorization: `Bearer ${localStorage.getItem('xingtu_token') || ''}` },
@@ -60,7 +69,11 @@ export default function JobGraphExplorer() {
         setStage('skill_jds'); setNature(''); setRole('')
       }
     }
-    // Recruitment nodes lock their floating JD in the canvas, without reloading data.
+  }
+  const openItem = (id: string) => {
+    const node = canvasData.nodes.find((value: GraphNode) => value.id === id)
+    if (node?.recruitment) setDetails(node)
+    else pick(id)
   }
   const panelStyle = { background: 'var(--color-surface)', borderColor: 'var(--color-outline-variant)' }
   const muted = { color: 'var(--color-on-surface-variant)' }
@@ -85,27 +98,47 @@ export default function JobGraphExplorer() {
       <nav aria-label="岗位图谱视图" className="flex flex-wrap items-center gap-1">
         {steps.map((item, index) => <button key={item.id} disabled={(item.id === 'skills' && !role) || (item.id === 'roles' && !nature)} aria-current={activeStep === item.id ? 'page' : undefined} onClick={() => go(item.id)} className="rounded-lg px-3 py-1.5 text-xs disabled:opacity-40" style={{ background: activeStep === item.id ? 'var(--color-primary)' : 'var(--color-surface-container)', color: activeStep === item.id ? '#fff' : 'var(--color-on-surface)' }}>{index + 1}. {item.name}</button>)}
       </nav>
-      <div className="flex items-center gap-2 lg:ml-auto">
+      <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
         <select aria-label="招聘来源" className="h-8 max-w-[150px] rounded-lg border bg-transparent px-2 text-xs" value={source} onChange={e => { setSource(e.target.value); setPage(1) }}><option value="">全部来源</option>{(data?.choices?.sources || []).map((s: string) => <option key={s}>{s}</option>)}</select>
         <select aria-label="岗位级别" className="h-8 max-w-[150px] rounded-lg border bg-transparent px-2 text-xs" value={level} onChange={e => { setLevel(e.target.value); setPage(1) }}><option value="">全部级别</option>{Object.entries(data?.choices?.levels || {}).map(([key, label]) => <option key={key} value={key}>{String(label)}</option>)}</select>
         <button className="text-xs text-blue-500" onClick={() => { setSource(''); setLevel(''); go('nature') }}>重选工作</button>
       </div>
     </section>
-    <section className="flex min-h-[420px] flex-1 overflow-hidden rounded-xl border" style={panelStyle}>
-      {showList && <aside className="hidden w-52 shrink-0 border-r lg:block" style={{ borderColor: 'var(--color-outline-variant)' }}><NodeListPanel key={stage} nodes={data?.nodes || []} onSelect={pick} /></aside>}
+    <section className="flex min-h-[560px] sm:min-h-[460px] flex-1 overflow-hidden rounded-xl border" style={panelStyle}>
+      {showList && wide && !flat && !loading && !error && <aside className="hidden w-52 shrink-0 border-r lg:block" style={{ borderColor: 'var(--color-outline-variant)' }}><NodeListPanel key={stage} nodes={data?.nodes || []} onSelect={openItem} /></aside>}
       <main className="flex min-w-0 flex-1 flex-col">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px]" style={{ borderColor: 'var(--color-outline-variant)' }}>
-          <div className="flex items-center gap-3"><button aria-expanded={showList} className="hidden items-center gap-1 lg:flex" onClick={() => setShowList(v => !v)}><Layers className="h-3 w-3" />{showList ? '收起目录' : '节点目录'}</button>{stepIndex > 0 && <button className="flex items-center gap-1 text-blue-500" onClick={() => go(reverseView ? 'nature' : stage === 'postings' || stage === 'skills' ? 'roles' : 'nature')}><ArrowLeft className="h-3 w-3" />上一步</button>}<span>{[nature, role, skillName].filter(Boolean).join(' / ') || '你想做哪类工作？'}</span></div>
+          <div className="flex items-center gap-3"><button aria-expanded={showList || flat} disabled={flat} className="flex shrink-0 items-center gap-1" onClick={() => { setShowList(v => !v); setDetails(undefined) }}><Layers className="h-3 w-3" />{flat ? '列表视图' : showList ? '收起目录' : '节点目录'}</button>{stepIndex > 0 && <button className="flex items-center gap-1 text-blue-500" onClick={() => go(reverseView ? 'nature' : stage === 'postings' || stage === 'skills' ? 'roles' : 'nature')}><ArrowLeft className="h-3 w-3" />上一步</button>}<span>{[nature, role, skillName].filter(Boolean).join(' / ') || '你想做哪类工作？'}</span></div>
           {(stage === 'skills' || stage === 'postings') && <div role="group" aria-label="岗位展示内容" className="flex gap-1 rounded-lg bg-black/5 p-1">{([{ id: 'skills', name: '岗位技能' }, { id: 'postings', name: '岗位招聘' }] as const).map(item => <button key={item.id} aria-pressed={stage === item.id} className="rounded-md px-3 py-1" style={{ background: stage === item.id ? 'var(--color-primary)' : undefined, color: stage === item.id ? '#fff' : undefined }} onClick={() => go(item.id)}>{item.name}</button>)}</div>}
           {reverseView && skill && <button className="text-blue-500" onClick={() => { setSkill(''); setSkillName(''); setPage(1) }}>重选技能</button>}
           {(stage === 'postings' || stage === 'skill_jds') && data?.pages > 1 && <div className="flex items-center gap-2"><span>每页最多 12 条招聘</span><button disabled={loading || page <= 1} className="disabled:opacity-30" onClick={() => setPage(v => v - 1)}>上一页</button><span>{data.page} / {data.pages}</span><button disabled={loading || data.page >= data.pages} className="disabled:opacity-30" onClick={() => setPage(data.page + 1)}>下一页</button></div>}
         </div>
-        <div className="relative min-h-0 flex-1 bg-[#080e20]">
-          {loading || error || !data?.nodes?.length ? <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-slate-300">{loading && <Loader2 className="h-7 w-7 animate-spin" />}<span>{loading ? '正在展开岗位图谱…' : error || '当前条件下暂无已采集样本，可更换筛选或返回上一步'}</span>{!loading && <button className="rounded-lg border border-slate-600 px-3 py-2" onClick={() => go('nature')}>返回工作性质</button>}</div> : <JobGraphCanvas data={canvasData} onSelect={pick} lockPopoverOnClick renderNodePopover={renderEmploymentPopover} />}
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#080e20]">
+          {loading || error || !data?.nodes?.length ? (
+            <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-slate-300">
+              {loading && <Loader2 className="h-7 w-7 animate-spin" />}
+              <span>{loading ? '正在展开岗位图谱…' : error || '当前条件下暂无已采集样本，可更换筛选或返回上一步'}</span>
+              {!loading && <button className="rounded-lg border border-slate-600 px-3 py-2" onClick={() => {
+                if (error) setRevision(v => v + 1)
+                else { setSource(''); setLevel(''); go('nature') }
+              }}>{error ? '重试' : '重置筛选'}</button>}
+            </div>
+          ) : <>
+            {!flat && (!showList || wide) && !details && <JobGraphCanvas data={canvasData} onSelect={pick} lockPopoverOnClick renderNodePopover={renderEmploymentPopover} onUnavailable={() => setFlat(true)} />}
+            {((showList && !wide) || flat) && !details && <aside className="absolute inset-0 flex min-h-0 flex-col" style={panelStyle}>
+              {flat && <p className="px-3 pt-2 text-xs" role="status">当前设备无法显示三维图谱，已切换到岗位列表。</p>}
+              <div className="min-h-0 flex-1"><NodeListPanel key={stage} nodes={data.nodes} onSelect={openItem} /></div>
+            </aside>}
+            {details && <aside className="absolute inset-0 z-20 overflow-y-auto bg-[#080e20] p-4 text-white">
+              <button className="text-sm mb-4" onClick={() => setDetails(undefined)}>返回目录</button>
+              <h3 className="font-bold">{details.name || details.label}</h3>
+              {renderEmploymentPopover(details)}
+            </aside>}
+          </>}
         </div>
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-[11px]" style={{ ...muted, borderColor: 'var(--color-outline-variant)' }}>
-          <div aria-label="节点颜色图例" className="flex flex-wrap gap-3">{JOB_GRAPH_LEGEND.map(item => <span key={item.type} title={item.hint} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full" style={{ background: item.color }} />{item.label}</span>)}</div>
-          <span>{hints[stage]}</span>
+          <div aria-label="节点颜色图例" className={flat ? 'hidden' : 'flex flex-wrap gap-2'}>{JOB_GRAPH_LEGEND.map(item => <span key={item.type} title={item.hint} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full" style={{ background: item.color }} />{item.label}</span>)}</div>
+          <span>{flat ? '选择列表中的节点可继续查看岗位和技能。' : hints[stage]}</span>
         </footer>
       </main>
     </section>

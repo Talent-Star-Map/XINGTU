@@ -21,19 +21,24 @@ export async function careerTurn(thread: string, body: unknown, onEvent: (e: Car
   }
   const reader = response.body.getReader(), decoder = new TextDecoder()
   let buffer = ''
+  let completed = false
   try {
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
-      buffer += decoder.decode(value, { stream: true })
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n')
       let boundary: number
       while ((boundary = buffer.indexOf('\n\n')) >= 0) {
         const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2)
         for (const line of frame.split('\n')) {
-          if (line.startsWith('data: ') && line.slice(6) !== '[DONE]') onEvent(JSON.parse(line.slice(6)))
+          if (!line.startsWith('data:')) continue
+          const payload = line.slice(5).trim()
+          if (payload === '[DONE]') completed = true
+          else if (payload) onEvent(JSON.parse(payload))
         }
       }
     }
+    if (!completed) throw new Error('回复中断，正在检查进度。')
   } finally { reader.releaseLock() }
 }
 export function careerThreadKey() {

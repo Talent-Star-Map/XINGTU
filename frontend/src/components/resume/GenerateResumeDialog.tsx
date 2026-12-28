@@ -1,261 +1,233 @@
-import { useEffect, useMemo, useState } from 'react'
-import { motion } from 'framer-motion'
-import { Sparkles, X, Loader2, Wand2, Check, AlertTriangle, User, Briefcase, GraduationCap, Wrench } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { Check, ChevronDown, FileText, Loader2, Plus, Sparkles, X } from 'lucide-react'
+import type { EditorResume } from './editor/types'
+import './compose.css'
 
 interface Template { id: number; name: string; template_key: string }
 
-/** 后端 GET /generate-context 的返回：会用到哪些资料、还缺什么 */
 export interface GenerateContext {
-  fullName: string; phone: string; email: string; city: string
-  school: string; degree: string; targetPosition: string
-  years: number | null
-  skills: string[]; skillCount: number
-  workCount: number; educationCount: number; projectCount: number
-  filled: string[]; missing: string[]
-  hasAny: boolean
-  sourceResume: { id: number | null; title: string; aiGenerated?: boolean }
+  fullName: string; school: string; degree: string; targetPosition: string
+  years: number | null; skills: string[]; hasBio: boolean; hasMaterial: boolean
+  workCount: number; educationCount: number; projectCount: number; projectNames: string[]
+  sourceResume: { id: number | null; title: string }
 }
 
 interface Props {
   templates: Template[]
   templateName: (key: string) => string
+  initialJob?: string
+  profileOnly?: boolean
   onClose: () => void
-  onToast: (msg: string) => void
-  onGenerated: (resume: any, warnings: string[]) => void
+  onImport: () => void
+  onProfile: () => void
+  onGenerated: (resume: EditorResume & { id: number }, notice: string, background: boolean) => void
 }
 
-/**
- * AI 生成简历弹窗
- *
- * 与旧版最大的区别：旧版只把岗位/年限/技能发给模型，姓名公司学校全是模型编的。
- * 现在先拉一份「会用到哪些资料」的预览，目标岗位/年限/技能用账号资料预填，
- * 生成结果的事实层也全部来自资料；「AI 润色」由用户自己决定开不开。
- */
-export default function GenerateResumeDialog({ templates, templateName, onClose, onToast, onGenerated }: Props) {
+const split = (s: string) => s.split(/[,，、;；\n]/).map(v => v.trim()).filter(Boolean)
+const distinct = (skills: string[]) => [...new Set(skills)]
+
+export default function GenerateResumeDialog({
+  templates, templateName, initialJob = '', profileOnly, onClose, onImport, onProfile, onGenerated,
+}: Props) {
+  const dialog = useRef<HTMLDialogElement>(null)
   const [ctx, setCtx] = useState<GenerateContext | null>(null)
-  const [loadingCtx, setLoadingCtx] = useState(true)
-  const [form, setForm] = useState({
-    job_title: '', years_of_experience: 0, skills: '', industry: '', template_key: 'classic',
-  })
-  const [polish, setPolish] = useState(true)
-  const [generating, setGenerating] = useState(false)
+  const [attempt, reload] = useState(0)
+  const [job, setJob] = useState(initialJob)
+  const [years, setYears] = useState('')
+  const [industry, setIndustry] = useState('')
+  const [intro, setIntro] = useState('')
+  const [template, setTemplate] = useState('classic')
+  const [skills, setSkills] = useState<string[]>([])
+  const [unselected, exclude] = useState<string[]>([])
+  const [newSkill, typeSkill] = useState('')
+  const [polish, setPolish] = useState(!profileOnly)
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const [error, fail] = useState('')
+  const [stale, setStale] = useState(false)
+  const collapsed = useRef(false)
+  const [hidden, hide] = useState(false)
+  const [slow, setSlow] = useState(false)
+
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    if (!hidden) element.showModal()
+    return () => element.close()
+  }, [hidden])
 
   useEffect(() => {
-    let alive = true
-    ;(async () => {
+    const controller = new AbortController()
+    fail('')
+    async function prefill() {
       try {
-        const r = await fetch('/api/resume-center/generate-context')
+        const r = await fetch('/api/resume-center/generate-context', { signal: controller.signal })
         const d = await r.json()
-        if (!alive) return
-        if (d.success) {
-          const c: GenerateContext = d.data
-          setCtx(c)
-          // 用已有资料预填，用户仍可改
-          setForm(f => ({
-            ...f,
-            job_title: c.targetPosition || '',
-            years_of_experience: c.years ?? 0,
-            skills: c.skills.slice(0, 12).join(', '),
-          }))
-        } else {
-          onToast(d.error?.message || '读取资料失败')
-        }
+        if (controller.signal.aborted) return
+        if (!r.ok || !d.success) throw Error()
+        const c: GenerateContext = d.data
+        setJob(prev => prev || initialJob || c.targetPosition || '')
+        setYears(c.years == null ? '' : String(c.years))
+        setSkills(distinct(c.skills))
+        setStale(false)
+        setCtx(c)
       } catch {
-        if (alive) onToast('读取资料失败，可继续生成')
-      } finally {
-        if (alive) setLoadingCtx(false)
+        if (!controller.signal.aborted) fail('暂时读不到你的资料，请检查网络后重试。')
       }
-    })()
-    return () => { alive = false }
-  }, [])
+    }
+    void prefill()
+    return () => controller.abort()
+  }, [attempt, initialJob])
 
-  const summaryChips = useMemo(() => {
-    if (!ctx) return []
-    return [
-      { icon: User, label: '姓名', value: ctx.fullName },
-      { icon: User, label: '联系方式', value: [ctx.phone, ctx.email].filter(Boolean).join(' / ') },
-      { icon: GraduationCap, label: '学校学历', value: [ctx.school, ctx.degree].filter(Boolean).join(' ') },
-      { icon: Briefcase, label: '工作经历', value: ctx.workCount ? `${ctx.workCount} 段` : '' },
-      { icon: Wrench, label: '技能', value: ctx.skillCount ? `${ctx.skillCount} 项` : '' },
-    ]
-  }, [ctx])
+  useEffect(() => {
+    if (!busy) return
+    const timer = setTimeout(() => setSlow(true), 5000)
+    return () => clearTimeout(timer)
+  }, [busy])
 
-  const submit = async () => {
-    if (!form.job_title.trim()) { onToast('请填写目标岗位'); return }
-    setGenerating(true)
+  function dismiss() {
+    if (!pending.current) return onClose()
+    collapsed.current = true
+    hide(true)
+  }
+
+  function addSkill() {
+    const added = split(newSkill)
+    setSkills(prev => distinct([...prev, ...added]))
+    exclude(prev => prev.filter(s => !added.includes(s)))
+    typeSkill('')
+  }
+
+  const chosen = distinct([...skills.filter(s => !unselected.includes(s)), ...split(newSkill)])
+  const material = chosen.length || ctx?.workCount || ctx?.projectCount || ctx?.educationCount || ctx?.hasBio || intro.trim()
+  const ready = !!ctx && !stale && !!job.trim() && !!material
+  const source = ctx && [
+    ctx.fullName, [ctx.school, ctx.degree].filter(Boolean).join(' · '),
+    ctx.workCount ? ctx.workCount + ' 段工作经历' : '',
+    ctx.projectCount ? ctx.projectCount + ' 个项目' : '',
+    ctx.hasBio ? '个人简介' : '',
+  ].filter(Boolean).join('　')
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!ctx || !ready || pending.current) return
+    pending.current = true
+    setBusy(true)
+    setSlow(false)
+    fail('')
+    const actor = localStorage.getItem('xingtu_token')
     try {
       const r = await fetch('/api/resume-center/generate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          job_title: form.job_title,
-          years_of_experience: form.years_of_experience,
-          skills: form.skills.split(/[,，、]/).map(s => s.trim()).filter(Boolean),
-          industry: form.industry,
-          language: 'zh',
-          template_key: form.template_key,
-          polish,
+          source_resume_id: ctx.sourceResume?.id || 0, job_title: job.trim(), selected_skills: chosen, introduction: intro.trim(),
+          years_of_experience: years === '' ? null : Number(years), include_years: years !== '',
+          industry: polish ? industry.trim() : '', language: 'zh', template_key: template, polish,
         }),
       })
       const d = await r.json()
-      if (d.success) {
-        onGenerated(d.data, d.warnings || [])
-      } else {
-        onToast(d.error?.message || '生成失败')
+      if (!dialog.current || actor !== localStorage.getItem('xingtu_token')) return
+      if (!r.ok || !d.success) {
+        setStale(d.error?.code === 'SOURCE_CHANGED')
+        fail(d.error?.message || '未能生成，请稍后再试。')
+        return
       }
+      const result = d.polished ? '已用 AI 润色，请核对个人职责和成果。'
+        : polish ? '本次没有采用 AI 改写，已按资料原文起草。' : '已按资料原文起草，未调用 AI。'
+      onGenerated(d.data, result + (ctx?.fullName ? '' : '请补上姓名。'), collapsed.current)
     } catch {
-      onToast('网络错误')
+      fail('连接中断。请先查看简历列表，避免重复生成。')
     } finally {
-      setGenerating(false)
+      pending.current = false
+      setBusy(false)
     }
   }
 
-  return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.4)' }}
-      onClick={onClose}>
-      <motion.div initial={{ scale: 0.96, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 10 }}
-        className="w-full max-w-xl rounded-2xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
-        style={{ background: 'var(--color-surface-container-lowest)' }}
-        onClick={e => e.stopPropagation()}>
-        <div className="flex items-start justify-between mb-4">
-          <div>
-            <h3 className="text-base font-semibold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-              <Sparkles className="h-4 w-4" style={{ color: 'var(--color-primary)' }} /> AI 生成简历
-            </h3>
-            <p className="text-xs mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-              内容取自你的账号资料与已有简历，不会编造姓名、公司或学历
-            </p>
-          </div>
-          <button onClick={onClose} style={{ color: 'var(--color-on-surface-variant)' }}><X className="h-4 w-4" /></button>
-        </div>
-
-        {/* ── 资料预览 ── */}
-        <div className="rounded-xl border p-3 mb-4" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
-          {loadingCtx ? (
-            <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在读取你的资料…
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-medium" style={{ color: 'var(--color-on-surface)' }}>将使用这些资料</span>
-                {ctx?.sourceResume?.title && (
-                  <span className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    含已有简历「{ctx.sourceResume.title}」
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {summaryChips.map(({ icon: Icon, label, value }) => (
-                  <span key={label} className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg"
-                    style={{
-                      background: value ? 'var(--accent-cyan-dim)' : 'var(--color-surface-container-high)',
-                      color: value ? 'var(--color-primary)' : 'var(--color-on-surface-variant)',
-                    }}>
-                    <Icon className="h-3 w-3" />
-                    {value ? `${label}：${value}` : `无${label}`}
-                  </span>
-                ))}
-              </div>
-              {ctx?.sourceResume?.aiGenerated && (
-                <p className="text-[11px] mt-2 flex items-start gap-1" style={{ color: '#b45309' }}>
-                  <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
-                  「{ctx.sourceResume.title}」是此前 AI 生成的，其中的经历与数字请自行核对，确认无误再用于投递
-                </p>
-              )}
-              {ctx && ctx.missing.filter(m => m !== '目标岗位').length > 0 && (
-                <p className="text-[11px] mt-2 flex items-start gap-1" style={{ color: '#b45309' }}>
-                  <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
-                  缺少 {ctx.missing.filter(m => m !== '目标岗位').join('、')}，对应区块会留空，生成后可在编辑器里补
-                </p>
-              )}
-              {ctx && !ctx.hasAny && (
-                <p className="text-[11px] mt-2 flex items-start gap-1" style={{ color: '#b45309' }}>
-                  <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
-                  账号里还没有任何资料，这次只能生成空白框架。建议先到「我的资料」填写姓名、联系方式、学校与经历
-                </p>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--color-on-surface-variant)' }}>目标岗位 *</label>
-            <input value={form.job_title} onChange={e => setForm({ ...form, job_title: e.target.value })}
-              placeholder="如 AI应用开发工程师" className="w-full h-9 px-3 rounded-lg text-sm border outline-none"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--color-on-surface-variant)' }}>经验年限</label>
-              <select value={form.years_of_experience} onChange={e => setForm({ ...form, years_of_experience: Number(e.target.value) })}
-                className="w-full h-9 px-3 rounded-lg text-sm border outline-none"
-                style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}>
-                {[0, 1, 2, 3, 5, 8].map(y => <option key={y} value={y}>{y === 0 ? '应届生' : `${y} 年`}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--color-on-surface-variant)' }}>行业</label>
-              <input value={form.industry} onChange={e => setForm({ ...form, industry: e.target.value })}
-                placeholder="如 人工智能" className="w-full h-9 px-3 rounded-lg text-sm border outline-none"
-                style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
-            </div>
-          </div>
-          <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--color-on-surface-variant)' }}>
-              技能 <span className="font-normal opacity-70">（已从资料带入，可增删）</span>
+  return <>
+    {hidden && <button className="compose-reopen" onClick={() => { collapsed.current = false; hide(false) }}>
+      {busy ? '正在制作简历' : '查看生成提示'} · 展开
+    </button>}
+    <dialog ref={dialog} className="resume-compose" aria-labelledby="compose-title"
+      onCancel={e => { e.preventDefault(); dismiss() }}>
+      <form onSubmit={submit}>
+        <header>
+          <h2 id="compose-title">{profileOnly ? '用已有资料起草简历' : 'AI 生成简历'}</h2>
+          <button type="button" aria-label={busy ? '收起' : '关闭'} onClick={dismiss}><X size={19}/></button>
+        </header>
+        <div className="compose-body">
+          {!ctx ? error
+            ? <div role="alert">{error} <button type="button" className="compose-link" onClick={() => reload(v => v + 1)}>重新读取</button></div>
+            : <p role="status">正在读取你的资料…</p>
+          : <fieldset disabled={busy}>
+            <label className="compose-label" htmlFor="compose-job">目标岗位</label>
+            <input autoComplete="off" id="compose-job" value={job} onChange={e => setJob(e.target.value)}
+              placeholder="例如 Python 后端开发实习生" maxLength={120} required/>
+            <label className="compose-polish">
+              <input type="checkbox" aria-labelledby="compose-polish-title" aria-describedby="compose-polish-detail"
+                checked={polish} onChange={e => setPolish(e.target.checked)}/>
+              <span>
+                <strong id="compose-polish-title">用 AI 优化措辞</strong>
+                <small id="compose-polish-detail">开启后会将目标岗位、技能和经历等资料发送给模型服务。</small>
+              </span>
             </label>
-            <input value={form.skills} onChange={e => setForm({ ...form, skills: e.target.value })}
-              placeholder="如 Python, RAG, LangChain" className="w-full h-9 px-3 rounded-lg text-sm border outline-none"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
-          </div>
+            <div className="compose-source">
+              <FileText size={18} aria-hidden="true"/>
+              <div>
+                <b>{ctx.sourceResume.id ? '个人资料与「' + ctx.sourceResume.title + '」' : '个人资料'}</b>
+                {source && <p>{source}</p>}
+                {!!ctx.projectNames?.length && <p>{ctx.projectNames.join('、')}{ctx.projectCount > ctx.projectNames.length ? '等' : ''}</p>}
+                {!ctx.hasMaterial && <p>可以直接写下做过的事，或导入旧简历。</p>}
+                <div className="compose-links">
+                  <button type="button" onClick={onImport}>导入旧简历</button>
+                  <button type="button" onClick={onProfile}>完善个人资料</button>
+                </div>
+              </div>
+            </div>
+            <div className="compose-label">技能栏 <span>已选 {chosen.length} 项</span></div>
+            <div className="compose-skills">
+              {skills.map(s => <button key={s} type="button" aria-pressed={!unselected.includes(s)}
+                onClick={() => exclude(prev => prev.includes(s) ? prev.filter(v => v !== s) : [...prev, s])}>
+                {unselected.includes(s) ? <Plus size={14}/> : <Check size={14}/>}{s}
+              </button>)}
+            </div>
+            <div className="compose-add">
+              <input value={newSkill} aria-label="添加技能" placeholder="添加技能，多个用逗号分开" maxLength={300}
+                onChange={e => typeSkill(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); addSkill() } }}/>
+              <button type="button" disabled={!newSkill.trim()} onClick={addSkill}>添加</button>
+            </div>
+            <details open={!ctx.projectCount && !ctx.workCount && !ctx.hasBio || undefined}>
+              <summary>补充经历、工作年限与模板<ChevronDown size={16}/></summary>
+              <label>补充到本份简历的个人简介
+                <textarea rows={3} maxLength={1500} value={intro} onChange={e => setIntro(e.target.value)}
+                  placeholder="例如，在校内项目中负责报名表单和重复提交校验。"/>
+              </label>
+              <div className="compose-options">
+                <label>累计工作年限
+                  <input type="number" min={0} max={80} step={1} value={years} placeholder="可留空" onChange={e => setYears(e.target.value)}/>
+                </label>
+                <label>简历模板
+                  <select value={template} onChange={e => setTemplate(e.target.value)}>
+                    {!templates.some(t => t.template_key === 'classic') && <option value="classic">经典</option>}
+                    {templates.map(t => <option key={t.id} value={t.template_key}>{templateName(t.template_key)}</option>)}
+                  </select>
+                </label>
+              </div>
+              {polish && <label>意向行业<input value={industry} maxLength={80} placeholder="选填" onChange={e => setIndustry(e.target.value)}/></label>}
+            </details>
+          </fieldset>}
+        </div>
+        {ctx && <footer>
+          {error && <p role="alert">{error} {stale && <button type="button" className="compose-link" onClick={() => { setCtx(null); reload(v => v + 1) }}>刷新资料</button>}</p>}
           <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--color-on-surface-variant)' }}>模板</label>
-            <select value={form.template_key} onChange={e => setForm({ ...form, template_key: e.target.value })}
-              className="w-full h-9 px-3 rounded-lg text-sm border outline-none"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}>
-              {templates.map(t => <option key={t.id} value={t.template_key}>{templateName(t.template_key)}</option>)}
-            </select>
+            <p role="status">{busy ? slow ? '还在整理，可以先收起。' : polish ? '正在润色并核对原文…' : '正在整理资料…'
+              : !job.trim() ? '请填写目标岗位' : !material ? '请补充经历或技能' : polish ? 'AI 润色 · 另存新版' : '直接起草 · 另存新版'}</p>
+            <button type="submit" disabled={!ready || busy}>
+              {busy ? <Loader2 size={17} className="animate-spin"/> : polish ? <Sparkles size={17}/> : <FileText size={17}/>}
+              {busy ? '制作中' : polish ? '生成简历' : '生成草稿'}
+            </button>
           </div>
-
-          {/* ── AI 润色开关（用户自主选择） ── */}
-          <button type="button" role="switch" aria-checked={polish} onClick={() => setPolish(v => !v)}
-            className="w-full flex items-start gap-3 p-3 rounded-xl border text-left transition-colors"
-            style={{
-              borderColor: polish ? 'var(--color-primary)' : 'var(--color-outline-variant)',
-              background: polish ? 'var(--accent-cyan-dim)' : 'transparent',
-            }}>
-            <span className="mt-0.5 w-8 h-4.5 rounded-full p-0.5 flex items-center shrink-0 transition-colors"
-              style={{ background: polish ? 'var(--color-primary)' : 'var(--color-outline-variant)', height: 18 }}>
-              <span className="block rounded-full bg-white transition-transform"
-                style={{ width: 14, height: 14, transform: polish ? 'translateX(14px)' : 'translateX(0)' }} />
-            </span>
-            <span className="flex-1">
-              <span className="flex items-center gap-1.5 text-sm font-medium" style={{ color: 'var(--color-on-surface)' }}>
-                AI 润色措辞
-                {polish && <Check className="h-3.5 w-3.5" style={{ color: 'var(--color-primary)' }} />}
-              </span>
-              <span className="block text-[11px] mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                {polish
-                  ? '只改写表达方式，姓名/公司/学校/时间与业绩数字都和资料一致；不合规的句子会被丢弃'
-                  : '关闭后直接使用你的资料原文，不调用模型'}
-              </span>
-            </span>
-          </button>
-        </div>
-
-        <div className="flex justify-end gap-2 mt-6">
-          <button onClick={onClose} className="h-9 px-4 rounded-lg text-sm border"
-            style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>取消</button>
-          <button onClick={submit} disabled={generating}
-            className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5 disabled:opacity-60"
-            style={{ background: 'var(--color-primary)', color: '#fff' }}>
-            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-            {generating ? '生成中…' : '生成简历'}
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
-  )
+        </footer>}
+      </form>
+    </dialog>
+  </>
 }

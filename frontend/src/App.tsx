@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import RoleSelect from './pages/RoleSelect'
 import Login from './pages/Login'
 import XiaoguiPet from './components/companion/XiaoguiPet'
@@ -14,17 +14,41 @@ const SharedResume = lazy(() => import('./pages/SharedResume'))
 const ResumeAttachmentReader = lazy(() => import('./pages/jobseeker/ResumeAttachmentReader'))
 const CompanionRoom = lazy(() => import('./pages/CompanionRoom'))
 
-export default function App() {
-  // 角色类型扩展为三态：求职者 / 企业 / 管理员
-  const [user, setUser] = useState<{ token: string; role: 'jobseeker' | 'enterprise' | 'admin' } | null>(
-    () => {
-      const t = localStorage.getItem('xingtu_token')
-      const r = localStorage.getItem('xingtu_role') as 'jobseeker' | 'enterprise' | 'admin' | null
-      return t && r ? { token: t, role: r } : null
-    }
-  )
+type Role = 'jobseeker' | 'enterprise' | 'admin'
 
-  const handleLogin = useCallback((role: 'jobseeker' | 'enterprise' | 'admin') => {
+function readSession(): { token: string; role: Role } | null {
+  const token = localStorage.getItem('xingtu_token')
+  const role = localStorage.getItem('xingtu_role')
+  return token && (role === 'jobseeker' || role === 'enterprise' || role === 'admin') ? { token, role } : null
+}
+
+export default function App() {
+  const [user, setUser] = useState(readSession)
+  const navigate = useNavigate()
+
+  // 同一浏览器共享登录态。切换账号时卸载前一个人的工作区，保留公开分享和打印页。
+  useEffect(() => {
+    const sync = () => {
+      const next = readSession()
+      if (user?.token === next?.token && user?.role === next?.role) return
+      if (user && (location.pathname === '/resume-reader' || location.hash.startsWith('#/resume-center?'))) {
+        navigate('/', { replace: true })
+      }
+      setUser(next)
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'xingtu_token' || event.key === 'xingtu_role') sync()
+    }
+    const onRestore = (event: PageTransitionEvent) => { if (event.persisted) sync() }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('pageshow', onRestore)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('pageshow', onRestore)
+    }
+  }, [user, navigate])
+
+  const handleLogin = useCallback((role: Role) => {
     const token = localStorage.getItem('xingtu_token') || ''
     setUser({ token, role })
   }, [])
@@ -68,17 +92,17 @@ export default function App() {
             ) : user.role === 'jobseeker' ? (
               <>
                 <Route path="/resume-reader" element={<ResumeAttachmentReader />} />
-                <Route path="*" element={<JobseekerShell onLogout={handleLogout} />} />
+                <Route path="*" element={<JobseekerShell key={user.token} onLogout={handleLogout} />} />
               </>
             ) : user.role === 'admin' ? (
-              <Route path="*" element={<AdminShell onLogout={handleLogout} />} />
+              <Route path="*" element={<AdminShell key={user.token} onLogout={handleLogout} />} />
             ) : (
-              <Route path="*" element={<EnterpriseShell onLogout={handleLogout} />} />
+              <Route path="*" element={<EnterpriseShell key={user.token} onLogout={handleLogout} />} />
             )}
           </Routes>
         </Suspense>
       </div>
-      <XiaoguiPet key={user?.token || 'guest'} />
+      {!user && <XiaoguiPet />}
     </div>
   )
 }

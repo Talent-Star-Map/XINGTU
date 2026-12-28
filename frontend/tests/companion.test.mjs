@@ -12,6 +12,8 @@ const { readPetPreferences, clampPetPosition, PET_DEFAULTS, petAsset } = await i
 for (const value of [null, '', '{broken', 'null', '12', '"hello"']) {
   assert.deepEqual(readPetPreferences(value), PET_DEFAULTS)
 }
+assert.equal(readPetPreferences('{"paused":true}').paused, true)
+assert.equal(!!readPetPreferences('{"paused":"true"}').paused, false)
 assert.deepEqual(readPetPreferences(JSON.stringify({ size: 'toString', position: { x: '12', y: 20 }, collapsed: 'false', wander: 'yes' })), PET_DEFAULTS)
 assert.deepEqual(readPetPreferences(JSON.stringify({ size: 'large', position: { x: -100, y: 9999 }, collapsed: true, wander: true })), {
   size: 'large', position: { x: -100, y: 9999 }, collapsed: true, wander: true,

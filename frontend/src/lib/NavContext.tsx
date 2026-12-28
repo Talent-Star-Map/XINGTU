@@ -15,6 +15,7 @@ export interface JSNavParams {
 const NavContext = createContext<{
   setPage: (p: JSPage, params?: JSNavParams) => void
   page: JSPage
+  beforeLeave?: { current: (() => Promise<boolean>) | null }
   params: JSNavParams
   updateParams: (params: JSNavParams) => void
 }>({ setPage: () => {}, page: 'dashboard', params: {}, updateParams: () => {} })

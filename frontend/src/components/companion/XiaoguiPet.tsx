@@ -54,8 +54,13 @@ function defaultPosition(size: number): Point {
   return clampPetPosition({ x: view.width - size - 24, y: view.height - size - 26 }, view.width, view.height, size)
 }
 
-export default function XiaoguiPet() {
-  const { pathname } = useLocation()
+const smallScreen = '(max-width: 820px), (max-height: 440px)'
+
+export default function XiaoguiPet({ inHeader = false, compact = false }: { inHeader?: boolean; compact?: boolean }) {
+  const { pathname, hash } = useLocation()
+  const focusedTask = /^#\/(ai-chat|resume-center|interview|messages)(?:\?|$)/.test(hash)
+  const [small, setSmall] = useState(() => matchMedia(smallScreen).matches)
+  const docked = inHeader && (small || compact || /^#\/(skill-graph|my-skill-graph)(?:\?|$)/.test(hash))
   const desktopCompanion = useDesktopCompanion()
   const [preferences, setPreferences] = useState<PetPreferences>(loadPreferences)
   const [position, setPosition] = useState<Point>(() => clampToViewport(preferences.position || defaultPosition(PET_SIZES[preferences.size]), PET_SIZES[preferences.size]))
@@ -69,16 +74,17 @@ export default function XiaoguiPet() {
   const [panelMode, setPanelMode] = useState<'chat' | 'actions'>('chat')
   const [dragging, setDragging] = useState(false)
   const [bubble, setBubble] = useState('')
-  const [paused, setPaused] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [pageVisible, setPageVisible] = useState(!document.hidden)
   const drag = useRef<{ pointer: number; x: number; y: number; origin: Point; moved: boolean } | null>(null)
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const root = useRef<HTMLDivElement>(null)
   const size = PET_SIZES[preferences.size]
-  const effectiveSize = preferences.collapsed ? 52 : size
+  const effectiveSize = docked ? 36 : preferences.collapsed ? 52 : size
   const view = petViewport()
   const panelScale = Math.min(PET_PANEL_SCALES[preferences.size], Math.max(0.1, (view.width - 24) / 360))
-  const enabled = !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
+  const enabled = (inHeader || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
+  const paused = reduced || preferences.paused === true
   const animated = !paused && pageVisible
 
   const speak = useCallback((message: string) => {
@@ -99,25 +105,34 @@ export default function XiaoguiPet() {
     setQueued(state.queued !== null)
   }, [])
   const travel = useCallback((delta: number) => {
-    setPosition(p => clampToViewport({ x: p.x + delta, y: p.y }, size))
-  }, [size])
+    if (!docked && animated && !dragging) setPosition(p => clampToViewport({ x: p.x + delta, y: p.y }, size))
+  }, [size, docked, animated, dragging])
 
   useEffect(() => () => { clearTimeout(bubbleTimer.current) }, [])
 
   useEffect(() => {
-    if (!enabled || preferences.collapsed) {
+    if (!enabled || (preferences.collapsed && !docked)) {
+      setOpen(false)
       setCommand(current => ({ action: 'idle', sequence: current.sequence + 1 }))
       setAction('idle')
       setQueued(false)
     }
-  }, [enabled, preferences.collapsed])
+  }, [enabled, preferences.collapsed, docked])
 
   useEffect(() => {
-    try { localStorage.setItem(PET_STORAGE_KEY, JSON.stringify({ ...preferences, position, layoutVersion: 2 })) } catch { /* Companion works without storage. */ }
-  }, [preferences, position])
+    if (dragging) return
+    const timer = window.setTimeout(() => {
+      try { localStorage.setItem(PET_STORAGE_KEY, JSON.stringify({ ...preferences, position, layoutVersion: 2 })) } catch { /* Optional */ }
+    }, 180)
+    return () => clearTimeout(timer)
+  }, [preferences, position, dragging])
 
   useEffect(() => {
-    const resize = () => setPosition(p => clampToViewport(p, effectiveSize))
+    const media = matchMedia(smallScreen)
+    const resize = () => {
+      setSmall(media.matches)
+      if (!media.matches) setPosition(p => clampToViewport(p, effectiveSize))
+    }
     resize()
     window.addEventListener('resize', resize)
     const zoom = new MutationObserver(resize)
@@ -129,7 +144,7 @@ export default function XiaoguiPet() {
     const visibility = () => setPageVisible(!document.hidden)
     document.addEventListener('visibilitychange', visibility)
     const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const motion = () => setPaused(media.matches)
+    const motion = () => setReduced(media.matches)
     media.addEventListener('change', motion)
     return () => { document.removeEventListener('visibilitychange', visibility); media.removeEventListener('change', motion) }
   }, [])
@@ -137,7 +152,7 @@ export default function XiaoguiPet() {
   useEffect(() => {
     if (!open) return
     const outside = (event: globalThis.PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); root.current?.querySelector<HTMLButtonElement>('.xiaogui-character')?.focus() } }
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); root.current?.querySelector<HTMLButtonElement>('.xiaogui-character, .xiaogui-dock')?.focus() } }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
@@ -155,12 +170,12 @@ export default function XiaoguiPet() {
   }, [open, panelMode, panelScale, view.height])
 
   useEffect(() => {
-    if (!motion.ready || !preferences.wander || preferences.collapsed || !animated || dragging || open || action !== 'idle' || queued || !enabled) return
+    if (docked || !motion.ready || !preferences.wander || preferences.collapsed || !animated || dragging || open || action !== 'idle' || queued || !enabled) return
     const timer = setTimeout(() => {
       perform('walk', '我去旁边走两步。')
     }, 26000)
     return () => clearTimeout(timer)
-  }, [motion.ready, preferences.wander, preferences.collapsed, animated, dragging, open, action, queued, enabled, perform])
+  }, [docked, motion.ready, preferences.wander, preferences.collapsed, animated, dragging, open, action, queued, enabled, perform])
 
   const pointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return
@@ -200,7 +215,7 @@ export default function XiaoguiPet() {
   }
   const doAction = (next: PetAction, message: string) => {
     perform(next, message)
-    setOpen(false)
+    if (!docked) setOpen(false)
   }
 
   if (!enabled) return null
@@ -216,31 +231,42 @@ export default function XiaoguiPet() {
     panelX = position.x + effectiveSize + 12
     panelTop = fitTop(position.y + effectiveSize - actualPanelHeight)
   } else if (position.y < actualPanelHeight + 24) panelTop = fitTop(position.y + effectiveSize + 12)
-  return createPortal(<div ref={root} className={`xiaogui-pet${dragging ? ' is-dragging' : ''}${animated ? '' : ' is-paused'}`} style={{ left: position.x, top: position.y, width: effectiveSize, height: effectiveSize, '--pet-size': `${size}px` } as CSSProperties}>
+  if (docked) {
+    panelX = Math.max(12, view.width - panelWidth - 12)
+    panelTop = fitTop(74)
+  }
+  const pet = <div ref={root} className={`xiaogui-pet${docked ? ' is-docked' : ''}${dragging ? ' is-dragging' : ''}${animated ? '' : ' is-paused'}`} style={docked ? undefined : { left: position.x, top: position.y, width: effectiveSize, height: effectiveSize, '--pet-size': `${size}px` } as CSSProperties}>
     <div className="xiaogui-live" role="status" aria-live="polite">{bubble}</div>
-    {bubble && !open && !preferences.collapsed && <div className={`xiaogui-bubble ${position.y < 100 ? 'below' : ''}`} aria-hidden="true" style={{ left: panelLeft, width: panelWidth }}>{bubble}</div>}
-    <section id="xiaogui-panel-content" hidden={!open || preferences.collapsed} className={`xiaogui-panel${panelMode === 'chat' ? ' xiaogui-panel--chat' : ''}`} aria-label="小星互动面板" style={{ position: 'fixed', left: panelX, top: panelTop, width: 360, maxHeight: (view.height - 24) / panelScale, transform: `scale(${panelScale})`, transformOrigin: 'top left' }}>
+    {docked && <button className="xiaogui-dock" aria-label="小星互动" aria-expanded={open} onClick={() => setOpen(v => !v)}><PetPortrait /></button>}
+    {!docked && bubble && !open && !preferences.collapsed && <div className={`xiaogui-bubble ${position.y < 100 ? 'below' : ''}`} aria-hidden="true" style={{ left: panelLeft, width: panelWidth }}>{bubble}</div>}
+    <section id="xiaogui-panel-content" hidden={!open || (!docked && preferences.collapsed)} className={`xiaogui-panel${panelMode === 'chat' ? ' xiaogui-panel--chat' : ''}`} aria-label="小星互动面板" style={{ position: 'fixed', left: panelX, top: panelTop, width: 360, maxHeight: (view.height - 24) / panelScale, transform: `scale(${panelScale})`, transformOrigin: 'top left' }}>
       <header><span className="xiaogui-avatar"><PetPortrait /></span><div><strong>小星</strong><span>{queued ? '等这个动作做完就来' : PET_LABELS[action]} · 你的星图伙伴</span></div><button aria-label="关闭互动面板" onClick={() => setOpen(false)}><X size={16} /></button></header>
       <div className="xiaogui-tabs" role="tablist" aria-label="小星功能">
         <button id="xiaogui-chat-tab" role="tab" aria-selected={panelMode === 'chat'} aria-controls="xiaogui-chat-content" onClick={() => setPanelMode('chat')}>和小星聊天</button>
         <button id="xiaogui-actions-tab" role="tab" aria-selected={panelMode === 'actions'} aria-controls="xiaogui-actions-content" onClick={() => setPanelMode('actions')}>日常互动</button>
       </div>
-      <div id="xiaogui-chat-content" role="tabpanel" aria-labelledby="xiaogui-chat-tab" hidden={panelMode !== 'chat'}><CompanionChat active={open && !preferences.collapsed && panelMode === 'chat'} /></div>
+      <div id="xiaogui-chat-content" role="tabpanel" aria-labelledby="xiaogui-chat-tab" hidden={panelMode !== 'chat'}><CompanionChat active={open && (docked || !preferences.collapsed) && panelMode === 'chat'} /></div>
       <div id="xiaogui-actions-content" role="tabpanel" aria-labelledby="xiaogui-actions-tab" hidden={panelMode !== 'actions'}>
+      {docked && open && <div className="xiaogui-sample"><PetMotionSurface key={retry} command={command} paused={!animated} onState={motionState} onTravel={travel} onAvailability={setMotion} /></div>}
       <div className="xiaogui-actions">
-        {ACTIONS.map(item => <button key={item.action} disabled={!motion.ready} onClick={() => doAction(item.action, item.message)} aria-pressed={action === item.action}><item.icon size={19} /><span>{item.label}</span></button>)}
+        {ACTIONS.map(item => <button key={item.action} disabled={paused || !motion.ready} onClick={() => doAction(item.action, item.message)} aria-pressed={action === item.action}><item.icon size={19} /><span>{item.label}</span></button>)}
       </div>
       {motion.error && <><p role="status">{motion.error}</p><button className="xiaogui-wake" onClick={() => setRetry(value => value + 1)}>重新加载动作</button></>}
-      {action === 'sleep' && <button className="xiaogui-wake" disabled={!motion.ready} onClick={() => doAction('idle', '睡醒啦！继续陪你。')}>叫醒小星</button>}
-      <div className="xiaogui-size"><span>显示大小</span><div>{(['small', 'medium', 'large'] as const).map((key, i) => <button key={key} aria-pressed={preferences.size === key} onClick={() => setPreferences(p => ({ ...p, size: key }))}>{['小', '中', '大'][i]}</button>)}</div></div>
-      <label className="xiaogui-setting"><span>偶尔自己散步</span><input type="checkbox" checked={preferences.wander} onChange={event => setPreferences(p => ({ ...p, wander: event.target.checked }))} /></label>
-      <label className="xiaogui-setting"><span>安静模式 · 暂停动画</span><input type="checkbox" checked={paused} onChange={event => setPaused(event.target.checked)} /></label>
-      <footer><button onClick={() => { setPosition(defaultPosition(size)); setOpen(false) }}><RotateCcw size={14} />回到角落</button><button onClick={() => { setPreferences(p => ({ ...p, collapsed: true })); setOpen(false); setBubble('') }}><Minimize2 size={14} />收起</button></footer>
-      <p>拖动换位置，也可聚焦后按方向键移动</p>
+      {action === 'sleep' && <button className="xiaogui-wake" disabled={paused || !motion.ready} onClick={() => doAction('idle', '睡醒啦！继续陪你。')}>叫醒小星</button>}
+      {!docked && <><div className="xiaogui-size"><span>显示大小</span><div>{(['small', 'medium', 'large'] as const).map((key, i) => <button key={key} aria-pressed={preferences.size === key} onClick={() => setPreferences(p => ({ ...p, size: key }))}>{['小', '中', '大'][i]}</button>)}</div></div>
+      <label className="xiaogui-setting"><span>偶尔自己散步</span><input type="checkbox" disabled={paused} checked={preferences.wander} onChange={event => setPreferences(p => ({ ...p, wander: event.target.checked }))} /></label>
+      </>}
+      <label className="xiaogui-setting"><span>{reduced ? '跟随系统 · 已暂停动画' : '安静模式 · 暂停动画'}</span><input type="checkbox" disabled={reduced} checked={paused} onChange={event => {
+        const value = event.currentTarget.checked
+        setPreferences(p => ({ ...p, paused: value }))
+      }} /></label>
+      {!docked && <><footer><button onClick={() => { setPosition(defaultPosition(size)); setOpen(false) }}><RotateCcw size={14} />回到角落</button><button onClick={() => { setPreferences(p => ({ ...p, collapsed: true })); setOpen(false); setBubble('') }}><Minimize2 size={14} />收起</button></footer>
+      <p>拖动换位置，也可聚焦后按方向键移动</p></>}
       </div>
     </section>
-    <button className={`xiaogui-character${preferences.collapsed ? ' is-collapsed' : ''}`} aria-label={preferences.collapsed ? '展开小星桌宠' : `小星：${PET_LABELS[action]}，点击互动，拖动可移动`} aria-expanded={open} aria-controls={open ? 'xiaogui-panel-content' : undefined} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={() => { drag.current = null; setDragging(false) }} onLostPointerCapture={() => setDragging(false)} onClick={toggle} onKeyDown={keyboardMove}>
+    {!docked && <button className={`xiaogui-character${preferences.collapsed ? ' is-collapsed' : ''}`} aria-label={preferences.collapsed ? '展开小星桌宠' : `小星：${PET_LABELS[action]}，点击互动，拖动可移动`} aria-expanded={open} aria-controls={open ? 'xiaogui-panel-content' : undefined} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={() => { drag.current = null; setDragging(false) }} onLostPointerCapture={() => setDragging(false)} onClick={toggle} onKeyDown={keyboardMove}>
       {preferences.collapsed ? <><PetPortrait /><span>小星</span></> : <PetMotionSurface key={retry} command={command} paused={!animated || dragging} onState={motionState} onTravel={travel} onAvailability={setMotion} />}
-    </button>
-  </div>, document.body)
+    </button>}
+  </div>
+  return docked ? pet : createPortal(pet, document.body)
 }

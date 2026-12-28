@@ -29,9 +29,11 @@ export default function MessageBell() {
   const [loading, setLoading] = useState(false)
   const wrapperRef = useRef<HTMLDivElement>(null)
 
-  // 弹窗尺寸状态 — 用户可拖拽右下角调整
+  const [failed, setFailed] = useState(false)
+  const fetchList = useRef<AbortController | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   const [size, setSize] = useState({ width: 360, height: 520 })
-  const resizeRef = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null)
+  const resizeRef = useRef<{ startX: number; startY: number; startW: number; startH: number; right: number; top: number } | null>(null)
 
   // 聊天弹窗状态
   const [chatOpen, setChatOpen] = useState(false)
@@ -42,7 +44,7 @@ export default function MessageBell() {
 
   // ── 未读数:首次加载 + 20s 轮询 + xingtu:msg-read 事件即时刷新 ──
   const refreshUnread = useCallback(async () => {
-    if (!seekerId) return
+    if (!seekerId || document.hidden) return
     try {
       const r = await fetch('/api/jobseeker/unread-total')
       const d = await r.json()
@@ -54,9 +56,11 @@ export default function MessageBell() {
     refreshUnread()
     const timer = setInterval(refreshUnread, 20000)
     const onMsgRead = () => refreshUnread()
+    document.addEventListener('visibilitychange', onMsgRead)
     window.addEventListener('xingtu:msg-read', onMsgRead)
     return () => {
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onMsgRead)
       window.removeEventListener('xingtu:msg-read', onMsgRead)
     }
   }, [refreshUnread])
@@ -64,62 +68,72 @@ export default function MessageBell() {
   // 打开弹窗时拉对话列表
   const loadConversations = useCallback(async () => {
     if (!seekerId) return
+    fetchList.current?.abort()
+    const request = new AbortController()
+    fetchList.current = request
     setLoading(true)
+    setFailed(false)
     try {
-      const r = await fetch('/api/jobseeker/conversations?size=100')
+      const r = await fetch('/api/jobseeker/conversations?size=100', { signal: request.signal })
       const d = await r.json()
-      if (d.success && d.data) {
-        setConversations(d.data.conversations || [])
+      if (!r.ok || !d.success || !Array.isArray(d.data?.conversations)) throw Error()
+      if (!request.signal.aborted) {
+        setConversations(d.data.conversations)
         setUnread(d.data.unread_total || 0)
       }
-    } catch { /* ignore */ } finally { setLoading(false) }
+    } catch {
+      if (!request.signal.aborted) setFailed(true)
+    } finally {
+      if (!request.signal.aborted) setLoading(false)
+    }
   }, [seekerId])
 
   useEffect(() => {
-    if (open) loadConversations()
+    if (!open) return
+    loadConversations()
+    return () => fetchList.current?.abort()
   }, [open, loadConversations])
 
-  // 外部点击关闭(点在弹窗/铃铛外)
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [open])
+  function dismiss() {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
 
-  // ── 拖拽改尺寸(右下角) ──
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    resizeRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      startW: size.width,
-      startH: size.height,
+  useEffect(() => {
+    if (!open || chatOpen) return
+    const outside = (e: Event) => {
+      if (!wrapperRef.current?.contains(e.target as Node)) setOpen(false)
     }
-    document.addEventListener('mousemove', onResize)
-    document.addEventListener('mouseup', endResize)
+    const escape = (e: KeyboardEvent) => {
+      if (!e.defaultPrevented && e.key === 'Escape') dismiss()
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open, chatOpen])
+
+  // The panel stays anchored to the bell on its right edge.
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary || e.button !== 0) return
+    const box = e.currentTarget.parentElement!.getBoundingClientRect()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    resizeRef.current = {
+      startX: e.clientX, startY: e.clientY, startW: box.width, startH: box.height,
+      right: box.right, top: box.top,
+    }
   }
-  const onResize = (e: MouseEvent) => {
-    if (!resizeRef.current) return
-    const dx = e.clientX - resizeRef.current.startX
-    const dy = e.clientY - resizeRef.current.startY
-    const minW = 280, minH = 360
-    const maxW = Math.max(minW, window.innerWidth - 40)
-    const maxH = Math.max(minH, window.innerHeight - 40)
+  const onResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = resizeRef.current
+    if (!start || !e.currentTarget.hasPointerCapture(e.pointerId)) return
     setSize({
-      width: Math.max(minW, Math.min(maxW, resizeRef.current.startW + dx)),
-      height: Math.max(minH, Math.min(maxH, resizeRef.current.startH + dy)),
+      width: Math.min(start.right - 12, Math.max(280, start.startW + start.startX - e.clientX)),
+      height: Math.min(window.innerHeight - start.top - 12, Math.max(220, start.startH + e.clientY - start.startY)),
     })
-  }
-  const endResize = () => {
-    resizeRef.current = null
-    document.removeEventListener('mousemove', onResize)
-    document.removeEventListener('mouseup', endResize)
   }
 
   // 打开聊天弹窗(复用 ChatDialog)
@@ -160,7 +174,7 @@ export default function MessageBell() {
         onClick={() => setOpen(o => !o)}
         className="relative p-2.5 rounded-lg transition-colors hover:bg-[var(--color-surface-container)]"
         style={{ color: 'var(--color-on-surface-variant)' }}
-        aria-label="消息"
+        ref={trigger} aria-label="消息" aria-expanded={open}
         title="消息"
       >
         <Bell className="h-5 w-5" />
@@ -182,7 +196,7 @@ export default function MessageBell() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.96 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-full mt-2 rounded-2xl border shadow-xl overflow-hidden z-50 flex flex-col"
+            role="region" aria-label="会话列表" className="xt-inbox absolute right-0 top-full mt-2 rounded-2xl border shadow-xl overflow-hidden z-50 flex flex-col"
             style={{
               width: size.width,
               height: size.height,
@@ -203,7 +217,7 @@ export default function MessageBell() {
                 )}
               </div>
               <button
-                onClick={() => setOpen(false)}
+                onClick={dismiss}
                 className="p-1 rounded hover:bg-[var(--color-surface-container)]"
                 style={{ color: 'var(--color-on-surface-variant)' }}
                 aria-label="关闭"
@@ -214,7 +228,12 @@ export default function MessageBell() {
 
             {/* Body:对话列表 */}
             <div className="flex-1 overflow-y-auto">
-              {loading ? (
+              {failed ? (
+                <div className="p-6 text-sm text-center" role="alert">
+                  消息暂时加载失败。
+                  <button onClick={loadConversations} className="underline p-2">重新加载</button>
+                </div>
+              ) : loading && conversations.length === 0 ? (
                 <div className="flex items-center justify-center h-full gap-2" style={{ color: 'var(--color-on-surface-variant)' }}>
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span className="text-xs">加载中</span>
@@ -229,10 +248,10 @@ export default function MessageBell() {
                 </div>
               ) : (
                 conversations.map(conv => (
-                  <div
+                  <button
                     key={conv.match_record_id}
                     onClick={() => openChat(conv)}
-                    className="flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors border-b hover:bg-[var(--color-surface-container-low)]"
+                    className="w-full text-left flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors border-b hover:bg-[var(--color-surface-container-low)]"
                     style={{ borderColor: 'var(--color-outline-variant)' }}
                   >
                     <div className="relative shrink-0">
@@ -267,20 +286,15 @@ export default function MessageBell() {
                         <ChevronRight className="h-3 w-3 shrink-0 ml-2" style={{ color: 'var(--color-on-surface-variant)' }} />
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
 
-            {/* ── 右下角拖拽手柄 ── */}
             <div
-              onMouseDown={startResize}
-              className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize"
-              style={{
-                background:
-                  'linear-gradient(135deg, transparent 50%, var(--color-on-surface-variant) 50%, var(--color-on-surface-variant) 55%, transparent 55%, transparent 65%, var(--color-on-surface-variant) 65%, var(--color-on-surface-variant) 70%, transparent 70%, transparent 80%, var(--color-on-surface-variant) 80%, var(--color-on-surface-variant) 85%, transparent 85%)',
-                opacity: 0.4,
-              }}
+              onPointerDown={startResize} onPointerMove={onResize}
+              onLostPointerCapture={() => { resizeRef.current = null }}
+              className="xt-resize absolute bottom-0 left-0 w-6 h-6 touch-none cursor-nesw-resize"
               title="拖动调整大小"
             />
           </motion.div>

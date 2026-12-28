@@ -180,7 +180,7 @@ export default function Interview() {
 
   useEffect(() => { answerRef.current = answer }, [answer])
   useEffect(() => {
-    if (shouldFollow.current) bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    if (shouldFollow.current) bottom.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' })
   }, [history, question, interim, busy])
   useEffect(() => {
     if (stage !== 'session' || !autoMic || error) return

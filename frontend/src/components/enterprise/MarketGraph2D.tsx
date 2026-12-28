@@ -9,9 +9,11 @@
  *   hover  — 显示市场数据 tooltip
  *   点击   — 进入 focus+context:聚焦节点及其邻居高亮,其余淡化但保留位置(不做布局跳动)
  *   空白   — 退出聚焦
- *   工具栏 — 通过 ref 暴露 fit() / focusNode()
+ *   工具栏 — 通过 ref 暴露 fit()
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { animate } from 'framer-motion'
+import { useTheme } from '../ThemeProvider'
 import ForceGraph2D from 'react-force-graph-2d'
 import { forceCollide } from 'd3-force'
 
@@ -53,7 +55,6 @@ export interface MarketGraphData {
 
 export interface MarketGraphHandle {
   fit: () => void
-  focusNode: (id: string) => void
 }
 
 interface Props {
@@ -62,8 +63,16 @@ interface Props {
   onSelect: (id?: string) => void
 }
 
-const cssVar = (name: string, fallback: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+const palette = (host: HTMLElement) => {
+  const css = getComputedStyle(host)
+  const read = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
+  return {
+    job: read('--ent-job', '#5b4bd6'), skill: read('--ent-skill', '#0e7490'),
+    up: read('--accent-green', '#047857'), down: read('--accent-red', '#be123c'),
+    label: read('--color-on-surface', '#171a26'), link: read('--color-outline', '#7b8194'),
+    halo: read('--color-background', '#f6f7fb'),
+  }
+}
 
 const withAlpha = (hex: string, alpha: number) => {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex
@@ -73,13 +82,6 @@ const withAlpha = (hex: string, alpha: number) => {
 
 const linkEndId = (end: string | MarketNode) => (typeof end === 'object' ? end.id : end)
 
-// 每个节点固定的漂浮相位,避免同步摆动
-const phaseOf = (id: string) => {
-  let h = 0
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 997
-  return (h / 997) * Math.PI * 2
-}
-
 const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2D(
   { data, selectedId, onSelect },
   ref,
@@ -87,49 +89,76 @@ const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2
   const wrapRef = useRef<HTMLDivElement>(null)
   const fgRef = useRef<any>(null)
   const fittedRef = useRef(false)
-  const ambientRef = useRef(false)
+  const camera = useRef<{ stop: () => void } | null>(null)
+  const { theme } = useTheme()
+  const [colors, setColors] = useState(() => palette(document.documentElement))
+  const [reduce, setReduce] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [size, setSize] = useState({ w: 800, h: 480 })
   const [hoverNode, setHoverNode] = useState<MarketNode | null>(null)
-  const [mouse, setMouse] = useState({ x: 0, y: 0 })
+  const tip = useRef<HTMLDivElement>(null)
+  const mouse = useRef({ x: 0, y: 0 })
 
-  const fit = (): boolean => {
+  const stopCamera = () => {
+    camera.current?.stop()
+    camera.current = null
+  }
+  const interrupt = () => {
+    fittedRef.current = true
+    stopCamera()
+  }
+  const moveCamera = (x: number, y: number, k: number, smooth: boolean) => {
     const fg = fgRef.current
-    if (!fg) return false
-    const ready = data.nodes.some((n) => Number.isFinite(n.x) && Number.isFinite(n.y))
-    if (!ready) return false
-    fg.zoomToFit?.(500, 36)
-    return true
+    if (!fg || ![x, y, k].every(Number.isFinite)) return
+    interrupt()
+    const from = fg.centerAt()
+    const zoom = fg.zoom()
+    const update = (progress: number) => {
+      fg.zoom(zoom + (k - zoom) * progress, 0)
+      fg.centerAt(from.x + (x - from.x) * progress, from.y + (y - from.y) * progress, 0)
+    }
+    if (reduce || !smooth || !from) {
+      fg.zoom(k, 0)
+      fg.centerAt(x, y, 0)
+    } else {
+      camera.current = animate(0, 1, { duration: .19, ease: [.2, 0, 0, 1], onUpdate: update })
+    }
+  }
+  const fit = (smooth = false, focus?: Set<string> | null) => {
+    const box = fgRef.current?.getGraphBbox(focus ? (node: MarketNode) => focus.has(node.id) : undefined)
+    if (!box || size.w < 96 || size.h < 96) return
+    const [left, right] = box.x
+    const [top, bottom] = box.y
+    const k = Math.min(2.6, (size.w - 86) / Math.max(1, right - left), (size.h - 82) / Math.max(1, bottom - top))
+    moveCamera((left + right) / 2, (top + bottom) / 2, k, smooth)
   }
 
-  useImperativeHandle(ref, () => ({
-    fit: () => { fit() },
-    focusNode: (id: string) => {
-      const n = data.nodes.find((x) => x.id === id)
-      // 位置未就绪时 centerAt(NaN) 会把相机矩阵弄坏,导致整张图消失
-      if (n && Number.isFinite(n.x) && Number.isFinite(n.y)) {
-        fgRef.current?.centerAt?.(n.x as number, n.y as number, 600)
-        fgRef.current?.zoom?.(1.8, 600)
-      }
-    },
-  }), [data])
+  useImperativeHandle(ref, () => ({ fit: () => fit(true) }))
+
+  useEffect(() => {
+    if (wrapRef.current) setColors(palette(wrapRef.current))
+  }, [theme])
 
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
+    const media = matchMedia('(prefers-reduced-motion: reduce)')
+    const change = () => {
+      stopCamera()
+      setReduce(media.matches)
+    }
+    const ro = new ResizeObserver(() => {
+      stopCamera()
+      const { clientWidth: w, clientHeight: h } = el
+      if (w && h) setSize(prev => prev.w === w && prev.h === h ? prev : { w, h })
+    })
+    media.addEventListener('change', change)
     ro.observe(el)
-    return () => ro.disconnect()
+    return () => {
+      stopCamera()
+      ro.disconnect()
+      media.removeEventListener('change', change)
+    }
   }, [])
-
-  const colors = useMemo(() => ({
-    job: cssVar('--ent-job', '#5b4bd6'),
-    skill: cssVar('--ent-skill', '#0e7490'),
-    up: cssVar('--accent-green', '#047857'),
-    down: cssVar('--accent-red', '#be123c'),
-    label: cssVar('--color-on-surface', '#171a26'),
-    link: cssVar('--color-outline', '#7b8194'),
-    halo: cssVar('--color-background', '#f6f7fb'),
-  }), [])
 
   const maxHeat = useMemo(() => {
     const vals = data.nodes.filter((n) => n.type === 'Skill')
@@ -157,28 +186,18 @@ const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2
     fg.d3Force('charge')?.strength(-85)
     fg.d3Force('link')?.distance(40)
     fg.d3Force('collide', forceCollide((n: any) => nodeRadius(n as MarketNode) + 7).iterations(2) as any)
-    // 保持引擎恒温,让漂浮有连续帧可画(reduced-motion 时保持静态)
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ambientRef.current = !reduce
-    if (!reduce) {
-      fg.d3AlphaMin?.(0)
-      fg.cooldownTicks?.(Infinity)
-    }
+    fittedRef.current = false
     fg.d3ReheatSimulation?.()
+    return stopCamera
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data])
 
-  // 布局稳定后自适应视野;位置未就绪时重试,避免相机停在坏状态
   useEffect(() => {
-    fittedRef.current = false
-    const tryFit = () => {
-      if (!fittedRef.current && fit()) fittedRef.current = true
-    }
-    const t1 = setTimeout(tryFit, 900)
-    const t2 = setTimeout(tryFit, 2200)
-    return () => { clearTimeout(t1); clearTimeout(t2) }
+    // When the detail panel changes the available area, keep the selected
+    // node and its neighbors together. A drag or wheel cancels this move.
+    if (fittedRef.current || focusSet) fit(true, focusSet)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data])
+  }, [size, focusSet])
 
   const nodeRadius = (n: MarketNode) => {
     if (n.type === 'OwnJob') return 11
@@ -186,23 +205,11 @@ const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2
     return 4 + 8.5 * heat
   }
 
-  // 漂浮只在绘制层生效(不改布局与命中区),幅度 2px 左右
-  const floatOffset = (id: string) => {
-    if (!ambientRef.current) return { x: 0, y: 0 }
-    const now = performance.now()
-    const ph = phaseOf(id)
-    return {
-      x: Math.sin(now / 1600 + ph) * 2.2,
-      y: Math.cos(now / 2100 + ph * 1.3) * 1.8,
-    }
-  }
-
   const paintNode = (node: any, ctx: CanvasRenderingContext2D, scale: number) => {
     const n = node as MarketNode
     const r = nodeRadius(n)
-    const off = floatOffset(n.id)
-    const nx = node.x + off.x
-    const ny = node.y + off.y
+    const nx = node.x
+    const ny = node.y
     const isJob = n.type === 'OwnJob'
     const isSelected = selectedId === n.id
     const dimmed = focusSet ? !focusSet.has(n.id) : false
@@ -259,12 +266,16 @@ const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2
     ctx.globalAlpha = 1
   }
 
+  const tipPosition = () => ({
+    left: Math.max(0, Math.min(mouse.current.x + 14, size.w - 250)),
+    top: Math.max(0, Math.min(mouse.current.y + 14, size.h - 138)),
+  })
   const tooltip = hoverNode && (
     <div
+      ref={tip}
       className="absolute z-10 pointer-events-none rounded-lg px-3 py-2 text-xs max-w-[240px] ent-panel"
       style={{
-        left: Math.min(mouse.x + 14, size.w - 250),
-        top: Math.min(mouse.y + 14, size.h - 130),
+        ...tipPosition(),
         color: 'var(--color-on-surface)',
       }}
     >
@@ -295,9 +306,18 @@ const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2
     <div
       ref={wrapRef}
       className="relative w-full h-full overflow-hidden"
+      onPointerDownCapture={interrupt}
+      onWheelCapture={interrupt}
+      onPointerLeave={() => setHoverNode(null)}
       onMouseMove={(e) => {
         const rect = wrapRef.current?.getBoundingClientRect()
-        if (rect) setMouse({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+        if (!rect) return
+        mouse.current = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+        if (tip.current) {
+          const { left, top } = tipPosition()
+          tip.current.style.left = left + 'px'
+          tip.current.style.top = top + 'px'
+        }
       }}
     >
       <ForceGraph2D
@@ -314,26 +334,29 @@ const MarketGraph2D = forwardRef<MarketGraphHandle, Props>(function MarketGraph2
           ctx.fill()
         }}
         onNodeHover={(n: any) => setHoverNode((n as MarketNode) || null)}
-        onNodeClick={(n: any) => onSelect((n as MarketNode).id)}
+        onNodeClick={(n: MarketNode) => {
+          setHoverNode(null)
+          onSelect(n.id === selectedId ? undefined : n.id)
+        }}
         onBackgroundClick={() => onSelect(undefined)}
         onEngineStop={() => {
-          if (!fittedRef.current && fit()) fittedRef.current = true
+          if (!fittedRef.current) fit(false, focusSet)
         }}
         linkCanvasObject={(link: any, ctx: CanvasRenderingContext2D) => {
           const s = link.source
           const t = link.target
           if (!s || !t || s.x == null || t.x == null) return
-          const so = floatOffset(s.id)
-          const to = floatOffset(t.id)
           const inFocus = !focusSet || (focusSet.has(s.id) && focusSet.has(t.id))
           ctx.strokeStyle = withAlpha(colors.link, inFocus ? 0.45 : 0.08)
           ctx.lineWidth = 1
           ctx.beginPath()
-          ctx.moveTo(s.x + so.x, s.y + so.y)
-          ctx.lineTo(t.x + to.x, t.y + to.y)
+          ctx.moveTo(s.x, s.y)
+          ctx.lineTo(t.x, t.y)
           ctx.stroke()
         }}
-        cooldownTime={1800}
+        warmupTicks={40}
+        cooldownTicks={reduce ? 0 : 18}
+        cooldownTime={280}
         d3AlphaDecay={0.02}
       />
       {tooltip}

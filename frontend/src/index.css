@@ -79,6 +79,7 @@
 }
 
 [data-theme="dark"] {
+  --color-primary-fixed: #1B3059;
   --color-primary: #6B9EFF;
   --color-primary-container: #003EA8;
   --color-on-primary: #00174B;
@@ -153,13 +154,11 @@ html, body, #root {
   overflow: hidden;
 }
 
-/* 屏幕上统一放大网页内容，打印使用原始尺寸。 */
-@media screen {
-  html { zoom: 125%; }
-}
-
-/* ─── 全局字体放大 ─── */
+/* 保持视口与触控坐标一致。只在大屏平滑增加字号，不改变页面缩放。 */
 html { font-size: 15px; }
+@media screen {
+  html { font-size: clamp(15px, calc(10px + .39vw), 18px); }
+}
 
 h1, h2, h3, h4, h5, h6 { font-family: var(--font-headline); }
 

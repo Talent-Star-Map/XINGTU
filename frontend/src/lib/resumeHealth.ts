@@ -1,56 +1,22 @@
-/** 简历健康度打分
- *
- * 纯前端计算，不发请求：用户每敲一个字都应该看到分数变化，走接口会卡。
- * 评分只反映「这份简历是否完整、是否写得具体」，不代表岗位匹配度——
- * 后者走 `/api/resume-center/{id}/analyze`，用的是人岗匹配引擎。
- *
- * 三个维度：完整度 40 / 内容质量 30 / 篇幅规范 30。
- */
-
-export interface HealthItem {
-  key: string
-  label: string
-  score: number
-  max: number
-  hint: string
-}
-
-export interface HealthReport {
-  total: number
-  level: 'excellent' | 'good' | 'fair' | 'poor'
-  levelText: string
-  items: HealthItem[]
-  /** 扣分项（score < max），按扣分多少排序，前端直接列 */
-  issues: HealthItem[]
-}
-
 type AnySection = {
   type?: string
   section_type?: string
   content?: any
+  visible?: number | boolean
 }
 
 const sectionType = (s: AnySection) => s.type || s.section_type || ''
 const items = (c: any): any[] => (Array.isArray(c?.items) ? c.items : [])
 
-function textLength(value: unknown): number {
-  return typeof value === 'string' ? value.replace(/\s/g, '').length : 0
-}
-
-function hasQuantified(text: string): boolean {
-  return /\d/.test(text) && /(%|％|倍|万|千|百|ms|s\b|QPS|用户|人|条|个)/i.test(text)
-}
-
-function clamp(n: number, max: number): number {
-  return Math.max(0, Math.min(max, n))
-}
+const filled = (value: unknown) => typeof value === 'string' && value.trim().length > 0
+const visible = (section: AnySection) => section.visible !== 0 && section.visible !== false
 
 /** 收集简历里的技能名：技能区块优先，为空时退回工作/项目的技术栈 */
 export function collectResumeSkills(sections: AnySection[]): string[] {
   const byType: Record<string, AnySection> = {}
   for (const s of sections || []) {
     const t = sectionType(s)
-    if (t) byType[t] = s
+    if (t && visible(s)) byType[t] = s
   }
   const out: string[] = []
   for (const cat of byType.skills?.content?.categories || []) {
@@ -71,137 +37,69 @@ export function collectResumeSkills(sections: AnySection[]): string[] {
   return out
 }
 
+export interface HealthItem {
+  section: string
+  label: string
+  hint: string
+  field?: string
+  missing?: boolean
+  hidden?: boolean
+}
+export interface HealthReport {
+  issues: HealthItem[]
+}
+
+/** Check the information visible in the exported document. No score or minimum length. */
 export function computeResumeHealth(sections: AnySection[]): HealthReport {
-  const byType: Record<string, AnySection> = {}
-  for (const s of sections || []) {
-    const t = sectionType(s)
-    if (t) byType[t] = s
+  const issues: HealthItem[] = []
+  const find = (key: string) => sections.find(s => sectionType(s) === key && visible(s))
+  function flag(section: string, label: string, hint: string, field?: string) {
+    const match = sections.find(s => sectionType(s) === section)
+    if (issues.some(i => i.section === section && i.field === field)) return
+    if (match && !find(section)) {
+      if (!issues.some(i => i.section === section)) issues.push({
+        section, label: match.section_type === 'personal_info' ? '个人信息已隐藏' : label,
+        hint: '这部分已隐藏，导出时不会显示。', hidden: true,
+      })
+    } else {
+      issues.push({ section, label, hint, field, missing: !match })
+    }
   }
-
-  const personal = byType.personal_info?.content || {}
-  const summary = byType.summary?.content || {}
-  const skills = byType.skills?.content || {}
-  const works = items(byType.work_experience?.content)
-  const edus = items(byType.education?.content)
-  const projects = items(byType.projects?.content)
-
-  const allSkills = collectResumeSkills(sections)
-
-  const expItems = [...works, ...projects]
-  const detailed = expItems.filter(i => (i?.highlights || []).filter(Boolean).length >= 2).length
-  const quantified = expItems.filter(i =>
-    hasQuantified(`${i?.description || ''} ${(i?.highlights || []).join(' ')}`),
-  ).length
-  const totalText = expItems
-    .map(i => `${i?.description || ''}${(i?.highlights || []).join('')}`)
-    .join('').length + textLength(summary.text)
-
-  // ── 完整度 40 ──
-  const contactOk = (personal.fullName ? 4 : 0) +
-    ((personal.email ? 3 : 0) + (personal.phone ? 3 : 0))
-  const completeness: HealthItem[] = [
-    {
-      key: 'personal',
-      label: '个人信息与联系方式',
-      score: contactOk,
-      max: 10,
-      hint: contactOk === 10 ? '姓名、邮箱、手机号齐全' : '补上姓名和手机号，HR 才能联系到你',
-    },
-    {
-      key: 'summary',
-      label: '个人简介',
-      score: textLength(summary.text) >= 30 ? 6 : textLength(summary.text) > 0 ? 3 : 0,
-      max: 6,
-      hint: textLength(summary.text) >= 30 ? '已有 30 字以上简介' : '用 2~3 句话写清方向、年限和最擅长的技术',
-    },
-    {
-      key: 'work',
-      label: '工作经历',
-      score: works.filter(i => i?.company && i?.position).length > 0 ? 8 : 0,
-      max: 8,
-      hint: works.length ? '已填写工作经历' : '哪怕只有实习或项目经历，也建议单独成条',
-    },
-    {
-      key: 'education',
-      label: '教育背景',
-      score: edus.filter(i => i?.institution).length > 0 ? 6 : 0,
-      max: 6,
-      hint: edus.length ? '已填写教育背景' : '补上学校、学历与专业',
-    },
-    {
-      key: 'skills',
-      label: '技能特长',
-      score: allSkills.length > 0 ? 6 : 0,
-      max: 6,
-      hint: allSkills.length ? `已填 ${allSkills.length} 项技能` : '技能是匹配打分的核心，建议单独整理',
-    },
-    {
-      key: 'projects',
-      label: '项目经历',
-      score: projects.filter(i => i?.name).length > 0 ? 4 : 0,
-      max: 4,
-      hint: projects.length ? '已填写项目经历' : '项目经历能明显提升可信度',
-    },
-  ]
-
-  // ── 内容质量 30 ──
-  const quality: HealthItem[] = [
-    {
-      key: 'highlights',
-      label: '成果分点描述',
-      score: expItems.length === 0 ? 0 : clamp(Math.round((detailed / expItems.length) * 10), 10),
-      max: 10,
-      hint: detailed ? `${detailed} 条经历拆出了成果要点` : '把大段描述拆成 2~4 条成果，读起来轻松很多',
-    },
-    {
-      key: 'quantified',
-      label: '量化数据',
-      score: expItems.length === 0 ? 0 : clamp(Math.round((quantified / expItems.length) * 10), 10),
-      max: 10,
-      hint: quantified ? `${quantified} 条经历带数字` : '写清「提升多少、支撑多少用户、耗时缩短多少」更有说服力',
-    },
-    {
-      key: 'skill-depth',
-      label: '技能密度',
-      score: clamp(Math.round((allSkills.length / 8) * 10), 10),
-      max: 10,
-      hint: allSkills.length >= 8 ? `共 ${allSkills.length} 项技能` : `目前 ${allSkills.length} 项技能，建议补到 8 项以上`,
-    },
-  ]
-
-  // ── 篇幅规范 30 ──
-  const contactHalf = (personal.email ? 5 : 0) + (personal.phone ? 5 : 0)
-  const summaryLen = textLength(summary.text)
-  const layout: HealthItem[] = [
-    {
-      key: 'contact-complete',
-      label: '联系方式完整',
-      score: contactHalf,
-      max: 10,
-      hint: contactHalf === 10 ? '邮箱与手机号都有' : '邮箱、手机号缺一项都会影响投递',
-    },
-    {
-      key: 'summary-length',
-      label: '简介篇幅',
-      score: summaryLen >= 60 && summaryLen <= 300 ? 10 : summaryLen > 0 ? 5 : 0,
-      max: 10,
-      hint: summaryLen > 300 ? '简介偏长，建议压到 300 字内' : summaryLen < 60 ? '简介偏短，建议补充到 60 字以上' : '简介篇幅合适',
-    },
-    {
-      key: 'volume',
-      label: '内容体量',
-      score: totalText >= 800 && totalText <= 4000 ? 10 : totalText >= 400 ? 6 : totalText > 0 ? 3 : 0,
-      max: 10,
-      hint: totalText > 4000 ? '内容偏多，一页装不下时 HR 容易跳过' : totalText < 800 ? '正文偏少，建议补充经历细节' : '内容体量适中',
-    },
-  ]
-
-  const all = [...completeness, ...quality, ...layout]
-  const total = Math.round(all.reduce((sum, i) => sum + i.score, 0))
-  const level: HealthReport['level'] =
-    total >= 85 ? 'excellent' : total >= 70 ? 'good' : total >= 50 ? 'fair' : 'poor'
-  const levelText = { excellent: '优秀', good: '良好', fair: '一般', poor: '待完善' }[level]
-  const issues = all.filter(i => i.score < i.max).sort((a, b) => (b.max - b.score) - (a.max - a.score))
-
-  return { total, level, levelText, items: all, issues }
+  const basic = find('personal_info')?.content || {}
+  if (!filled(basic.fullName)) flag('personal_info', '姓名', '填写你投递时使用的姓名。', 'fullName')
+  if (!filled(basic.phone) && !filled(basic.email)) {
+    flag('personal_info', '联系方式', '留一个能收到通知的邮箱或电话。', 'email')
+  } else {
+    if (filled(basic.email) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(basic.email.trim()))
+      flag('personal_info', '核对邮箱', '邮箱格式可能有误，请检查地址。', 'email')
+    if (filled(basic.phone) && basic.phone.replace(/\D/g, '').length < 6)
+      flag('personal_info', '核对电话', '号码可能没写全，请确认。', 'phone')
+  }
+  const projects = items(find('projects')?.content)
+  const work = items(find('work_experience')?.content)
+  const hasProject = projects.some(p => filled(p?.name))
+  const hasWork = work.some(w => filled(w?.company) || filled(w?.position))
+  const hasDetails = (item: any) => filled(item?.description) || (Array.isArray(item?.highlights) && item.highlights.some(filled))
+  if (!hasWork && !hasProject) {
+    const hasJobSection = find('work_experience') && !find('projects')
+    flag(hasJobSection ? 'work_experience' : 'projects', '项目或实践经历',
+      '可以写课程项目、实习或社团实践，说明自己负责的部分。')
+  } else {
+    for (const p of projects) {
+      if (!filled(p?.name) && hasDetails(p)) flag('projects', '补充项目名称', '为已有描述的项目加上名称。')
+      else if (filled(p?.name) && !hasDetails(p)) flag('projects','补充个人贡献', '说明你在「' + p.name + '」中做了什么，以及结果如何。')
+    }
+    for (const w of work) {
+      if (!filled(w?.company) && !filled(w?.position) && !hasDetails(w)) continue
+      if (!filled(w?.company) || !filled(w?.position)) flag('work_experience', '核对实践经历', '补全所在单位和担任的岗位。')
+      else if (!hasDetails(w)) flag('work_experience', '补充主要工作', '说明你在「' + w.company + '」负责的任务和成果。')
+    }
+  }
+  if (!items(find('education')?.content).some(i => filled(i?.institution)))
+    flag('education', '教育背景', '如与岗位相关，可补充学校、专业和在读情况。')
+  if (!collectResumeSkills(sections).length)
+    flag('skills', '相关技能', '列出你实际用过、能结合经历说明的技能。')
+  if (String(find('summary')?.content?.text || '').trim().length > 300)
+    flag('summary', '精简简介', '保留与目标岗位最相关的经历，把细节放到项目里。')
+  return { issues }
 }

@@ -257,7 +257,7 @@ export default function Dashboard() {
       )}
 
       {/* 统计卡片 */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" aria-busy={loading}>
+      <div className="xt-metrics grid grid-cols-2 lg:grid-cols-4 gap-4" aria-busy={loading}>
         {statsData.map((s, i) => {
           const color = METRIC_COLORS[i]
           const Icon = s.icon
@@ -265,9 +265,9 @@ export default function Dashboard() {
           return (
           <motion.button type="button" key={s.label} onClick={() => setPage(s.page)}
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.08 }}
+            transition={{ duration: reducedMotion ? 0 : 0.16 }}
             whileHover={{ scale: 1.02, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
-            className="rounded-2xl border p-5 shadow-sm text-left transition-all"
+            className="rounded-2xl border p-5 shadow-sm text-left"
             style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>{s.label}</span>
@@ -275,14 +275,8 @@ export default function Dashboard() {
                 <Icon className="h-4 w-4" style={{ color }} />
               </div>
             </div>
-            {isPending ? <div className="h-9 w-24 rounded-lg motion-safe:animate-pulse" aria-label="岗位统计加载中" style={{ background: 'var(--color-surface-container-high)' }} />
+            {isPending ? <div className="h-9 w-full max-w-24 rounded-lg motion-safe:animate-pulse" aria-label="岗位统计加载中" style={{ background: 'var(--color-surface-container-high)' }} />
               : <p className="text-3xl font-bold tabular-nums" style={{ color }}>{s.value === null ? '—' : <StatsCounter value={s.value} />}</p>}
-            <div aria-hidden="true" className="mt-3 h-1 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-              <motion.div className="h-full rounded-full"
-                initial={{ width: 0 }} animate={{ width: isPending ? '30%' : s.value === null ? '0%' : s.value === 0 ? '6%' : '60%', opacity: isPending ? [0.35, 1, 0.35] : 1 }}
-                transition={{ width: { duration: reducedMotion ? 0 : 0.8, delay: i * 0.1 }, opacity: { duration: 1, repeat: isPending && !reducedMotion ? Infinity : 0 } }}
-                style={{ background: `linear-gradient(90deg, ${color}, ${color}aa)` }} />
-            </div>
           </motion.button>
         )})}
       </div>
@@ -291,14 +285,14 @@ export default function Dashboard() {
       <div>
         <h2 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>快捷功能</h2>
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
-          {quickActions.map((action, i) => (
+          {quickActions.map((action) => (
             <motion.button key={action.label}
               initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 + i * 0.05 }}
+              transition={{ duration: reducedMotion ? 0 : 0.16 }}
               whileHover={{ scale: 1.02, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
               whileTap={{ scale: 0.98 }}
               onClick={() => setPage(action.page)}
-              className="rounded-2xl border p-5 text-left transition-all shadow-sm"
+              className="rounded-2xl border p-5 text-left shadow-sm"
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
               <div className="h-10 w-10 rounded-xl flex items-center justify-center mb-3" style={{ background: `${action.color}15` }}>
                 <action.icon className="h-5 w-5" style={{ color: action.color }} />
@@ -338,10 +332,10 @@ export default function Dashboard() {
                 return (
                 <motion.div key={item.id}
                   initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.4 + history.indexOf(item) * 0.05 }}
+                  transition={{ duration: reducedMotion ? 0 : 0.16 }}
                   whileHover={{ scale: 1.01, boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}
                   onClick={() => handleClickDiagnosis(item)}
-                  className="flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all"
+                  className="flex items-center justify-between p-3 rounded-xl cursor-pointer"
                   style={{ background: 'var(--color-surface)', opacity: hasDetail ? 1 : 0.7 }}>
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="h-9 w-9 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0" style={{ background: getGradeColor(item.grade) }}>
@@ -400,8 +394,7 @@ export default function Dashboard() {
               已掌握 <span className="font-bold" style={{ color: 'var(--color-primary)' }}>{skillsLoading || skillsError ? '—' : masteredSkills.size}</span> 项技能
             </p>
             <div className="mt-4 h-2 rounded-full overflow-hidden" role="progressbar" aria-label="已记录技能的掌握进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={learningPercent} style={{ background: 'var(--color-surface-container-high)' }}>
-              <motion.div className="h-full rounded-full" initial={{ width: 0 }} animate={{ width: `${learningPercent}%` }}
-                transition={{ duration: reducedMotion ? 0 : 0.8 }} style={{ background: 'linear-gradient(90deg, #3b82f6, #8b5cf6)' }} />
+              <div className="xt-measure h-full rounded-full" style={{ transform: 'scaleX(' + learningPercent / 100 + ')', background: 'linear-gradient(90deg, #3b82f6, #8b5cf6)' }} />
             </div>
             <p className="text-xs mt-2" style={{ color: 'var(--color-on-surface-variant)' }}>
               {trackedSkills.size ? `已记录 ${trackedSkills.size} 项技能，掌握进度 ${learningPercent}%` : '诊断目标岗位后，开始记录你的学习进度'}

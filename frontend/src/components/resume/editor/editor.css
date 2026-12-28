@@ -1,0 +1,143 @@
+.resume-editor {
+  --panel: var(--color-surface-container-lowest);
+  --rule: var(--color-outline-variant);
+  --ink: var(--color-on-surface);
+  --muted: var(--color-on-surface-variant);
+  color: var(--ink);
+  container: resume / inline-size;
+}
+.editor-toolbar, .editor-filename, .editor-actions, .editor-tabs, .save-state span, .editor-tools {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+}
+.editor-toolbar {
+  position: relative;
+  flex: none;
+  z-index: 5;
+  padding: .5rem .75rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+  justify-content: space-between;
+}
+.editor-filename {flex: 1;}
+.editor-filename input {
+  width: 100%; min-width: 0; max-width: 22rem; padding: .4rem;
+  border-radius: .35rem; text-overflow: ellipsis;
+}
+.editor-filename input:is(:hover,:focus) {background: var(--color-surface-container);}
+.resume-editor .save-state {min-width: 5.3rem; white-space: nowrap; color: var(--muted); font-size: .82rem;}
+.resume-editor .save-state span {gap: .3rem;}
+.save-state[data-state="saved"] svg {color: var(--color-primary);}
+.save-state[data-state="failed"] button {color: var(--color-error, #bb342d); font-weight: 600;}
+.editor-actions {gap: .2rem; flex-shrink: 0;}
+.editor-actions select, .preview-tools select {min-width: 0; max-width: 11rem;}
+.editor-toolbar button, .editor-section > div:first-child button, .preview-tools button, .rewrite-review button {
+  display: inline-flex;
+  min-width: 2rem;
+  min-height: 2.15rem;
+  align-items: center;
+  justify-content: center;
+  gap: .32rem;
+  border-radius: .5rem;
+  color: var(--muted);
+  font-size: .86rem;
+}
+.editor-actions > button {padding-inline: .45rem;}
+.editor-toolbar button:hover:not(:disabled), .editor-section button:hover:not(:disabled), .preview-tools button:hover:not(:disabled) {
+  color: var(--color-primary); background-color: var(--color-primary-fixed);
+}
+.editor-toolbar .editor-export > button, .rewrite-review .editor-primary {
+  color: var(--color-on-primary,white); background: var(--color-primary); padding-inline: .8rem;
+}
+.editor-export {order: 2;}
+.editor-toolbar .editor-health .editor-check-row {
+  width:100%;text-align:left;justify-content:space-between;
+  padding:.7rem 1rem;border-radius:0;border-top:1px solid var(--rule);overflow-wrap:anywhere;
+}
+.editor-check-row strong {color:var(--ink);}
+.editor-check-row > svg {flex-shrink:0;color:var(--color-primary);}
+.editor-health > button {font-variant-numeric:tabular-nums;}
+.editor-health > button[aria-expanded=true] {color:var(--color-primary);background:var(--color-primary-fixed);}
+.editor-health > button svg:last-child {transition:transform var(--xt-brief) var(--xt-ease);}
+.editor-health > button[aria-expanded=true] svg:last-child {transform:rotate(180deg);}
+.editor-export ul, .editor-health > div {max-height: min(60dvh, 28rem); overscroll-behavior: contain;}
+.editor-export li > button {justify-content: flex-start; border-radius: 0;}
+.editor-tabs {display: none;}
+.resume-editor button:disabled {opacity: .4;}
+.editor-panes > aside:first-child {width: 12rem;}
+.editor-panes > * {min-width: 0; overscroll-behavior: contain;}
+.editor-fields {scroll-padding-block: .9rem; container: form / inline-size;}
+.editor-optional summary {cursor:pointer; color:var(--muted);font-size:.88rem;padding:.35rem 0;}
+.editor-optional[open] summary {margin-bottom:.55rem;}
+.editor-section {background: var(--panel); overflow-wrap: anywhere;}
+.editor-section input, .editor-section select, .editor-section textarea, .editor-section .grid > * {min-width:0; max-width:100%;}
+.editor-section > div:first-child button:last-child {margin-left: .4rem;}
+.editor-section > div:first-child button:last-child:hover {color:var(--color-error);background:var(--color-error-container);}
+.editor-section.ring-2 {--tw-ring-color: color-mix(in srgb,var(--color-primary) 48%,transparent);}
+.editor-section :is(input, textarea, select):focus-visible {outline: 2px solid var(--color-primary);outline-offset:1px;}
+.editor-section input:disabled {cursor: not-allowed;}
+.preview-scroll {background:var(--color-surface-container-high);padding:1rem;scrollbar-gutter:stable;overscroll-behavior:contain;}
+.preview-scroll > div {color:#191c1e;}
+.editor-notice {
+  display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex:none;
+  background:var(--color-surface-container-low);color:var(--ink);font-size:.88rem;
+  padding:.45rem 1rem; border-bottom:1px solid var(--rule);
+}
+.editor-notice button {color:var(--color-primary);flex:none;min-height:1.9rem;}
+.rewrite-review {
+  border: 0; border-radius: 1rem; width: min(46rem,94%); margin:auto; padding:1.5rem;
+  background: var(--color-surface-container-lowest); color:var(--color-on-surface); max-height:90dvh;
+}
+.rewrite-review::backdrop {background: rgb(5 17 37 / 45%);}
+.rewrite-review section {padding:1rem;background: var(--color-surface);border-radius:.75rem;}
+.rewrite-review button {padding-inline: .75rem;}
+.rewrite-review footer {position: sticky;bottom: 0;background: inherit; padding-block: .4rem;}
+[data-theme="dark"] .resume-editor :is(.editor-toolbar,.editor-fields,.editor-panes > aside:first-child,.preview-tools) :is(.text-zinc-600,.text-zinc-700,.text-zinc-800,.text-zinc-900,.text-gray-700,.text-gray-800) {color:var(--ink);}
+[data-theme="dark"] .resume-editor :is(.editor-toolbar,.editor-fields,.editor-panes > aside:first-child,.preview-tools) :is(.text-zinc-400,.text-zinc-500,.text-gray-500) {color:var(--muted);}
+[data-theme="dark"] .editor-fields :is(.bg-white,.bg-zinc-50,.bg-zinc-100,.bg-gray-50,input,textarea,select) {background-color:var(--color-surface);color:var(--ink);border-color:var(--rule);}
+[data-theme="dark"] .editor-panes > aside:first-child button:is(.bg-blue-50,:hover) {background:var(--color-primary-fixed);color:var(--color-primary);}
+@container form (max-width: 450px) {
+  .editor-fields > div:first-child {padding: 12px;}
+  .editor-section > div {padding: .9rem;}
+  .editor-section > div:first-child {padding-block:.55rem; gap:.3rem;}
+  .editor-section > div:first-child button {min-width:1.9rem;}
+  .editor-section .grid-cols-2,.editor-section .grid-cols-3 {grid-template-columns: minmax(0,1fr); row-gap:.75rem;}
+  .editor-section > div:first-child button:last-child {margin-left:.15rem;}
+}
+@container resume (max-width: 1000px) {
+  .editor-tabs {
+    display: flex; flex: none; gap:0; padding-inline:.65rem;
+    background:var(--panel); border-bottom:1px solid var(--rule);
+  }
+  .editor-tabs button {flex:1; padding:.55rem; color:var(--muted);border-bottom:2px solid transparent;}
+  .editor-tabs button[aria-pressed=true] {color:var(--color-primary);border-bottom-color:currentColor;font-weight:600;}
+  .editor-panes > aside:first-child, .editor-panes > main, .editor-panes > .editor-preview {display: none; width:100%;}
+  [data-panel="preview"] .editor-preview, [data-panel="modules"] .editor-panes > aside:first-child,
+  [data-panel="edit"] .editor-panes > main {display:block; animation:xt-in var(--xt-brief) var(--xt-ease);}
+  [data-panel="preview"] .editor-panes > .editor-preview {display:flex;}
+  .editor-panes > aside:first-child button {min-height:42px;}
+  .editor-toolbar {flex-wrap:wrap; gap:.12rem;}
+  .editor-filename input {max-width:none;}
+  .editor-health > div {left:0; right:auto;}
+}
+@container resume (max-width: 780px) {
+  .editor-toolbar {padding:.3rem .55rem;}
+  .editor-filename {flex-basis:100%;}
+  .editor-actions {justify-content:space-between; width:100%;gap:0;}
+  .editor-actions > button span {display:none;}
+  .editor-health > div {width:min(82cqi, 22rem);}
+  .editor-actions select {padding-inline: .25rem;max-width: 4.2rem;}
+  .editor-toolbar button {min-height:2.45rem;}
+  .editor-actions > button,.editor-health button {padding-inline:.2rem;}
+  .preview-scroll {padding:.65rem;}
+  .save-state {text-align:right;}
+}
+@container resume (max-width: 400px) {
+  .editor-toolbar .editor-export > button {padding-inline:.4rem;}
+  .editor-export > button svg:last-child, .editor-health > button > svg {display:none;}
+  .editor-actions .editor-health {min-width:0;}
+  .editor-actions > button {min-width:1.9rem;}
+  .editor-actions select {max-width:3.6rem;}
+}

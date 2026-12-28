@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, LayoutGrid, List, Plus, Wand2, Pencil, Trash2, Share2, Loader2, Sparkles, FileText, X, Upload, Copy, Video } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -8,15 +8,12 @@ import ShareResumeDialog from '../../components/resume/ShareResumeDialog'
 import GenerateResumeDialog from '../../components/resume/GenerateResumeDialog'
 import { JSNav } from '../../lib/NavContext'
 import { templateName as tplName } from '../../lib/resumeTemplateNames'
-import type { EditorResume, EditorSection } from '../../components/resume/editor/types'
+import type { EditorResume } from '../../components/resume/editor/types'
 
 // ─── token 注入 ───
 
 // ─── 类型 ───
 interface Template { id: number; name: string; template_key: string; category: string; thumbnail: string }
-// 复用编辑器的 section 形状：后端返回 snake_case 字段，与 types/resume.ts 的领域模型不是一回事。
-// 之前这里另起一份同名 ResumeSection，导致两份类型互不相容（TS2719）。
-type ResumeSection = EditorSection
 /** 列表里的简历 id 来自后端自增主键，一定是数字（新建草稿在保存后才会拿到真实 id） */
 type ResumeItem = Omit<EditorResume, 'id'> & {
   id: number
@@ -27,42 +24,6 @@ type SortOption = 'lastEdited' | 'created' | 'nameAsc' | 'nameDesc'
 type ViewMode = 'grid' | 'list'
 
 const VIEW_PREF_KEY = 'xingtu_resume_view'
-
-// ─── 新建空简历时默认插入的 5 个区块(让侧栏"简历模块"非空) ────────────
-const EMPTY_PERSONAL = {
-  fullName: '', jobTitle: '', age: '', gender: '', politicalStatus: '',
-  ethnicity: '', hometown: '', maritalStatus: '', yearsOfExperience: '',
-  educationLevel: '', email: '', phone: '', wechat: '', location: '',
-  website: '', linkedin: '', github: '',
-}
-const NEW_RESUME_DEFAULT_SECTIONS: { section_type: string; title: string; content: any }[] = [
-  { section_type: 'personal_info', title: '个人信息',  content: EMPTY_PERSONAL },
-  { section_type: 'summary',       title: '个人简介',  content: { text: '' } },
-  { section_type: 'education',     title: '教育背景',  content: { items: [] } },
-  { section_type: 'skills',        title: '技能特长',  content: { categories: [] } },
-  { section_type: 'projects',      title: '项目经历',  content: { items: [] } },
-]
-
-/** 给一份新简历构造默认区块,带上 sort_order 和临时 id,塞到编辑 state 里
- *  temp-{type} 作为 React key / 选中态判定用,等 PUT 成功返回真实 id 后会被替换
- *
- *  注意:同时写入 type(camelCase,前端类型)+ section_type(snake_case,后端字段),
- *  EditorCanvas/EditorSidebar 读 type,ResumePreview/后端 PUT 读 section_type
- */
-function withDefaultSections(resume: ResumeItem): ResumeItem {
-  return {
-    ...resume,
-    sections: NEW_RESUME_DEFAULT_SECTIONS.map((s, i) => ({
-      id: `temp-${s.section_type}-${i}`,
-      type: s.section_type,
-      section_type: s.section_type,
-      title: s.title,
-      content: s.content,
-      sort_order: i,
-      visible: 1,
-    })),
-  }
-}
 
 // ── 简历工作台:默认名派生 + 手动重命名支持(2026-09-05) ──
 // 后端 _DEFAULT_SECTION_CONTENT 里 personal_info.content.jobTitle 是空串,
@@ -147,7 +108,12 @@ export default function ResumeCenter() {
   const [resumes, setResumes] = useState<ResumeItem[]>([])
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState('')
-  const [toastTimer, setToastTimer] = useState<any>(null)
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [loadError, setLoadError] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [sourceJob, setSourceJob] = useState<string | undefined>(undefined)
+  const loadVersion = useRef(0)
 
   // 搜索/排序/视图
   const [searchQuery, setSearchQuery] = useState('')
@@ -186,7 +152,7 @@ export default function ResumeCenter() {
     setRenameDraft('')
   }
 
-  // 提交重命名 — PUT 必须带完整 sections(后端 SaveSectionsReq.sections 必填,空数组会清空简历)
+  // Only send the title so that another tab's newer edits remain untouched.
   const commitRename = async (r: ResumeItem) => {
     const next = renameDraft.trim()
     // 清空 / 与原值相同 → 不发请求,只关 input
@@ -196,11 +162,7 @@ export default function ResumeCenter() {
       const resp = await fetch(`/api/resume-center/${r.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: next,
-          template_key: r.template_key,
-          sections: r.sections,
-        }),
+        body: JSON.stringify({ title: next }),
       })
       const d = await resp.json()
       if (d.success) {
@@ -232,14 +194,18 @@ export default function ResumeCenter() {
       if (!r.ok) {
         // 后端错误是 JSON {success:false, error:{message}}
         const errJson = await r.json().catch(() => null)
-        const msg = errJson?.error?.message || errJson?.message || `HTTP ${r.status}`
-        showToast(`导出失败: ${msg}`)
+        const msg = errJson?.error?.message || errJson?.detail || '请稍后重试。'
+        showToast(`未能导出。${msg}`)
         return
       }
       // 从响应头拿 Content-Disposition 里的文件名,fallback 到默认
       const disp = r.headers.get('Content-Disposition') || ''
       const m = disp.match(/filename="?([^";]+)"?/)
-      const filename = m?.[1] || `${editing.title}-${Date.now()}.${format}`
+      const encoded = disp.match(/filename\*=UTF-8''([^;]+)/i)
+      let filename = m?.[1] || `${editing.title}-${Date.now()}.${format}`
+      if (encoded) {
+        try { filename = decodeURIComponent(encoded[1]) } catch { /* retain the plain filename */ }
+      }
 
       const blob = await r.blob()
       const url = URL.createObjectURL(blob)
@@ -251,47 +217,81 @@ export default function ResumeCenter() {
       document.body.removeChild(a)
       // 等浏览器开始下载再 revoke(否则大文件可能下载不完整)
       setTimeout(() => URL.revokeObjectURL(url), 5000)
-      showToast('导出成功')
-    } catch (e: any) {
-      showToast(`导出失败: ${e?.message || e}`)
+      showToast('已开始下载')
+    } catch {
+      showToast('下载中断，简历已保存。请检查网络后重试。')
     } finally {
       setExporting(false)
     }
   }, [editing])
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg)
-    if (toastTimer) clearTimeout(toastTimer)
-    setToastTimer(setTimeout(() => setToast(''), 3000))
-  }
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(''), 3400)
+  }, [])
 
   const loadAll = useCallback(async () => {
-    setLoading(true)
+    const version = ++loadVersion.current
+    setLoadError(false)
     try {
       const [tr, mr] = await Promise.all([
         fetch('/api/resume-center/templates/list'),
         fetch('/api/resume-center/list'),
       ])
-      const td = await tr.json(); const md = await mr.json()
+      const td = await tr.json()
+      const md = await mr.json()
+      if (loadVersion.current !== version) return
       if (td.success) setTemplates(td.data)
-      if (md.success) setResumes(md.data)
-    } catch { showToast('网络错误') }
-    finally { setLoading(false) }
+      if (!mr.ok || !md.success) throw Error()
+      setResumes(md.data)
+    } catch {
+      if (loadVersion.current === version) setLoadError(true)
+    } finally {
+      if (loadVersion.current === version) setLoading(false)
+    }
   }, [])
 
-  useEffect(() => { loadAll() }, [loadAll])
+  useEffect(() => {
+    void loadAll()
+    return () => { loadVersion.current++; clearTimeout(toastTimer.current) }
+  }, [loadAll])
+
+  const clearLink = () => {
+    if (location.hash.startsWith('#/resume-center?')) history.replaceState(history.state, '', '#/resume-center')
+  }
+
+  const closeGenerator = () => {
+    setGenOpen(false)
+    setSourceJob(undefined)
+    clearLink()
+  }
+
+  const openResume = (resume: ResumeItem, message = '') => {
+    setNotice(message)
+    setEditing(resume)
+    history.replaceState(history.state, '', '#/resume-center?resumeId=' + resume.id)
+  }
 
   // Exact assistant-created resume, including refresh and back navigation.
   useEffect(() => {
     let alive = true
     const openLinked = async () => {
-      const id = new URLSearchParams(window.location.hash.split('?')[1] || '').get('resumeId')
+      const hash = window.location.hash
+      if (!hash.startsWith('#/resume-center?')) return
+      const query = new URLSearchParams(hash.split('?')[1] || '')
+      if (query.get('compose') === 'profile') {
+        setSourceJob((query.get('job') || '').slice(0, 120))
+        setGenOpen(true)
+        return
+      }
+      const id = query.get('resumeId')
       if (!id || !/^[1-9]\d*$/.test(id)) return
       const actor = localStorage.getItem('xingtu_token')
       try {
         const response = await fetch(`/api/resume-center/${id}`)
         const data = await response.json()
-        if (!alive || localStorage.getItem('xingtu_token') !== actor) return
+        if (!alive || hash !== location.hash || localStorage.getItem('xingtu_token') !== actor) return
         if (response.ok && data.success) setEditing(data.data)
         else showToast('这份简历不存在或无权访问')
       } catch { if (alive) showToast('读取简历失败，请重试') }
@@ -317,6 +317,8 @@ export default function ResumeCenter() {
 
   // ── 新建空简历 ──
   const createResume = async (templateKey: string) => {
+    if (creating) return
+    setCreating(true)
     try {
       const r = await fetch('/api/resume-center', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -324,25 +326,18 @@ export default function ResumeCenter() {
       })
       const d = await r.json()
       if (!d.success) { showToast(d.error?.message || '创建失败'); return }
-      // 后端只创建空 Resume 主记录,前端补上 5 个默认区块,让侧栏非空
-      const filled = withDefaultSections(d.data)
+      // POST 已原子创建五个默认区块，无需再以空白内容覆盖编辑。
       setCreateOpen(false)
-      setEditing(filled)
-      showToast('简历已创建,已初始化 5 个默认模块')
-      // 立刻 PUT 把默认区块持久化到数据库(防止用户关闭页面丢失)
-      try {
-        await fetch(`/api/resume-center/${filled.id}`, {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: filled.title, template_key: filled.template_key, sections: filled.sections }),
-        })
-      } catch { /* 静默失败,用户后续编辑自动保存会再写 */ }
-      await loadAll()
-    } catch { showToast('网络错误') }
+      setResumes(items => [d.data, ...items.filter(item => item.id !== d.data.id)])
+      openResume(d.data)
+    } catch { showToast('创建未完成，请检查网络。') }
+    finally { setCreating(false) }
   }
 
   // ── 删除 ──
   const deleteResume = async (id: number) => {
-    if (!confirm('确定删除这份简历吗？')) return
+    const item = resumes.find(r => r.id === id)
+    if (!item || !confirm('永久删除「' + displayTitle(item) + '」？删除后无法恢复，已生成的分享链接也会失效。')) return
     try {
       const r = await fetch(`/api/resume-center/${id}`, { method: 'DELETE' })
       const d = await r.json()
@@ -368,8 +363,8 @@ export default function ResumeCenter() {
   const toastNode = createPortal(
     <AnimatePresence>
       {toast && (
-        <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}
-          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg"
+        <motion.div role="status" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+          className="xt-toast fixed bottom-5 inset-x-0 z-[80] mx-auto w-fit max-w-[92%] pointer-events-none px-4 py-2 rounded-lg text-sm shadow-lg"
           style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface)' }}>
           {toast}
         </motion.div>
@@ -383,24 +378,31 @@ export default function ResumeCenter() {
     return (
       <>
       <ResumeEditor
+        key={editing.id}
+        notice={notice}
+        onDismiss={() => setNotice('')}
         resume={editing}
         templates={templates}
-        onBack={() => setEditing(null)}
-        onShare={() => setShareTarget(editing)}
+        onBack={() => {
+          setEditing(null)
+          setNotice('')
+          clearLink()
+          void loadAll()
+        }}
+        onShare={draft => setShareTarget({ ...editing, ...draft, id: editing.id })}
         onPlaceholder={(msg) => showToast(typeof msg === 'string' ? msg : '')}
         onExport={handleExport}
         exporting={exporting}
-        onSave={async (r) => {
-          try {
-            const resp = await fetch(`/api/resume-center/${r.id}`, {
-              method: 'PUT', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ title: r.title, template_key: r.template_key, sections: r.sections }),
-            })
-            const d = await resp.json()
-            if (d.success) { await loadAll() } else throw new Error(d.error?.message || '保存失败')
-          } catch (e: any) {
-            throw e
-          }
+        onSave={async r => {
+          if (!r.title.trim()) throw new Error('请填写简历标题')
+          const resp = await fetch(`/api/resume-center/${r.id}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: r.title, language: r.language, template_key: r.template_key, sections: r.sections }),
+          })
+          const d = await resp.json()
+          if (!resp.ok || !d.success) throw new Error('保存失败')
+          setResumes(items => items.map(item => item.id === r.id ? d.data : item))
+          setEditing(item => item?.id === r.id ? d.data : item)
         }}
       />
       {shareTarget && (
@@ -408,7 +410,6 @@ export default function ResumeCenter() {
           resumeId={shareTarget.id}
           resumeTitle={displayTitle(shareTarget)}
           onClose={() => setShareTarget(null)}
-          onToast={showToast}
         />
       )}
       {toastNode}
@@ -417,7 +418,7 @@ export default function ResumeCenter() {
   }
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="resume-workbench h-full flex flex-col">
       {/* ── 顶部操作栏 ── */}
       <header className="shrink-0 border-b" style={{ borderColor: 'var(--color-outline-variant)' }}>
         <div className="max-w-[1400px] mx-auto px-4 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-3">
@@ -457,7 +458,7 @@ export default function ResumeCenter() {
 
       {/* ── 工具栏（搜索/排序/视图切换） ── */}
       <div className="shrink-0 border-b" style={{ borderColor: 'var(--color-outline-variant)' }}>
-        <div className="max-w-[1400px] mx-auto px-8 py-3 flex items-center justify-between gap-3">
+        <div className="resume-filters max-w-[1400px] mx-auto px-4 sm:px-8 py-3 flex items-center justify-between gap-3">
           <div className="relative w-72">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
             <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="搜索简历…"
@@ -491,9 +492,11 @@ export default function ResumeCenter() {
 
       {/* ── 内容区 ── */}
       <div className="flex-1 overflow-auto">
-        <div className="max-w-[1400px] mx-auto px-8 py-6">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-8 py-6">
           {loading ? (
             <div className="flex items-center justify-center h-40"><Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--accent-blue)' }} /></div>
+          ) : loadError ? (
+            <div role="alert" className="text-center py-8">暂时读不到简历。<button className="underline" onClick={loadAll}>重新加载</button></div>
           ) : filtered.length === 0 ? (
             <div className="text-center py-20">
               <FileText className="h-12 w-12 mx-auto mb-4 opacity-30" style={{ color: 'var(--color-on-surface-variant)' }} />
@@ -504,7 +507,7 @@ export default function ResumeCenter() {
               {filtered.map(r => (
                 <ResumeCard
                   key={r.id} resume={r} templateName={templateName(r.template_key)}
-                  onEdit={() => setEditing(r)} onDelete={() => deleteResume(r.id)} onShare={() => setShareTarget(r)}
+                  onEdit={() => openResume(r)} onDelete={() => deleteResume(r.id)} onShare={() => setShareTarget(r)}
                   onDuplicate={() => duplicateResume(r.id)}
                   renamingId={renamingId} renameDraft={renameDraft} setRenameDraft={setRenameDraft}
                   startRename={startRename} commitRename={commitRename} cancelRename={cancelRename}
@@ -516,7 +519,7 @@ export default function ResumeCenter() {
               {filtered.map(r => (
                 <ResumeListItem
                   key={r.id} resume={r} templateName={templateName(r.template_key)}
-                  onEdit={() => setEditing(r)} onDelete={() => deleteResume(r.id)} onShare={() => setShareTarget(r)}
+                  onEdit={() => openResume(r)} onDelete={() => deleteResume(r.id)} onShare={() => setShareTarget(r)}
                   onDuplicate={() => duplicateResume(r.id)}
                   renamingId={renamingId} renameDraft={renameDraft} setRenameDraft={setRenameDraft}
                   startRename={startRename} commitRename={commitRename} cancelRename={cancelRename}
@@ -542,7 +545,7 @@ export default function ResumeCenter() {
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 max-h-[60vh] overflow-auto">
                 {templates.map(t => (
-                  <button key={t.id} onClick={() => createResume(t.template_key)}
+                  <button key={t.id} disabled={creating} onClick={() => createResume(t.template_key)}
                     className="rounded-xl border p-2 text-center transition-all hover:-translate-y-0.5 hover:shadow-lg"
                     style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
                     <div className="rounded-lg bg-white dark:bg-zinc-700 h-28 overflow-hidden ring-1 ring-zinc-200/50">
@@ -557,33 +560,33 @@ export default function ResumeCenter() {
         )}
       </AnimatePresence>
 
-      {/* ── AI 生成弹窗（资料驱动 + 可选润色） ── */}
-      <AnimatePresence>
-        {genOpen && (
-          <GenerateResumeDialog
-            templates={templates}
-            templateName={templateName}
-            onClose={() => setGenOpen(false)}
-            onToast={showToast}
-            onGenerated={(r, warnings) => {
-              setGenOpen(false)
-              setEditing(r)
-              loadAll()
-              showToast(warnings[0] || '已根据你的资料生成简历')
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {genOpen && (
+        <GenerateResumeDialog
+          templates={templates}
+          templateName={templateName}
+          profileOnly={sourceJob !== undefined}
+          initialJob={sourceJob}
+          onClose={closeGenerator}
+          onImport={() => { closeGenerator(); setImportOpen(true) }}
+          onProfile={() => { closeGenerator(); void setPage('profile-home') }}
+          onGenerated={(r, message, background) => {
+            closeGenerator()
+            setResumes(items => [r, ...items.filter(item => item.id !== r.id)])
+            if (background) showToast('已保存新简历。' + message)
+            else openResume(r, message)
+          }}
+        />
+      )}
 
       {/* ── 导入旧简历弹窗 ── */}
       {importOpen && (
         <ImportResumeDialog
           onClose={() => setImportOpen(false)}
-          onToast={showToast}
-          onImported={async (r) => {
+          onImported={(r, notice, background) => {
             setImportOpen(false)
-            await loadAll()
-            setEditing(r as any)
+            setResumes(items => [r, ...items.filter(item => item.id !== r.id)])
+            if (background) showToast(notice)
+            else openResume(r, notice)
           }}
         />
       )}
@@ -594,7 +597,6 @@ export default function ResumeCenter() {
           resumeId={shareTarget.id}
           resumeTitle={displayTitle(shareTarget)}
           onClose={() => setShareTarget(null)}
-          onToast={showToast}
         />
       )}
 
@@ -623,8 +625,8 @@ function ResumeCard({ resume, templateName, onEdit, onDelete, onShare, onDuplica
           <TemplateThumb template={resume.template_key} />
         </div>
         {/* 悬停操作 */}
-        <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100"
-          style={{ background: 'rgba(0,0,0,0.25)' }}>
+        <div className="resume-card-actions flex items-center justify-center gap-1"
+          >
           <button onClick={onEdit} className="mx-1 p-2 rounded-lg bg-white text-zinc-700 hover:bg-zinc-100" title="编辑">
             <Pencil className="h-4 w-4" />
           </button>
@@ -634,7 +636,7 @@ function ResumeCard({ resume, templateName, onEdit, onDelete, onShare, onDuplica
           <button onClick={onDuplicate} className="mx-1 p-2 rounded-lg bg-white text-zinc-700 hover:bg-zinc-100" title="复制一份">
             <Copy className="h-4 w-4" />
           </button>
-          <button onClick={onDelete} className="mx-1 p-2 rounded-lg bg-white text-red-500 hover:bg-red-50">
+          <button onClick={onDelete} title="删除" className="mx-1 p-2 rounded-lg bg-white text-red-500 hover:bg-red-50">
             <Trash2 className="h-4 w-4" />
           </button>
         </div>

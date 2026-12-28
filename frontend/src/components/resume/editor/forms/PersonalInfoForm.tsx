@@ -1,4 +1,4 @@
-import { memo, useRef } from 'react'
+import { memo, useId, useRef, useState } from 'react'
 import { Camera } from 'lucide-react'
 import type { PersonalInfoContent } from '../../../../types/resume'
 
@@ -25,6 +25,8 @@ const FIELDS: {
   { key: 'wechat', label: '微信' },
   { key: 'location', label: '所在地' },
   { key: 'website', label: '个人网站', fullWidth: true },
+  { key: 'github', label: 'GitHub', fullWidth: true },
+  { key: 'linkedin', label: 'LinkedIn', fullWidth: true },
 ]
 
 /** 输入框统一样式 — 圆角细边 + focus 蓝边 */
@@ -34,7 +36,11 @@ function PersonalInfoFormImpl({
   content, onChange,
 }: { content: PersonalInfoContent; onChange: (c: PersonalInfoContent) => void }) {
   const c = content || ({} as PersonalInfoContent)
-  const set = (k: keyof PersonalInfoContent, v: string) => onChange({ ...c, [k]: v })
+  const prefix = useId()
+  const [photoError, setPhotoError] = useState('')
+  const latest = useRef({ c, onChange })
+  latest.current = { c, onChange }
+  const set = (k: keyof PersonalInfoContent, v: string) => latest.current.onChange({ ...latest.current.c, [k]: v })
   const fileRef = useRef<HTMLInputElement>(null)
 
   const avatarShape: 'circle' | 'photo1inch' = c.avatarShape || 'circle'
@@ -42,22 +48,59 @@ function PersonalInfoFormImpl({
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = ''
+    setPhotoError('')
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setPhotoError('请选择 2 MB 以内的 JPG、PNG 或 WebP 图片。')
+      return
+    }
     const reader = new FileReader()
+    reader.onerror = () => setPhotoError('图片未能读取，请换一张。')
     reader.onload = () => set('avatar', String(reader.result || ''))
     reader.readAsDataURL(file)
   }
 
-  // 头像形状对应的视觉样式
-  // - circle: 80×80 圆,等宽高
-  // - photo1inch: 64×88 矩形,1 寸照约 1:1.37 长宽比,稍带圆角
   const avatarBoxClass = avatarShape === 'circle'
-    ? 'h-20 w-20 rounded-full'
-    : 'h-[88px] w-20 rounded-md'
+    ? 'h-12 w-12 rounded-full'
+    : 'h-14 w-11 rounded-md'
 
+  const essential = ['fullName', 'jobTitle', 'email', 'phone']
+  const other = FIELDS.filter(f => !essential.includes(f.key))
+  const filled = other.filter(f => !!c[f.key]).length
+  const fields = (rows: typeof FIELDS) => (
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+        {rows.map((f) => (
+          <div key={f.key} className={`space-y-1.5 ${f.fullWidth ? 'col-span-full' : ''}`}>
+            <label htmlFor={prefix + f.key} className="block text-xs text-zinc-500">{f.label}</label>
+            {f.type === 'select' ? (
+              <div className="relative">
+                <select id={prefix + f.key}
+                  value={c[f.key] as string || ''}
+                  onChange={(e) => set(f.key, e.target.value)}
+                  className={`${INPUT_CLASS} appearance-none pr-9`}
+                >
+                  {f.options!.map(o => <option key={o} value={o}>{o || f.label}</option>)}
+                </select>
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs">▾</span>
+              </div>
+            ) : (
+              <input
+                id={prefix + f.key} type={f.key === 'email' ? 'email' : f.key === 'phone' ? 'tel' : 'text'}
+                value={c[f.key] as string || ''}
+                onChange={(e) => set(f.key, e.target.value)}
+                placeholder={f.label}
+                className={INPUT_CLASS}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+  )
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      {fields(FIELDS.filter(f => essential.includes(f.key)))}
       {/* ─── 头像区 ─── */}
-      <div className="flex items-center gap-4 pb-5 border-b border-zinc-100">
+      <div className="flex flex-wrap items-center gap-3">
         {/* 上传框 — 形状由 avatarShape 决定 */}
         <button
           type="button"
@@ -70,16 +113,16 @@ function PersonalInfoFormImpl({
           ) : (
             <Camera className="h-6 w-6" />
           )}
+        </button>
           <input
             ref={fileRef}
             type="file"
-            accept="image/*"
+            accept="image/png,image/jpeg,image/webp"
             className="hidden"
             onChange={onFileChange}
           />
-        </button>
-        {/* 形状选择 pill */}
-        <div className="inline-flex p-1 rounded-full bg-zinc-100 text-sm">
+        {!c.avatar ? <button type="button" className="text-sm text-zinc-500" onClick={onPickFile}>添加证件照（选填）</button>
+        : <><div className="inline-flex p-1 rounded-full bg-zinc-100 text-sm">
           {(['circle', 'photo1inch'] as const).map((shape) => (
             <button
               key={shape}
@@ -94,37 +137,13 @@ function PersonalInfoFormImpl({
               {shape === 'circle' ? '圆形' : '1寸照'}
             </button>
           ))}
-        </div>
+        </div><button type="button" className="text-sm" onClick={() => set('avatar', '')}>移除照片</button></>}
       </div>
-
-      {/* ─── 字段两列布局 ─── */}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-        {FIELDS.map((f) => (
-          <div key={f.key} className={`space-y-1.5 ${f.fullWidth ? 'col-span-2' : ''}`}>
-            <label className="block text-xs text-zinc-500">{f.label}</label>
-            {f.type === 'select' ? (
-              <div className="relative">
-                <select
-                  value={c[f.key] as string || ''}
-                  onChange={(e) => set(f.key, e.target.value)}
-                  className={`${INPUT_CLASS} appearance-none pr-9`}
-                >
-                  {f.options!.map(o => <option key={o} value={o}>{o || f.label}</option>)}
-                </select>
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs">▾</span>
-              </div>
-            ) : (
-              <input
-                type="text"
-                value={c[f.key] as string || ''}
-                onChange={(e) => set(f.key, e.target.value)}
-                placeholder={f.label}
-                className={INPUT_CLASS}
-              />
-            )}
-          </div>
-        ))}
-      </div>
+      {other.length > 0 && <details className="editor-optional">
+        <summary>更多个人信息（选填）{filled ? ' · 已填 ' + filled + ' 项' : ''}</summary>
+        {fields(other)}
+      </details>}
+      {photoError && <p role="alert" style={{color:'var(--color-error)'}}>{photoError}</p>}
     </div>
   )
 }

@@ -1,7 +1,7 @@
 export type PetAction = 'idle' | 'wave' | 'walk' | 'sleep' | 'eat'
 export type PetSize = 'small' | 'medium' | 'large'
 export type Point = { x: number; y: number }
-export type PetPreferences = { position: Point | null; size: PetSize; collapsed: boolean; wander: boolean }
+export type PetPreferences = { position: Point | null; size: PetSize; collapsed: boolean; wander: boolean; paused?: boolean }
 
 export const PET_STORAGE_KEY = 'xingtu_xiaogui_v1'
 export const PET_SIZES: Record<PetSize, number> = { small: 140, medium: 196, large: 260 }
@@ -21,6 +21,7 @@ export function readPetPreferences(raw: string | null): PetPreferences {
       size: Object.prototype.hasOwnProperty.call(PET_SIZES, value.size) ? value.size : 'medium',
       collapsed: value.collapsed === true,
       wander: value.wander === true,
+      ...(value.paused === true && { paused: true }),
     }
   } catch { return { ...PET_DEFAULTS } }
 }

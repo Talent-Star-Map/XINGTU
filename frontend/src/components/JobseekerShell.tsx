@@ -1,5 +1,7 @@
+import { useHeaderMenus } from './useHeaderMenus'
+import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
-import { useState, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
+import { useState, useRef, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
 import { motion } from 'framer-motion'
 import { LayoutDashboard, Share2, Upload, LineChart, BookOpen, TrendingUp, LogOut, Menu, X, Sun, Moon, User, FileText, Activity, BrainCircuit } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -80,16 +82,20 @@ export default function JobseekerShell({ onLogout }: Props) {
   // 页面状态与 URL hash 同步：刷新不回到首页，浏览器前进/后退可用
   const [page, setPageState] = useState<JSPage>(readHash)
   const [params, setParams] = useState<JSNavParams>({})
+  const beforeLeave = useRef<(() => Promise<boolean>) | null>(null)
+  const navigation = useRef(0)
   const [chatVisited, setChatVisited] = useState(() => readHash() === 'ai-chat')
-  const [mobileMenu, setMobileMenu] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
+  const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   const { theme, toggle } = useTheme()
 
   const updateParams = useCallback((next: JSNavParams) => {
     setParams(current => ({ ...current, ...next }))
   }, [])
 
-  const setPage = useCallback((p: JSPage, next?: JSNavParams) => {
+  const setPage = useCallback(async (p: JSPage, next?: JSNavParams) => {
+    const attempt = ++navigation.current
+    if (p !== readHash() && beforeLeave.current && !(await beforeLeave.current())) return
+    if (attempt !== navigation.current) return
     if (next) updateParams(next)
     setPageState(p)
     setMobileMenu(false)
@@ -101,7 +107,18 @@ export default function JobseekerShell({ onLogout }: Props) {
   }, [page])
 
   useEffect(() => {
-    const onHashChange = () => setPageState(readHash())
+    const onHashChange = async (event: HashChangeEvent) => {
+      const attempt = ++navigation.current
+      if (beforeLeave.current && !(await beforeLeave.current())) {
+        if (attempt === navigation.current) history.replaceState(history.state, '', event.oldURL)
+        return
+      }
+      if (attempt === navigation.current) {
+        setMobileMenu(false)
+        setProfileOpen(false)
+        setPageState(readHash())
+      }
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
@@ -117,7 +134,7 @@ export default function JobseekerShell({ onLogout }: Props) {
   })()
 
   return (
-    <div className="flex flex-col h-full w-full">
+    <div className="xt-shell xt-jobseeker flex flex-col h-full w-full">
       <header className="shrink-0 border-b z-50" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
         <div className="flex items-center justify-between pl-5 pr-6 h-16 max-w-[1440px] mx-auto">
           <div className="flex items-center gap-4">
@@ -129,7 +146,7 @@ export default function JobseekerShell({ onLogout }: Props) {
               {navItems.map(item => {
                 const active = page === item.key
                 return (
-                  <button key={item.key} onClick={() => setPage(item.key)}
+                  <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => setPage(item.key)}
                     className="relative px-2 py-2 rounded-lg transition-all flex items-center gap-2"
                     style={{ color: active ? 'var(--color-primary)' : 'var(--color-on-surface-variant)' }}>
                     {active && <motion.div layoutId="js-nav" className="absolute inset-0 rounded-lg" style={{ background: 'var(--color-primary-fixed)' }} transition={{ type: 'spring', stiffness: 400, damping: 30 }} />}
@@ -142,12 +159,13 @@ export default function JobseekerShell({ onLogout }: Props) {
           </div>
           <div className="flex items-center gap-4">
             {/* 消息铃铛:左侧,主题切换左边;含未读红点,点开可拖拽改尺寸的小弹窗 */}
+            <XiaoguiPet inHeader />
             <MessageBell />
             <button onClick={toggle} className="p-2.5 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }} aria-label="切换主题">
               {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </button>
-            <div className="relative">
-              <button onClick={() => setProfileOpen(!profileOpen)}
+            <div className="relative" data-header-menu="account">
+              <button data-header-menu="account" onClick={() => setProfileOpen(!profileOpen)} aria-expanded={profileOpen} aria-label="我的"
                 className="flex items-center gap-2.5 px-3.5 py-2 rounded-lg transition-all"
                 style={{ background: profileOpen ? 'var(--color-surface-container)' : 'transparent' }}>
                 <div className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>{avatarText}</div>
@@ -159,7 +177,6 @@ export default function JobseekerShell({ onLogout }: Props) {
                   animate={{ opacity: 1, y: 0 }}
                   className="absolute right-0 top-full mt-2 w-48 rounded-xl border py-1.5 shadow-lg z-50"
                   style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
-                  onMouseLeave={() => setProfileOpen(false)}
                 >
                   {profileItems.map(item => (
                     <button key={item.key} onClick={() => { setPage(item.key); setProfileOpen(false) }}
@@ -172,7 +189,10 @@ export default function JobseekerShell({ onLogout }: Props) {
                     </button>
                   ))}
                   <div className="my-1 border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
-                  <button onClick={onLogout}
+                  <button onClick={async () => {
+                    if (!beforeLeave.current || await beforeLeave.current()) onLogout()
+                    else setProfileOpen(false)
+                  }}
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-sm transition-colors"
                     style={menuItemStyle}
                     onMouseEnter={e => { e.currentTarget.style.color = 'var(--accent-red)' }}
@@ -183,21 +203,20 @@ export default function JobseekerShell({ onLogout }: Props) {
                 </motion.div>
               )}
             </div>
-            <button className="xl:hidden p-2" onClick={() => setMobileMenu(!mobileMenu)}
+            <button data-header-menu="navigation" className="xl:hidden p-2" onClick={() => setMobileMenu(!mobileMenu)}
               style={{ color: 'var(--color-on-surface-variant)' }} aria-label="菜单" aria-expanded={mobileMenu}>
               {mobileMenu ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
         </div>
 
-        {/* 移动端导航 — 之前 mobileMenu 开关存在却没有对应的面板 */}
         {mobileMenu && (
-          <nav className="xl:hidden border-t px-4 py-2 flex flex-col"
+          <nav data-header-menu="navigation" aria-label="移动导航" className="xt-mobile-menu xl:hidden border-t px-4 py-2 flex flex-col"
             style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
             {navItems.map(item => {
               const active = page === item.key
               return (
-                <button key={item.key} onClick={() => setPage(item.key)}
+                <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => setPage(item.key)}
                   className="flex items-center gap-3 px-2 py-2.5 text-sm font-medium rounded-lg"
                   style={{ color: active ? 'var(--color-primary)' : 'var(--color-on-surface-variant)', background: active ? 'var(--color-primary-fixed)' : 'transparent' }}>
                   <item.icon className="h-4 w-4" /> {item.label}
@@ -210,9 +229,9 @@ export default function JobseekerShell({ onLogout }: Props) {
       <main className="flex-1 overflow-y-auto min-h-0">
         <div className="max-w-[1440px] mx-auto h-full">
           <LearningProvider refreshKey={page}>
-            <JSNav.Provider value={{ setPage, page, params, updateParams }}>
+            <JSNav.Provider value={{ setPage, page, params, updateParams, beforeLeave }}>
               {(chatVisited || page === 'ai-chat') && (
-                <div hidden={page !== 'ai-chat'} className="h-full">
+                <div hidden={page !== 'ai-chat'} className="xt-screen h-full">
                   <Suspense fallback={<div className="flex h-full items-center justify-center text-sm">页面加载中...</div>}>
                     <JSAIChatPage />
                   </Suspense>
@@ -220,7 +239,7 @@ export default function JobseekerShell({ onLogout }: Props) {
               )}
               {page !== 'ai-chat' && (
                 <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
-                  <PageComp />
+                  <div key={page} className="xt-screen h-full"><PageComp /></div>
                 </Suspense>
               )}
             </JSNav.Provider>

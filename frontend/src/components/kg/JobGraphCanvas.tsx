@@ -60,6 +60,7 @@ interface Props {
   selectedId?: string
   onSelect?: (id: string | undefined) => void
   onJobDetail?: (jobId: number) => void
+  onUnavailable?: () => void
   lockPopoverOnClick?: boolean
   renderNodePopover?: (node: GraphNode) => ReactNode
 }
@@ -150,7 +151,7 @@ function makeLabelSprite(text: string, color: number, isJob: boolean) {
   return sprite
 }
 
-export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail, renderNodePopover, lockPopoverOnClick = false }: Props) {
+export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail, renderNodePopover, onUnavailable, lockPopoverOnClick = false }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const hoverWindowRef = useRef<HTMLDivElement>(null)
   const hoverCloseRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -185,7 +186,8 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
   // 用 ref 镜像 lockedNode — 避免闭包陷阱(handler 里读到的永远是最新值)
   const lockedNodeRef = useRef<typeof lockedNode>(null)
   useEffect(() => { lockedNodeRef.current = lockedNode }, [lockedNode])
-  const [rotating, setRotating] = useState(true)
+  const [rotating, setRotating] = useState(false)
+  const preferRotation = useRef(rotating)
   const sceneRef = useRef<{
     scene: THREE.Scene
     camera: THREE.PerspectiveCamera
@@ -198,6 +200,9 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
     currentHoverId: string | undefined
     raycaster: THREE.Raycaster
     pointer: THREE.Vector2
+    refresh: () => void
+    moveTo: (eye: THREE.Vector3, target: THREE.Vector3) => void
+    rotate: (enabled: boolean) => void
   } | null>(null)
 
   // 计算 focus 模式下应该显示哪些节点(邻居子图)
@@ -243,7 +248,13 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
     const camera = new THREE.PerspectiveCamera(50, w / h, 1, 1000)
     camera.position.set(80, 60, 100)
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    } catch {
+      onUnavailable?.()
+      return
+    }
     renderer.setSize(w, h)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -251,9 +262,10 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
     container.appendChild(renderer.domElement)
 
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = true
-    controls.dampingFactor = 0.07
-    controls.autoRotate = true
+    const media = matchMedia('(prefers-reduced-motion: reduce)')
+    // Direct manipulation must not accumulate a tail after releasing the pointer or pausing.
+    controls.enableDamping = false
+    controls.autoRotate = preferRotation.current
     controls.autoRotateSpeed = 0.4
     controls.minDistance = 20
     controls.maxDistance = 300
@@ -385,7 +397,7 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
         opacity: l.type === 'SIMILAR_TO' ? 0.30 : 0.20,
       })
       const line = new THREE.Line(geo, mat)
-      line.userData = { source: l.source, target: l.target, type: l.type }
+      line.userData = { source: l.source, target: l.target, type: l.type, linkColor }
       scene.add(line)
       linkPairs.push({ a: l.source, b: l.target, line })
     })
@@ -408,49 +420,81 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
 
-    sceneRef.current = {
-      scene, camera, renderer, controls,
-      nodeGroups, groupMap, linkPairs, posMap,
-      currentHoverId: undefined, raycaster, pointer,
-    }
-
-    // ── 动画 ──
-    let animId = 0
-    // 记住每个 sprite 的原始尺寸(动画循环里按相机距离缩放)
-    nodeGroups.forEach((g) => {
+    // One frame owner for orbit, drag and camera travel. A paused graph draws on demand.
+    let frame = 0
+    let visible = false
+    let disposed = false
+    let previous = 0
+    let travel: ((time: number) => boolean) | null = null
+    const labels = nodeGroups.map(g => {
       const sprite = g.children[2] as THREE.Sprite
-      sprite.userData.baseW = sprite.scale.x
-      sprite.userData.baseH = sprite.scale.y
+      return { sprite, width: sprite.scale.x, height: sprite.scale.y }
     })
-
-    const clock = new THREE.Clock()
-    const animate = () => {
-      animId = requestAnimationFrame(animate)
-      const t = clock.getElapsedTime()
-      nodeGroups.forEach((g, i) => {
-        if (!g.visible) return
-        const mat = (g.children[0] as THREE.Mesh).material as THREE.MeshPhysicalMaterial
-        const ringMat = (g.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial
-        const sprite = g.children[2] as THREE.Sprite
-        // 选中/邻居保持高亮强度(不呼吸),其他节点呼吸
-        const baseEmissive = mat.emissive.getHex()
-        if (baseEmissive !== HIGHLIGHT_COLOR && baseEmissive !== NEIGHBOR_COLOR) {
-          mat.emissiveIntensity = 0.28 + 0.15 * Math.sin(t * 0.8 + i * 0.4)
-        }
-        ringMat.opacity = 0.20 + 0.10 * Math.sin(t * 0.6 + i * 0.3)
-        const camDist = camera.position.length()
-        const scale = camDist / 100
-        sprite.scale.set(
-          (sprite.userData.baseW || 14) * scale,
-          (sprite.userData.baseH || 5) * scale,
-          1
-        )
-      })
-      stars.rotation.y = t * 0.02
-      controls.update()
-      renderer.render(scene, camera)
+    const refresh = () => {
+      if (visible && !document.hidden && !frame) frame = requestAnimationFrame(draw)
     }
-    animate()
+    function draw(time: number) {
+      frame = 0
+      if (!visible || document.hidden) return
+      const dt = previous ? Math.min((time - previous) / 1000, 0.04) : 0
+      previous = time
+      if (travel && travel(time)) travel = null
+      controls.update(dt)
+      const scale = camera.position.length() / 100
+      for (const { sprite, width, height } of labels) {
+        sprite.scale.set(width * scale, height * scale, 1)
+      }
+      renderer.render(scene, camera)
+      if (controls.autoRotate || travel) refresh()
+    }
+    function moveTo(eye: THREE.Vector3, target: THREE.Vector3) {
+      const from = camera.position.clone()
+      const origin = controls.target.clone()
+      const start = performance.now()
+      travel = time => {
+        const t = media.matches ? 1 : Math.min(1, Math.max(0, (time - start) / 300))
+        const eased = 1 - (1 - t) ** 3
+        controls.target.lerpVectors(origin, target, eased)
+        camera.position.lerpVectors(from, eye, eased)
+        return t >= 1
+      }
+      refresh()
+    }
+    function rotate(enabled: boolean) {
+      preferRotation.current = enabled
+      controls.autoRotate = enabled
+      setRotating(enabled)
+      refresh()
+    }
+    function interrupt() {
+      travel = null
+      if (controls.autoRotate) rotate(false)
+    }
+    function motionChange() {
+      if (media.matches) rotate(false)
+      refresh()
+    }
+    function visibility() {
+      previous = 0
+      if (!visible || document.hidden) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      } else refresh()
+    }
+    const onscreen = new IntersectionObserver(([entry]) => {
+      if (disposed) return
+      visible = entry.isIntersecting
+      visibility()
+    })
+    sceneRef.current = {
+      scene, camera, renderer, controls, nodeGroups, groupMap, linkPairs, posMap,
+      currentHoverId: undefined, raycaster, pointer, refresh, moveTo, rotate,
+    }
+    controls.addEventListener('change', refresh)
+    controls.addEventListener('start', interrupt)
+    media.addEventListener('change', motionChange)
+    document.addEventListener('visibilitychange', visibility)
+    onscreen.observe(container)
 
     // ── Resize ──
     const resize = () => {
@@ -460,12 +504,20 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
       camera.aspect = cw / ch
       camera.updateProjectionMatrix()
       renderer.setSize(cw, ch)
+      refresh()
     }
     const ro = new ResizeObserver(resize)
     ro.observe(container)
 
     return () => {
-      cancelAnimationFrame(animId)
+      disposed = true
+      visible = false
+      cancelAnimationFrame(frame)
+      onscreen.disconnect()
+      document.removeEventListener('visibilitychange', visibility)
+      media.removeEventListener('change', motionChange)
+      controls.removeEventListener('change', refresh)
+      controls.removeEventListener('start', interrupt)
       ro.disconnect()
       controls.dispose()
       renderer.dispose()
@@ -486,7 +538,7 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
   useEffect(() => {
     const ref = sceneRef.current
     if (!ref) return
-    const { nodeGroups, groupMap, linkPairs, posMap, camera, controls } = ref
+    const { nodeGroups, linkPairs, posMap, controls } = ref
 
     const isFocusMode = focusSet !== null
     const neighbors = isFocusMode
@@ -554,6 +606,7 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
       lp.line.visible = inFocus
       if (inFocus) {
         const mat = lp.line.material as THREE.LineBasicMaterial
+        mat.color.set(lp.line.userData.linkColor)
         if (!isFocusMode) {
           mat.opacity = lp.line.userData.type === 'SIMILAR_TO' ? 0.30 : 0.20
         } else {
@@ -567,53 +620,17 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
       }
     }
 
-    // focus 模式下相机自动飞向选中节点
-    if (isFocusMode && selectedId) {
-      // 兼容大小写:posMap 用 API 原 id (小写),selectedId 可能被构造成大写
-      const lookupId = posMap.has(selectedId) ? selectedId
+    controls.autoRotateSpeed = isFocusMode ? 0.18 : 0.4
+    if (selectedId) {
+      const id = posMap.has(selectedId) ? selectedId
         : Array.from(posMap.keys()).find(k => k.toLowerCase() === selectedId.toLowerCase())
-      const p = lookupId ? posMap.get(lookupId) : undefined
-      if (p) {
-        controls.autoRotate = true
-        controls.autoRotateSpeed = 0.18  // 比全图慢 2-3 倍,但仍旋转
-        const startCam = camera.position.clone()
-        const startTarget = controls.target.clone()
-        const endTarget = p.clone()
-        const dist = p.length()
-        const endCam = new THREE.Vector3(p.x * 0.3, p.y * 0.3 + 20, p.z * 0.3 + dist * 0.8)
-        const dur = 700
-        const t0 = performance.now()
-        const anim = () => {
-          const t = Math.min((performance.now() - t0) / dur, 1)
-          const e = 1 - Math.pow(1 - t, 3)
-          controls.target.lerpVectors(startTarget, endTarget, e)
-          camera.position.lerpVectors(startCam, endCam, e)
-          controls.update()
-          if (t < 1) requestAnimationFrame(anim)
-        }
-        anim()
-      }
-    } else if (!isFocusMode) {
-      // 全图模式:回到中心
-      controls.autoRotate = true
-      controls.autoRotateSpeed = 0.4
-      const startCam = camera.position.clone()
-      const startTarget = controls.target.clone()
-      const endTarget = new THREE.Vector3(0, 0, 0)
-      const endCam = new THREE.Vector3(80, 60, 100)
-      const dur = 600
-      const t0 = performance.now()
-      const anim = () => {
-        const t = Math.min((performance.now() - t0) / dur, 1)
-        const e = 1 - Math.pow(1 - t, 3)
-        controls.target.lerpVectors(startTarget, endTarget, e)
-        camera.position.lerpVectors(startCam, endCam, e)
-        controls.update()
-        if (t < 1) requestAnimationFrame(anim)
-      }
-      anim()
+      const target = id ? posMap.get(id) : undefined
+      if (target) ref.moveTo(new THREE.Vector3(target.x * .3, target.y * .3 + 20, target.z * .3 + target.length() * .8), target)
+    } else if (controls.target.lengthSq() > 0) {
+      ref.moveTo(new THREE.Vector3(80, 60, 100), new THREE.Vector3())
     }
-  }, [focusSet, selectedId])
+    ref.refresh()
+  }, [data, focusSet, selectedId])
 
   // ──── 交互事件:挂到 renderer.domElement ────
   // 注意:依赖里加 data — 数据变化时场景重建,handler 必须重新绑定到新 sceneRef
@@ -628,7 +645,11 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
     let isDrag = false
 
     const onPointerMove = (e: PointerEvent) => {
-      // 总是用最新的 sceneRef(场景可能在 handler 闭包外被重建过)
+      if (e.buttons && (isDrag || Math.hypot(e.clientX - mouseDown.x, e.clientY - mouseDown.y) > 4)) {
+        if (!isDrag && !lockedNodeRef.current) setHoveredNode(null)
+        isDrag = true
+        return
+      }
       const ref = sceneRef.current
       if (!ref) return
       const rect = renderer.domElement.getBoundingClientRect()
@@ -1043,13 +1064,13 @@ export default function JobGraphCanvas({ data, selectedId, onSelect, onJobDetail
           onClick={() => {
             const ref = sceneRef.current
             if (!ref) return
-            ref.controls.autoRotate = !ref.controls.autoRotate
-            setRotating(ref.controls.autoRotate)
+            ref.rotate(!ref.controls.autoRotate)
           }}
           className="flex items-center justify-center w-8 h-8 rounded-lg text-xs transition-all hover:scale-105"
           style={{ background: rotating ? 'rgba(251,191,36,0.2)' : 'rgba(10,15,30,0.6)',
                    color: rotating ? '#fbbf24' : '#a0b8ff',
                    border: '1px solid rgba(120,160,255,0.3)' }}
+          aria-pressed={rotating} aria-label={rotating ? '暂停旋转' : '开始旋转'}
           title={rotating ? '暂停旋转' : '开始旋转'}
         >
           {rotating ? '⏸' : '▶'}

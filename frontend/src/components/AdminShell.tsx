@@ -1,3 +1,5 @@
+import { useHeaderMenus } from './useHeaderMenus'
+import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import { useState, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
 import { motion } from 'framer-motion'
@@ -46,8 +48,7 @@ export default function AdminShell({ onLogout }: Props) {
   // 默认进入"工作台",管理员登录后第一眼看到平台总览
   const [page, setPage] = useState<Page>(() => readAdminPage(window.location.hash))
   const [lastPages, setLastPages] = useState<Partial<Record<AdminGroup, Page>>>({})
-  const [mobileMenu, setMobileMenu] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
+  const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   const { theme, toggle } = useTheme()
   const navigate = useCallback((next: Page) => {
     setPage(next); setMobileMenu(false); setProfileOpen(false)
@@ -64,17 +65,12 @@ export default function AdminShell({ onLogout }: Props) {
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
   }, [])
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMobileMenu(false); setProfileOpen(false) } }
-    window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
-  }, [])
   const group = groupForPage(page)
   const current = adminPages[page]
   const PageComp = pages[page]
 
   return (
-    <div className="flex flex-col h-full w-full">
+    <div className="xt-shell xt-admin flex flex-col h-full w-full">
       <header className="shrink-0 border-b z-50" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
         <div className="flex items-center justify-between px-4 md:px-6 h-16 max-w-[1440px] mx-auto">
           <div className="flex min-w-0 items-center gap-5">
@@ -82,7 +78,7 @@ export default function AdminShell({ onLogout }: Props) {
               <BrandLogo />
               <span className="brand-role-badge text-xs px-3 py-0.5 rounded ml-1.5 font-semibold" style={{ background: 'var(--accent-green-dim)', color: 'var(--accent-green)' }}>管理员</span>
             </div>
-            <nav aria-label="管理员主导航" className="hidden lg:flex items-center gap-1">
+            <nav aria-label="管理员主导航" className="hidden xl:flex items-center gap-1">
               {adminGroups.map(item => {
                 const active = group.key === item.key
                 return <button key={item.key} aria-current={active ? 'true' : undefined}
@@ -96,11 +92,12 @@ export default function AdminShell({ onLogout }: Props) {
             </nav>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <XiaoguiPet inHeader />
             <button onClick={toggle} aria-label="切换主题" className="p-2.5 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }}>
               {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </button>
-            <div className="relative">
-              <button onClick={() => setProfileOpen(!profileOpen)} aria-expanded={profileOpen} aria-label="管理员账号菜单"
+            <div className="relative" data-header-menu="account">
+              <button data-header-menu="account" onClick={() => setProfileOpen(!profileOpen)} aria-expanded={profileOpen} aria-label="管理员账号菜单"
                 className="flex items-center gap-2.5 px-3.5 py-2 rounded-lg transition-all"
                 style={{ background: profileOpen ? 'var(--color-surface-container)' : 'transparent' }}>
                 <div className="flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold" style={{ background: 'var(--accent-green-dim)', color: 'var(--accent-green)' }}>管</div>
@@ -112,7 +109,6 @@ export default function AdminShell({ onLogout }: Props) {
                   animate={{ opacity: 1, y: 0 }}
                   className="absolute right-0 top-full mt-2 w-48 rounded-xl border py-1.5 shadow-lg z-50"
                   style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
-                  onMouseLeave={() => setProfileOpen(false)}
                 >
                   <button onClick={onLogout}
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-sm transition-colors"
@@ -124,12 +120,12 @@ export default function AdminShell({ onLogout }: Props) {
                 </motion.div>
               )}
             </div>
-            <button className="lg:hidden p-2" aria-label="展开管理导航" aria-expanded={mobileMenu} aria-controls="admin-mobile-navigation" onClick={() => setMobileMenu(!mobileMenu)} style={{ color: 'var(--color-on-surface-variant)' }}>
+            <button data-header-menu="navigation" className="xl:hidden p-2" aria-label="展开管理导航" aria-expanded={mobileMenu} aria-controls="admin-mobile-navigation" onClick={() => setMobileMenu(!mobileMenu)} style={{ color: 'var(--color-on-surface-variant)' }}>
               {mobileMenu ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
         </div>
-        {mobileMenu && <nav id="admin-mobile-navigation" aria-label="管理员移动导航" className="max-h-[65vh] overflow-y-auto border-t p-4 lg:hidden" style={{ borderColor: 'var(--color-outline-variant)' }}>
+        {mobileMenu && <nav data-header-menu="navigation" id="admin-mobile-navigation" aria-label="管理员移动导航" className="xt-mobile-menu border-t p-4 xl:hidden" style={{ borderColor: 'var(--color-outline-variant)' }}>
           <div className="mx-auto grid max-w-[1440px] gap-4 sm:grid-cols-2">
             {adminGroups.map(item => <section key={item.key}>
               <p className="mb-2 flex items-center gap-2 text-[11px] font-semibold" style={{ color: 'var(--color-on-surface-variant)' }}><item.icon className="h-3.5 w-3.5" />{item.label}</p>
@@ -148,7 +144,7 @@ export default function AdminShell({ onLogout }: Props) {
         </div>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="max-w-[1440px] mx-auto">
+        <div key={page} className="xt-screen max-w-[1440px] mx-auto">
           <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
             <PageComp onNav={navigate} />
           </Suspense>

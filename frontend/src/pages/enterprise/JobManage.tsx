@@ -96,7 +96,7 @@ export default function JobManage() {
       setTimeout(() => {
         const el = document.getElementById(`job-row-${params.selectedJobId}`)
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' })
           // 高亮闪烁效果
           el.style.transition = 'background 0.8s'
           el.style.background = 'var(--color-primary-fixed)'

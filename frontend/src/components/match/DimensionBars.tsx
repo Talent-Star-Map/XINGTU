@@ -66,21 +66,21 @@ export default function DimensionBars({ dims }: Props) {
       <h3 className="text-sm font-bold mb-4" style={{ color: 'var(--color-on-surface)' }}>
         岗位要求符合度 · 维度分析
       </h3>
-      <div className="grid grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-start">
         {(Object.entries(DIM_LABELS) as [string, string][]).map(([key, label]) => {
           const d = dims[key as keyof typeof dims]
           if (!d) return null
           const color = DIM_COLORS[key] || 'var(--color-primary)'
           return (
-            <div key={key} className="group relative">
+            <div key={key} className="min-w-0">
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span style={{ color: 'var(--color-on-surface-variant)' }}>{label}</span>
                 <span className="font-bold" style={{ color }}>{Math.round(d.score)}%</span>
               </div>
-              <div className="h-2.5 rounded-full overflow-hidden" style={{ background: '#E8ECF4' }}>
+              <div className="h-2.5 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
                 <div
-                  className="h-full rounded-full transition-all duration-700"
-                  style={{ width: `${d.score}%`, background: color }}
+                  className="xt-measure h-full rounded-full"
+                  style={{ transform: 'scaleX(' + Math.min(1, Math.max(0, d.score / 100)) + ')', background: color }}
                 />
               </div>
               <div className="flex justify-between text-[10px] mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
@@ -88,21 +88,16 @@ export default function DimensionBars({ dims }: Props) {
                 <span>加权 {d.weighted.toFixed(1)}</span>
               </div>
 
-              {/* 悬停 tooltip */}
-              <div className="invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-opacity absolute z-20 left-0 right-0 top-full mt-2 rounded-xl border p-4 shadow-xl text-xs pointer-events-none min-w-[200px]"
-                style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
-                <p className="font-bold mb-2 flex items-center gap-1.5" style={{ color }}>
-                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color }} />
-                  {label}
-                </p>
-                <pre className="font-mono text-[11px] leading-relaxed mb-2 whitespace-pre-wrap" style={{ color: 'var(--color-on-surface)' }}>{DIM_TOOLTIP[key]}</pre>
-                <div className="pt-2 mt-1 border-t flex items-center justify-between" style={{ borderColor: 'var(--color-outline-variant)' }}>
+              <details className="mt-1 text-xs">
+                <summary className="cursor-pointer py-1" style={{ color }} aria-label={label + '说明'}>如何计算</summary>
+                <pre className="font-sans text-xs leading-relaxed mb-2 whitespace-pre-wrap [overflow-wrap:anywhere]" style={{ color: 'var(--color-on-surface)' }}>{DIM_TOOLTIP[key]}</pre>
+                <div className="pt-2 mt-1 border-t flex flex-wrap gap-1 items-center justify-between" style={{ borderColor: 'var(--color-outline-variant)' }}>
                   <span style={{ color: 'var(--color-on-surface-variant)' }}>当前计算</span>
                   <span className="font-mono font-bold" style={{ color }}>
                     {Math.round(d.score)} × {(d.weight * 100).toFixed(0)}% = {d.weighted.toFixed(1)}
                   </span>
                 </div>
-              </div>
+              </details>
             </div>
           )
         })}
