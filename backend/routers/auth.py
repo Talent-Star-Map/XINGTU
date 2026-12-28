@@ -2,6 +2,7 @@
 
 @owner: 佳豪（求职端"我的"+企业端企业信息+幻觉防控）
 """
+import asyncio
 import os
 from auth_guard import request_token
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Depends
@@ -225,7 +226,7 @@ async def resume_parse(file: UploadFile = File(...), token: str = Depends(reques
 
     from services.resume_parser import parse_resume
     import json as _json
-    result = parse_resume(path)
+    result = await asyncio.to_thread(parse_resume, path)
     cache_path = path + '.json'
     with open(cache_path, 'w', encoding='utf-8') as f:
         _json.dump({**result.get('data', {}), 'filename': file.filename, 'parsed_at': __import__('datetime').datetime.now().isoformat()}, f, ensure_ascii=False)

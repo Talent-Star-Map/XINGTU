@@ -46,7 +46,7 @@ if __name__=='__main__':
         stamp=time.perf_counter()
         if '--bridge' in sys.argv:
             from services import llm
-            assert os.environ.get('CAREER_SDK_PYTHON')
+            assert career_deerflow.sdk_python(), '请配置隔离的 SDK 解释器'
             with patch.object(llm,'_get_api_key',return_value='offline-only'),patch.object(llm,'_get_base_url',return_value=f'http://127.0.0.1:{server.server_port}/v1'),\
                  patch.object(llm,'_get_model',return_value='offline'),patch.object(llm,'is_global_enabled',return_value=True),patch.object(llm,'is_mock_mode',return_value=False):
                 first=career_deerflow._run_domain('审核监督Agent',{'_actor':'jobseeker:7','marker':'PRIVATE_FIRST_USER'})

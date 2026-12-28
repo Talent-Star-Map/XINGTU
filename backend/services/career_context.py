@@ -3,56 +3,58 @@ import json
 import re
 import hashlib
 from pathlib import Path
-from sqlalchemy import or_, text
+from sqlalchemy import or_
 from services.career_store import CareerStore
 
 
+def _record_project_note(projects, evidence, key, value):
+    """Keep clarifications as evidence for an existing project, not new entries."""
+    def fold(text):
+        return re.sub(r'\s+', '', str(text or '')).casefold()
+
+    title = fold(key)
+    names = [p.get('name') for p in projects if p.get('name')]
+    matches = [name for name in names if fold(name) == title]
+    if not matches:
+        # Historical chat memories also used keys like "项目名-测试环境响应时间".
+        # A distinct deliverable such as "项目名-移动端" is a separate project.
+        matches = [name for name in names if re.fullmatch(
+            re.escape(fold(name)) + r'[-—_:：·/](?:测试环境|项目|个人|团队|本人)?'
+            r'(?:职责|分工|贡献|成果|指标|工作内容|响应时间|性能指标|性能优化|技术栈|耗时|优化效果)', title)]
+    if not matches:
+        projects.append({'name': key, 'description': value, 'highlights': [], 'technologies': []})
+        return
+    # Homonyms with different dates/roles are not interchangeable.
+    if len(matches) == 1:
+        evidence['project_context'] = matches[0]
+
+
 def load_profile(user_id, store=None, stage_materials=False):
-    from database import get_session, Jobseeker, Resume, ResumeSection
-    from services.resume_profile import collect_profile
+    from database import get_session, Jobseeker
+    from services.resume_profile import collect_profile, _section_map, split_skills, _project_items_from_raw
     store = store or CareerStore()
     session = get_session()
     try:
-        # Exclude every assistant-generated target version from base-material selection.
-        generated = session.execute(text('SELECT resume_id FROM resume_target_bindings WHERE owner=:owner'),
-                                    {'owner': f'jobseeker:{user_id}'}).scalars().all()
-        query = session.query(Resume).filter(Resume.user_id == user_id)
-        if generated:
-            query = query.filter(~Resume.id.in_(generated))
-        latest = query.order_by(Resume.updated_at.desc(), Resume.id.desc()).first()
-        # collect_profile's account merge is reused but latest resume is overwritten
-        # explicitly, so target resumes can never become the source of new facts.
-        profile = collect_profile(session, user_id)
-        sections = {}
-        if latest:
-            sections = {s.section_type: s.content for s in session.query(ResumeSection).filter(
-                ResumeSection.resume_id == latest.id, ResumeSection.visible == 1).all()}
         user = session.query(Jobseeker).filter(Jobseeker.id == user_id).first()
         if not user:
             raise ValueError('求职者资料不存在')
-        # Account is the primary source, never overwritten by a target resume.
-        from services.resume_profile import split_skills, _project_items_from_raw, parse_years
-        profile['basic'].update(fullName=user.real_name or '', phone=user.phone or '', email=user.email or '',
-                                school=user.school or '', degree=user.education or '', bio=user.bio or '',
-                                targetPosition=user.target_position or '', years=parse_years(user.experience),
-                                city=user.city or user.target_city or '')
-        profile['target_city']=user.target_city or ''
-        profile['work'] = (sections.get('work_experience') or {}).get('items', [])
-        profile['education'] = (sections.get('education') or {}).get('items', [])
-        if not profile['education'] and (user.school or user.education):
-            profile['education'] = [{'institution': user.school or '', 'degree': user.education or ''}]
-        profile['projects'] = (sections.get('projects') or {}).get('items', []) or _project_items_from_raw(user.projects)
-        profile['skills'] = split_skills(user.skills)
-        for c in (sections.get('skills') or {}).get('categories', []):
-            for skill in c.get('skills', []):
-                if isinstance(skill, str) and skill not in profile['skills']:
-                    profile['skills'].append(skill)
-        profile['source_resume'] = {'id': latest.id if latest else None, 'title': latest.title if latest else ''}
+        # Both entry points use the same visible, non-target source. A learning
+        # checkmark is not a confirmed career fact for an assistant application.
+        profile = collect_profile(session, user_id, for_generation=True, include_learning=False)
+        profile['target_city'] = user.target_city or ''
+        source_id = profile['source_resume']['id']
+        sections = _section_map(session, source_id) if source_id else {}
+        # Keep contact and identity fields in the local draft. Model evidence
+        # only needs the account's professional background.
+        account = {key: profile['basic'].get(key) for key in ('school', 'degree', 'targetPosition', 'years')}
+        account['bio'] = user.bio or ''
+        sections = {k: sections[k] for k in ('summary', 'work_experience', 'projects', 'education', 'skills')
+                    if k in sections}
         evidence = [{'id': 'account', 'type': 'user_entered', 'text': json.dumps({
-            'basic': profile['basic'], 'projects': _project_items_from_raw(user.projects),
+            'basic': account, 'projects': _project_items_from_raw(user.projects),
             'skills': split_skills(user.skills)}, ensure_ascii=False)}]
-        if latest:
-            evidence.append({'id': f'resume:{latest.id}', 'type': 'user_resume', 'text': json.dumps(sections, ensure_ascii=False)})
+        if source_id:
+            evidence.append({'id': f'resume:{source_id}', 'type': 'user_resume', 'text': json.dumps(sections, ensure_ascii=False)})
     finally:
         session.close()
     # Personal-center uploaded resume is a different source than ResumeCenter.
@@ -89,6 +91,7 @@ def load_profile(user_id, store=None, stage_materials=False):
                                 category={'projects':'project','work_experience':'work','education':'education'}[kind]
                                 store.upsert_fact(f'jobseeker:{user_id}',category,str(label)[:200],item,source,{'text':excerpt,'attachment':path.name},False)
     facts = store.list_facts(f'jobseeker:{user_id}')
+    project_notes = []
     for fact in facts:
         if fact['status'] == 'active' and fact['confirmed']:
             source=fact.get('source') or {}
@@ -111,11 +114,14 @@ def load_profile(user_id, store=None, stage_materials=False):
                 dest = {'project': 'projects', 'work': 'work', 'education': 'education'}[fact['kind']]
                 profile[dest].append(fact['value'])
             elif fact['kind'] == 'project' and isinstance(fact['value'], str):
-                profile['projects'].append({'name':fact['fact_key'], 'description':fact['value'], 'highlights':[], 'technologies':[]})
+                project_notes.append((evidence[-1], fact['fact_key'], fact['value']))
             elif fact['kind'] in ('work','education') and isinstance(fact['value'],str):
                 # A free text statement cannot establish organization or time fields.
                 # Retain as user-confirmed context; ask for structured details before writing.
                 pass
+    # Resolve against all structured projects, regardless of their update order.
+    for entry, key, value in sorted(project_notes, key=lambda item: len(item[1])):
+        _record_project_note(profile['projects'], entry, key, value)
     profile['has_any'] = bool(profile['skills'] or profile['projects'] or profile['work'] or profile['basic'].get('fullName'))
     return {'profile': profile, 'evidence': evidence, 'facts': facts}
 
@@ -165,27 +171,26 @@ def retrieve_jobs(query, context, limit=5):
         if city and len(city)<=20:
             selection=selection.filter(CrawledJob.city.like('%'+city.replace('%','\\%').replace('_','\\_')+'%',escape='\\'))
         rows = selection.order_by(CrawledJob.crawl_time.desc()).limit(100).all()
-        known = {canonical_name(s) for s in skills if isinstance(s, str)}
-        result = []
-        for row in rows:
-            job = job_snapshot(row)
-            matched = [s for s in job['skills'] if isinstance(s, str) and canonical_name(s) in known]
-            job['matched_skills'] = matched
-            job['recommendation_basis'] = '已填技能交集：' + '、'.join(matched) if matched else '符合本次检索方向，能力是否匹配还需核对'
-            result.append(job)
-        from services.match_analyzer import extract_profile_features,compute_match_score
-        features=extract_profile_features(skills,'skill_list')
-        basic=context.get('profile',{}).get('basic',{})
-        features.update(education=basic.get('degree',''),experience_years=basic.get('years'),target_city=city)
-        for job in result:
-            analysis=compute_match_score(features,job,{}, {},result)
-            job['fit_score']=analysis['overall']
-            job['score_version']=analysis.get('score_version')
-            job['missing_information']=analysis.get('missing_information',[])
-            job['skill_gaps']=[item['skill'] for item in analysis.get('skills',{}).get('miss',[])][:5]
-        return sorted(result, key=lambda x: x['fit_score'], reverse=True)[:limit]
+        result = [job_snapshot(row) for row in rows]
     finally:
         session.close()
+
+    known = {canonical_name(s) for s in skills if isinstance(s, str)}
+    for job in result:
+        matched = [s for s in job['skills'] if isinstance(s, str) and canonical_name(s) in known]
+        job['matched_skills'] = matched
+        job['recommendation_basis'] = '已填技能交集：' + '、'.join(matched) if matched else '符合本次检索方向，能力是否匹配还需核对'
+    from services.match_analyzer import extract_profile_features,compute_match_score
+    features=extract_profile_features(skills,'skill_list')
+    basic=context.get('profile',{}).get('basic',{})
+    features.update(education=basic.get('degree',''),experience_years=basic.get('years'),target_city=city)
+    for job in result:
+        analysis=compute_match_score(features,job,{}, {},result)
+        job['fit_score']=analysis['overall']
+        job['score_version']=analysis.get('score_version')
+        job['missing_information']=analysis.get('missing_information',[])
+        job['skill_gaps']=[item['skill'] for item in analysis.get('skills',{}).get('miss',[])][:5]
+    return sorted(result, key=lambda x: x['fit_score'], reverse=True)[:limit]
 
 
 def retrieve_graph(query):

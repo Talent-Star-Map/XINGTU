@@ -174,7 +174,7 @@ def test_guard_blocks_fabrication():
              # 第 1 条：原文有 8000/20000，可以留；第 2 条：原文没有 40%，必须丢
              'highlights': ['交易链路重构，峰值 QPS 从 8000 提升到 20000',
                             '主导性能优化，响应时间下降 40%']},
-            # 第 2 条：原文没有任何描述，只允许写无数字、无未知公司的通用职责
+            # 第 2 条：原文没有职责或成果，不能用通用职责冒充个人经历
             {'index': 2,
              'description': '负责服务治理平台的接口设计与稳定性建设',
              'highlights': ['带领 8 人团队完成平台重构']},
@@ -187,10 +187,10 @@ def test_guard_blocks_fabrication():
     check('合规亮点保留', '交易链路重构，峰值 QPS 从 8000 提升到 20000' in w1['highlights'], True)
     check('编造数字的亮点被丢弃', len(w1['highlights']), 1)
     assert_not_in('丢弃的是 40% 那条', '40%', ' '.join(w1['highlights']))
-    check('AI 写的描述采用', w1['description'], '负责交易链路重构')
+    check('项目亮点不等于本人负责，空白描述保持为空', w1['description'], '')
 
     w2 = merged['work_experience']['items'][1]
-    check('通用职责被采用', w2['description'], '负责服务治理平台的接口设计与稳定性建设')
+    check('空白经历不采纳通用职责', w2['description'], '')
     check('无依据的 8 人团队被丢弃', w2['highlights'], [])
     check('公司名仍是资料里的', w2['company'], '字节跳动')
     check('职位未被改动', w2['position'], '高级后端工程师')

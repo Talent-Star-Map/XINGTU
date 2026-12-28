@@ -1,17 +1,9 @@
 """
 用户资料汇总 —— AI 生成简历的唯一事实来源
 
-背景（2026-10-22）：
-    原先 `/api/resume-center/generate` 只把弹窗里的「岗位名/年限/行业/技能」拼进提示词，
-    姓名、邮箱、公司、学校全部由模型编造（实际会生成「张明轩 / 云帆科技 / 北京邮电大学」）。
-    用户要求「不能凭空捏造，要根据用户已有资料生成」，所以这里把用户已经填过的东西
-    汇总成一个 profile，生成时只允许使用其中的事实。
-
-资料来源（按优先级合并）：
-    1. jobseekers 表：real_name / phone / email / city / school / education /
-       target_position / experience / skills / bio
-    2. 用户已有简历（最近更新的一份）：工作、教育、项目、技能区块
-    3. user_skills 表（学习路径里勾了「已掌握」的技能）
+生成简历时使用个人资料，以及最近一份有内容的用户简历中的可见区块。
+自动生成的版本不作为下一次生成的事实来源。个人图谱、面试等调用方可按需
+合并学习路径中标记的技能；两个简历入口均不自动引入这些技能。
 
 设计原则：
     - 只读，不改任何数据
@@ -23,7 +15,7 @@ import json
 import re
 from typing import Optional
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from database import Jobseeker, Resume, ResumeSection
 
@@ -55,23 +47,24 @@ def parse_years(raw) -> Optional[int]:
     s = str(raw).strip()
     if not s:
         return None
-    m = re.search(r'(\d+(?:\.\d+)?)\s*年', s)
+    # 工作年限区间和“在校实习”都不能推断为某个精确的全职年数。
+    if re.search(r'[-~～至—–+]|以上|以下|不足|以内|超过|不到|多|半|个月|实习|在校|[.．]', s):
+        return None
+    m = re.fullmatch(r'(?:工作)?(\d{1,2})\s*(?:年(?:工作经验|经验)?)?', s)
     if m:
-        return int(float(m.group(1)))
-    if re.fullmatch(r'\d+', s):
-        return int(s)
+        return int(m.group(1)) if int(m.group(1)) <= 80 else None
     cn = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5,
           '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
-    m = re.search(r'([一二两三四五六七八九十])\s*年', s)
+    m = re.fullmatch(r'([一二两三四五六七八九十])\s*年(?:工作经验|经验)?', s)
     if m:
         return cn.get(m.group(1))
-    if '应届' in s or '在校' in s or '实习' in s:
+    if s in ('应届生', '应届毕业生', '应届', '无工作经验'):
         return 0
     return None
 
 
 # 早期「AI 生成简历」保存下来的标题样式
-_AI_TITLE_HINT = re.compile(r'AI生成|AI 生成|AI润色|AI 润色|资料生成', re.I)
+_AI_TITLE_HINT = re.compile(r'AI生成|AI 生成|AI润色|AI 润色|资料生成|小星定制', re.I)
 
 # 学历词：用来把误写进「学校」字段的学历拆出来
 _DEGREE_WORDS = ('博士', '硕士', '本科', '大专', '专科', '研究生')
@@ -106,15 +99,26 @@ def _renumber(items: list[dict], prefix: str) -> list[dict]:
     return out
 
 
+# Keep origin inside the existing JSON payload. It follows a copy or rename,
+# and is stripped from the public content, downloads, and model context.
+ORIGIN_KEY = '_xingtu_generated'
+
+
+def public_content(content):
+    if isinstance(content, dict) and ORIGIN_KEY in content:
+        return {k: v for k, v in content.items() if k != ORIGIN_KEY}
+    return content
+
+
 def _section_map(session, resume_id: int) -> dict[str, dict]:
     """取某份简历的 区块类型 → content"""
     rows = (session.query(ResumeSection)
-            .filter(ResumeSection.resume_id == resume_id)
+            .filter(ResumeSection.resume_id == resume_id, ResumeSection.visible == 1)
             .order_by(ResumeSection.sort_order).all())
     out: dict[str, dict] = {}
     for r in rows:
         if isinstance(r.content, dict):
-            out.setdefault(r.section_type, r.content)
+            out.setdefault(r.section_type, public_content(r.content))
     return out
 
 
@@ -174,28 +178,84 @@ def _project_items_from_raw(raw) -> list[dict]:
             continue
         if not name and not desc:
             continue
+        data_item = x if isinstance(x, dict) else {}
+        highlights = data_item.get('highlights') or []
+        if isinstance(highlights, str):
+            highlights = [highlights]
+        highlights = [h.strip() for h in highlights if isinstance(h, str) and h.strip()] if isinstance(highlights, list) else []
+        role = str(data_item.get('role') or '').strip()
+        if role and role not in desc and not any(role in h for h in highlights):
+            highlights.insert(0, '个人职责：' + role)
+        url = str(data_item.get('url') or '').strip()
         items.append({
             'id': f'proj-{i + 1}',
             'name': name or desc[:30],
-            'url': '',
-            'startDate': '',
-            'endDate': '',
-            'description': desc if name else '',
-            'technologies': [],
-            'highlights': [],
+            'url': url if re.match(r'^https?://', url, re.I) else '',
+            'startDate': str(data_item.get('startDate') or '').strip(),
+            'endDate': str(data_item.get('endDate') or '').strip(),
+            'description': desc if name or len(desc) > 30 else '',
+            'technologies': split_skills(data_item.get('technologies') or []),
+            'highlights': highlights,
         })
     return items
 
 
-def collect_profile(session, user_id: int) -> dict:
+def _filled(value):
+    if isinstance(value, list):
+        return any(_filled(item) for item in value)
+    if isinstance(value, dict):
+        return any(_filled(item) for key, item in value.items()
+                   if key not in ('id', 'photo', 'avatar', 'photoSize', 'photoShape', 'current', ORIGIN_KEY))
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _original_sections(session, versions):
+    # Read small batches so that empty drafts cannot hide the last source
+    # and a long version history does not load all photos on every request.
+    offset = 0
+    while True:
+        batch = versions.offset(offset).limit(8).all()
+        if not batch:
+            break
+        sections = {r.id: {} for r in batch}
+        generated = set()
+        rows = session.query(ResumeSection).filter(ResumeSection.resume_id.in_(list(sections))).order_by(ResumeSection.sort_order)
+        for r in rows:
+            if not isinstance(r.content, dict):
+                continue
+            if r.content.get(ORIGIN_KEY):
+                generated.add(r.resume_id)
+            if r.visible and r.section_type in ('personal_info', 'summary', 'work_experience', 'education', 'skills', 'projects'):
+                sections[r.resume_id].setdefault(r.section_type, public_content(r.content))
+        for version in batch:
+            if version.id not in generated and _filled(sections[version.id]):
+                return version, sections[version.id]
+        if len(batch) < 8:
+            break
+        offset += len(batch)
+    return None, {}
+
+
+def collect_profile(session, user_id: int, *, for_generation: bool = False, include_learning: bool = True) -> dict:
     """汇总用户已有资料（账号资料 + 最近更新的一份简历）"""
     seeker = session.query(Jobseeker).filter(Jobseeker.id == user_id).first()
 
-    latest = (session.query(Resume)
-              .filter(Resume.user_id == user_id)
-              .order_by(Resume.updated_at.desc(), Resume.id.desc())
-              .first())
-    sections = _section_map(session, latest.id) if latest else {}
+    versions = session.query(Resume).filter(Resume.user_id == user_id)
+    if for_generation:
+        # 目标版本即使改过标题也不作为新事实。早期部署可能还没有助手绑定表。
+        if inspect(session.connection()).has_table('resume_target_bindings'):
+            from services.career_schema import bindings
+            from sqlalchemy import select
+            versions = versions.filter(~Resume.id.in_(
+                select(bindings.c.resume_id).where(bindings.c.owner == f'jobseeker:{user_id}')))
+        for hint in ('AI生成', 'AI 生成', 'AI润色', 'AI 润色', '资料生成', '小星定制'):
+            versions = versions.filter((Resume.title.is_(None)) | (~Resume.title.contains(hint)))
+    versions = versions.order_by(Resume.updated_at.desc(), Resume.id.desc())
+    if for_generation:
+        latest, sections = _original_sections(session, versions)
+    else:
+        latest = versions.first()
+        sections = _section_map(session, latest.id) if latest else {}
 
     school_raw = (seeker.school or '').strip() if seeker else ''
     degree_raw = (seeker.education or '').strip() if seeker else ''
@@ -213,10 +273,20 @@ def collect_profile(session, user_id: int) -> dict:
         'years': parse_years(seeker.experience) if seeker else None,
     }
 
-    # 技能：个人资料 > 已有简历 > 学习路径已掌握
+    if for_generation:
+        # 原简历里已填写、账号尚未补充的基础信息不应在重新制作时丢失。
+        personal = sections.get('personal_info') or {}
+        for key in ('fullName', 'email', 'phone'):
+            basic[key] = basic[key] or str(personal.get(key) or '').strip()
+        basic['city'] = (seeker.city or '').strip() if seeker else ''
+        basic['city'] = basic['city'] or str(personal.get('location') or '').strip()
+        basic['bio'] = basic['bio'] or str((sections.get('summary') or {}).get('text') or '').strip()
+        for key in ('website', 'github', 'linkedin'):
+            basic[key] = str(personal.get(key) or '').strip()
+    # 技能按资料来源去重，学习记录由调用方决定是否合并。
     profile_skills = split_skills(seeker.skills) if seeker else []
     resume_skills = _skills_from_sections(sections)
-    learned = _mastered_skills(session, user_id)
+    learned = _mastered_skills(session, user_id) if include_learning else []
     skills: list[str] = []
     for group in (profile_skills, resume_skills, learned):
         for s in group:
@@ -298,11 +368,15 @@ def profile_preview(profile: dict) -> dict:
         'degree': edu0.get('degree') or basic['degree'],
         'targetPosition': basic['targetPosition'],
         'years': basic['years'],
-        'skills': profile['skills'][:20],
+        'skills': profile['skills'],
         'skillCount': len(profile['skills']),
         'workCount': len(profile['work']),
         'educationCount': len(profile['education']),
         'projectCount': len(profile['projects']),
+        'projectNames': [p.get('name') for p in profile['projects'] if p.get('name')][:4],
+        'hasBio': bool(basic.get('bio')),
+        'hasMaterial': bool(profile['projects'] or profile['work'] or profile['skills']
+                            or profile['education'] or basic.get('bio')),
         'filled': profile['filled'],
         'missing': profile['missing'],
         'hasAny': profile['has_any'],

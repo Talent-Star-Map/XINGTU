@@ -24,7 +24,7 @@ from typing import Optional
 
 from services.llm import complete, LLMTier
 from services.resume_import import _group_skills
-from services.resume_polish import polish_sections, numbers_in, orgs_in
+from services.resume_polish import guard_sections, polish_sections, is_global_enabled, is_mock_mode, mask_contacts
 
 # ─── 6 大区块定义 ────────────────────────────────────────────────────────────
 SECTION_TITLES = {
@@ -80,29 +80,57 @@ def _template_summary(profile: dict, params: dict, job_title: str, skills: list[
     years = params.get('years_of_experience')
     if years in (None, ''):
         years = basic.get('years')
+    # The header and skills section already carry these fields. Avoid appending
+    # a second objective and skill list to a user's own introduction.
+    head = str(basic.get('bio') or '').strip()
+    if head and not (isinstance(years, int) and 0 < years <= 80):
+        return head
     bits: list[str] = []
-    if years:
-        bits.append(f'{years} 年{job_title}经验' if job_title else f'{years} 年工作经验')
-    elif job_title:
-        # 应届生（0 年）或年限未知：写求职意向，不虚报经验
-        prefix = '应届生，求职意向：' if years == 0 else '求职意向：'
-        bits.append(f'{prefix}{job_title}')
-    if skills:
-        bits.append('熟悉 ' + '、'.join(skills[:6]))
+    if job_title and not head:
+        bits.append(f'求职意向：{job_title}')
+    if isinstance(years, int) and 0 < years <= 80:
+        bits.append(f'累计工作经验 {years} 年')
+    if skills and not head:
+        bits.append('技能：' + '、'.join(skills[:6]))
     # 学校优先取教育经历里的（比个人资料里的 school 干净），学历同理
     edu0 = (profile.get('education') or [{}])[0] if profile.get('education') else {}
     school = edu0.get('institution') or basic.get('school') or ''
     degree = edu0.get('degree') or basic.get('degree') or ''
-    if school:
-        bits.append(f'{school}{degree}' if degree and degree not in school else school)
-    elif degree:
+    if school and school not in head:
+        bits.append(f'{school}{degree}' if degree and degree not in school and degree not in head else school)
+    elif not school and degree and degree not in head:
         bits.append(degree)
-    body = ('，'.join(bits) + '。') if bits else ''
-    # 自我评价放在最前，去掉自带句号再拼，避免出现「。，」这种断句
-    head = str(basic.get('bio') or '').strip().rstrip('。.')
+    if head and not bits:
+        return head
     if head:
-        return head + '。' + body
-    return body
+        head += '' if head.endswith(('。', '.', '！', '!', '？', '?')) else '。'
+    return head + ('。'.join(bits) + '。' if bits else '')
+
+
+def prioritize_projects(projects: list[dict], job_title: str, skills=()) -> list[str]:
+    """Rank projects stably by the target's terms and return the first project's matches."""
+    words = re.findall(r'[a-zA-Z][a-zA-Z0-9+#.]*(?:-[a-zA-Z0-9+#.]+)*', job_title)
+    for direction in ('前端', '后端', '数据分析', '数据开发', '运维', '算法', '测试', '产品', '设计',
+                      '运营', '安全', '大模型', '自然语言', '视觉', '嵌入式', '移动端', '小程序'):
+        if direction in job_title:
+            words.append(direction)
+    terms = {}
+    for term in [*(skills or ()), *words]:
+        if isinstance(term, str) and 0 < len(term.strip()) <= 48:
+            terms.setdefault(term.strip().casefold(), term.strip())
+    if not terms or not projects:
+        return []
+
+    def matches(item):
+        # Do not count a technical term from a URL, date or an internal ID.
+        plain = ' '.join(str(item.get(k) or '') for k in (
+            'name', 'description', 'technologies', 'highlights')).casefold()
+        return [label for term, label in terms.items()
+                if (re.search(r'(?<![a-z0-9+#])' + re.escape(term) + r'(?![a-z0-9+#])', plain)
+                    if term.isascii() else term in plain)]
+
+    projects.sort(key=lambda item: len(matches(item)), reverse=True)
+    return matches(projects[0])
 
 
 def _local_sections(profile: dict, params: dict) -> dict:
@@ -158,6 +186,9 @@ def _local_sections(profile: dict, params: dict) -> dict:
             'highlights': item.get('highlights') or [],
         })
 
+    if params.get('prioritize_projects'):
+        prioritize_projects(projects, job_title)
+
     return {
         'personal_info': {
             'fullName': basic.get('fullName', ''),
@@ -165,7 +196,7 @@ def _local_sections(profile: dict, params: dict) -> dict:
             'email': basic.get('email', ''),
             'phone': basic.get('phone', ''),
             'location': basic.get('city', ''),
-            'website': '', 'github': '', 'linkedin': '',
+            **{key: basic.get(key) or '' for key in ('website', 'github', 'linkedin')},
         },
         'summary': {'text': _template_summary(profile, params, job_title, skills)},
         'work_experience': {'items': work},
@@ -192,13 +223,15 @@ def build_resume_from_profile(profile: dict, params: dict, polish: bool = True) 
     if not profile.get('has_any'):
         warnings.append('你的账号还没有填写任何资料，已生成空白框架，请先补个人信息')
     elif profile.get('missing'):
-        warnings.append('资料里还缺：' + '、'.join(profile['missing']))
+        personal = sections['personal_info']
+        if not (personal.get('email') or personal.get('phone')):
+            warnings.append('投递前请留一个联系方式，手机号或邮箱任选其一。')
     if not (sections['work_experience']['items'] or sections['projects']['items']):
         warnings.append('没有工作或项目经历，这部分留空了，请在编辑器里补充')
 
     if polish:
         result = polish_sections(sections, profile, params)
-        if result:
+        if result and result.get('sections') and result['sections'] != sections:
             sections = result['sections']
             polished = True
             source = 'profile+ai'
@@ -234,6 +267,11 @@ def optimize_section(section_type: str, content: dict, instruction: str = '优�
     instruction:  用户想怎么改
     返回: {success, data: {content: 优化后dict, source}, error}
     """
+    if section_type not in ('summary', 'work_experience', 'projects'):
+        return {'success': False, 'error': '姓名、技能和教育信息请直接在原文中修改。'}
+    if not (content.get('text') or any(isinstance(x, dict) and (x.get('description') or x.get('highlights'))
+                                      for x in content.get('items') or [])):
+        return {'success': False, 'error': '先写下自己做过的事，再让 AI 帮你优化措辞。'}
     prompt = f"""请优化以下「{SECTION_TITLES.get(section_type, section_type)}」区块。用户要求：{instruction}
 
 原始内容（JSON）:
@@ -242,30 +280,33 @@ def optimize_section(section_type: str, content: dict, instruction: str = '优�
 返回优化后的区块 JSON（结构和输入一致，直接输出 JSON，不要 markdown 代码块）。"""
 
     try:
+        if is_mock_mode() or not is_global_enabled():
+            return {'success': False, 'error': 'AI 润色暂时不可用，原文已保留。'}
         result = complete(
             LLMTier.STRONG,
             _optimize_system_prompt(),
-            [{'role': 'user', 'content': prompt}],
+            [{'role': 'user', 'content': mask_contacts(prompt)}],
             json_mode=True,
             max_tokens=8192,
         )
         data = result.get('raw')
         if not data:
             data = _try_parse_json(result.get('text', ''))
-        if not data:
-            return {'success': False, 'error': '模型输出无法解析为 JSON'}
-        # 逐区块优化也守着同一条线：不许出现原文没有的数字、公司或学校
-        src = json.dumps(content, ensure_ascii=False)
-        dst = json.dumps(data, ensure_ascii=False)
-        extra_nums = numbers_in(dst) - numbers_in(src)
-        src_orgs = orgs_in(src)
-        extra_orgs = {o for o in orgs_in(dst)
-                      if not any(o == k or o in k or k in o for k in src_orgs)}
-        if extra_nums or extra_orgs:
-            return {
-                'success': False,
-                'error': '优化结果里出现了原文没有的内容，已取消本次优化（请重试或换个说法）',
-            }
-        return {'success': True, 'data': {'content': data, 'source': result.get('provider', 'llm')}, 'error': None}
-    except Exception as e:
-        return {'success': False, 'error': str(e)}
+        if not isinstance(data, dict):
+            return {'success': False, 'error': '这次没有收到有效建议，原文已保留。'}
+        if section_type == 'summary':
+            proposal = {'summary': data}
+        else:
+            key = 'work' if section_type == 'work_experience' else 'projects'
+            original = content.get('items') or []
+            changed = data.get('items') or []
+            if len(original) != len(changed):
+                return {'success': False, 'error': '经历数量发生变化，已保留原文。'}
+            proposal = {key: [dict(new, index=i + 1) for i, (old, new) in enumerate(zip(original, changed))
+                              if isinstance(new, dict) and new.get('id', old.get('id')) == old.get('id')]}
+        safe = guard_sections({section_type: content}, proposal, {})[section_type]
+        if safe == content:
+            return {'success': False, 'error': '没有可直接采用的改写，原文已保留。可补充个人职责或成果后再试。'}
+        return {'success': True, 'data': {'content': safe, 'source': result.get('provider', 'llm')}, 'error': None}
+    except Exception:
+        return {'success': False, 'error': 'AI 润色暂时不可用，原文已保留，请稍后再试。'}

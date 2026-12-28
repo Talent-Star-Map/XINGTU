@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +39,8 @@ import os
 async def lifespan(app: FastAPI):
     if os.getenv('XINGTU_SKIP_DB_INIT', '').lower() not in ('1', 'true'):
         init_db()
+    from services.career_deerflow import prewarm_workers
+    await asyncio.to_thread(prewarm_workers)
     yield
 
 app = FastAPI(title='星图 API', version='1.0.0', lifespan=lifespan)

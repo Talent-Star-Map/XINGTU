@@ -14,6 +14,8 @@
 
 from typing import Any
 
+from services.resume_text_export import date_range as item_dates, heading, public_url
+
 
 def build_txt(resume: dict[str, Any]) -> bytes:
     """把简历字典转成 UTF-8 TXT
@@ -24,26 +26,19 @@ def build_txt(resume: dict[str, Any]) -> bytes:
         带 BOM 的 UTF-8 字节
     """
     lines: list[str] = []
-    title = resume.get('title', '简历')
     sections = sorted(resume.get('sections', []), key=lambda s: s.get('sort_order', 0))
 
     # ── 头部 ─────────────────────────────────────────────────────────
+    title, contacts = heading(sections)
     lines.append('=' * 60)
     lines.append(_center(title, 60))
     lines.append('=' * 60)
     lines.append('')
 
     # ── 个人信息 ─────────────────────────────────────────────────────
-    pi = _extract_personal_info(sections)
-    if pi:
-        contact_parts = []
-        for k in ('jobTitle', 'email', 'phone', 'location', 'website', 'github', 'linkedin'):
-            v = pi.get(k)
-            if v:
-                contact_parts.append(v)
-        if contact_parts:
-            lines.append('  '.join(contact_parts))
-            lines.append('')
+    if contacts:
+        lines.extend(contacts)
+        lines.append('')
 
     # ── 各 section ───────────────────────────────────────────────────
     for sec in sections:
@@ -62,13 +57,6 @@ def build_txt(resume: dict[str, Any]) -> bytes:
 
 
 # ─── helpers ─────────────────────────────────────────────────────────────
-
-def _extract_personal_info(sections: list[dict]) -> dict:
-    for s in sections:
-        if s.get('section_type') == 'personal_info':
-            return s.get('content') or {}
-    return {}
-
 
 def _center(text: str, width: int) -> str:
     """简单居中 — 按字符数(中文算 1 个 width 单位)"""
@@ -130,7 +118,7 @@ def _render_work_experience(lines: list[str], title: str, content: dict) -> None
             head_parts.append(item['position'])
         if item.get('company'):
             head_parts.append(f"@ {item['company']}")
-        date_range = _format_date_range(item.get('startDate'), item.get('endDate'))
+        date_range = item_dates(item, employment=True)
         if date_range:
             head_parts.append(f"({date_range})")
         if item.get('location'):
@@ -155,7 +143,7 @@ def _render_education(lines: list[str], title: str, content: dict) -> None:
         head = ' · '.join(filter(None, [item.get('degree'), item.get('field')]))
         if item.get('institution'):
             head = f"{head} — {item['institution']}" if head else item['institution']
-        date_range = _format_date_range(item.get('startDate'), item.get('endDate'))
+        date_range = item_dates(item)
         if date_range:
             head += f" ({date_range})"
         lines.append(f"{i}. {head}")
@@ -182,11 +170,13 @@ def _render_projects(lines: list[str], title: str, content: dict) -> None:
         return
     _section_header(lines, title)
     for i, item in enumerate(items, 1):
-        date_range = _format_date_range(item.get('startDate'), item.get('endDate'))
+        date_range = item_dates(item)
         head = item.get('name', '')
         if date_range:
             head += f" ({date_range})"
         lines.append(f"{i}. {head}")
+        if url := public_url(item.get('url')):
+            lines.append(f"   {url}")
         if item.get('description'):
             lines.append(f"   {_strip_md(item['description'])}")
         if item.get('technologies'):
@@ -209,6 +199,8 @@ def _render_certifications(lines: list[str], title: str, content: dict) -> None:
             meta.append(item['date'])
         suffix = f" — {', '.join(meta)}" if meta else ''
         lines.append(f"• {item.get('name', '')}{suffix}")
+        if url := public_url(item.get('url')):
+            lines.append(f"   {url}")
 
 
 def _render_languages(lines: list[str], title: str, content: dict) -> None:
@@ -219,6 +211,8 @@ def _render_languages(lines: list[str], title: str, content: dict) -> None:
     for item in items:
         prof = f" — {item['proficiency']}" if item.get('proficiency') else ''
         lines.append(f"• {item.get('language', '')}{prof}")
+        if item.get('description'):
+            lines.append(f"   {_strip_md(item['description'])}")
 
 
 def _render_custom(lines: list[str], title: str, content: dict) -> None:
@@ -246,16 +240,12 @@ def _render_github(lines: list[str], title: str, content: dict) -> None:
     for item in items:
         stars = f"  ★ {item['stars']:,}" if item.get('stars') is not None else ''
         lines.append(f"• {item.get('name', '')}{stars}")
+        if url := public_url(item.get('repoUrl')):
+            lines.append(f"   {url}")
         if item.get('language'):
             lines.append(f"   语言: {item['language']}")
         if item.get('description'):
             lines.append(f"   {_strip_md(item['description'])}")
-
-
-def _format_date_range(start: str | None, end: str | None) -> str:
-    if not start and not end:
-        return ''
-    return f"{start or ''} – {end or '至今'}"
 
 
 def _strip_md(text: str) -> str:

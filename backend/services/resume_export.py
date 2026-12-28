@@ -17,18 +17,18 @@
 @owner: XINGTU 团队(AI 简历中心)
 """
 
+import asyncio
 import os
 import platform
 from pathlib import Path
-from typing import Optional
+from contextlib import asynccontextmanager
 
-from playwright.async_api import Browser, async_playwright, Page
+from playwright.async_api import async_playwright, Page
 
 
 # ── A4 尺寸(96 DPI,像素) ─────────────────────────────────────────────────
 A4_WIDTH_PX = 794   # 210mm
 A4_HEIGHT_PX = 1123  # 297mm
-MAX_ITERATIONS = 20
 
 
 # ── Playwright 启动参数(对齐 JadeAI) ────────────────────────────────────
@@ -78,105 +78,88 @@ def _candidate_paths() -> list[str]:
     return paths
 
 
-async def get_browser() -> Browser:
-    """探测并启动 headless Chromium。失败时抛出明确异常,router 转 503。"""
-    last_err: Optional[Exception] = None
-    for path in _candidate_paths():
-        try:
-            if path and Path(path).exists():
-                browser = await async_playwright().start()
-                return await browser.chromium.launch(
-                    executable_path=path,
-                    headless=True,
-                    args=LAUNCH_ARGS,
-                )
-        except Exception as e:
-            last_err = e
-            continue
+# Chromium is the heaviest export path. Allow other web requests and
+# non-browser formats through while one PDF or HTML is being rendered.
+_print_capacity = asyncio.Semaphore(1)
 
-    # 全部探测失败 — 最后一次尝试 playwright 自带 chromium
+
+@asynccontextmanager
+async def _print_slot(timeout_ms: int):
+    await asyncio.wait_for(_print_capacity.acquire(), timeout=timeout_ms / 1000)
     try:
-        pw = await async_playwright().start()
-        return await pw.chromium.launch(headless=True, args=LAUNCH_ARGS)
-    except Exception as e:
-        last_err = e
-
-    raise RuntimeError(
-        'No Chrome/Chromium found. Install Google Chrome / Microsoft Edge, '
-        'or set CHROMIUM_PATH env var to a valid Chromium binary.'
-    ) from last_err
+        yield
+    finally:
+        _print_capacity.release()
 
 
-# ── 主入口 ────────────────────────────────────────────────────────────────
+@asynccontextmanager
+async def _print_page(url: str, timeout_ms: int):
+    """Keep the renderer, driver and single-use print request in one lifetime."""
+    async with _print_slot(timeout_ms), async_playwright() as pw:
+        paths = [path for path in _candidate_paths() if path and Path(path).is_file()]
+        for path in dict.fromkeys([*paths, None]):
+            try:
+                browser = await pw.chromium.launch(executable_path=path, headless=True, args=LAUNCH_ARGS)
+                break
+            except Exception:
+                if path is None:
+                    raise RuntimeError('No Chrome/Chromium found') from None
+        try:
+            page = await browser.new_page(viewport={'width': A4_WIDTH_PX, 'height': A4_HEIGHT_PX},
+                                          device_scale_factor=2, reduced_motion='reduce')
+            page.set_default_timeout(timeout_ms)
+            await page.goto(url, wait_until='domcontentloaded')
+            await page.wait_for_selector('.resume-export, .resume-load-error')
+            if await page.locator('.resume-load-error').count():
+                raise RuntimeError('Resume layout could not be rendered')
+            await page.evaluate("""async () => {
+                await document.fonts.ready
+                const images = document.querySelectorAll('.resume-export img')
+                await Promise.all(Array.from(images, img => img.decode().catch(() => {})))
+            }""")
+            await _wait_reflow(page)
+            yield page
+        finally:
+            await browser.close()
+
 
 async def render_pdf(url: str, fit_one_page: bool = False, timeout_ms: int = 30_000) -> bytes:
-    """加载 URL 并导出 A4 PDF
-
-    Args:
-        url: 前端 /print/{token} 路由(完整 URL,带 scheme)
-        fit_one_page: True=强制缩到一页;False=防近空白页(默认)
-        timeout_ms: 加载超时(默认 30 秒)
-    Returns:
-        PDF 字节内容
-    Raises:
-        RuntimeError: 浏览器未找到 / 渲染失败
-    """
-    browser = await get_browser()
-    try:
-        context = await browser.new_context(
-            viewport={'width': A4_WIDTH_PX, 'height': A4_HEIGHT_PX},
-            device_scale_factor=2,  # 高分辨率输出
-        )
-        page = await context.new_page()
-        try:
-            await page.goto(url, wait_until='networkidle', timeout=timeout_ms)
-            # 等 React 模板渲染 + 字体加载
-            await page.wait_for_selector('.resume-export', timeout=timeout_ms)
-            await page.evaluate('document.fonts.ready')
-            # 双 rAF:确保字体替换后布局稳定
-            await page.evaluate(
-                'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'
-            )
-
-            if fit_one_page:
-                await fit_content_to_one_page(page)
-            else:
-                await prevent_nearly_blank_page(page)
-
-            pdf_bytes = await page.pdf(
-                format='A4',
-                print_background=True,
-                margin={'top': '0', 'right': '0', 'bottom': '0', 'left': '0'},
-                prefer_css_page_size=True,
-            )
-            return pdf_bytes
-        finally:
-            await context.close()
-    finally:
-        await browser.close()
+    async with _print_page(url, timeout_ms) as page:
+        await page.emulate_media(media='print')
+        if fit_one_page:
+            await fit_content_to_one_page(page)
+        else:
+            await prevent_nearly_blank_page(page)
+        return await page.pdf(format='A4', print_background=True, prefer_css_page_size=True,
+                              margin={'top': '0', 'right': '0', 'bottom': '0', 'left': '0'})
 
 
 async def render_html(url: str, timeout_ms: int = 30_000) -> bytes:
-    """加载 URL 并返回完整 HTML(含所有 CSS 内联)
-
-    用于 HTML 导出 / JadeAI issue#85 的浏览器打印 fallback
-    """
-    browser = await get_browser()
-    try:
-        context = await browser.new_context(
-            viewport={'width': A4_WIDTH_PX, 'height': A4_HEIGHT_PX},
-        )
-        page = await context.new_page()
-        try:
-            await page.goto(url, wait_until='networkidle', timeout=timeout_ms)
-            await page.wait_for_selector('.resume-export', timeout=timeout_ms)
-            await page.evaluate('document.fonts.ready')
-            content = await page.content()
-            return content.encode('utf-8')
-        finally:
-            await context.close()
-    finally:
-        await browser.close()
+    """A standalone document, with no application scripts or expired print link."""
+    async with _print_page(url, timeout_ms) as page:
+        content = await page.evaluate(r"""() => {
+            const doc = document.implementation.createHTMLDocument('个人简历')
+            doc.documentElement.lang = document.documentElement.lang || 'zh-CN'
+            const charset = doc.createElement('meta')
+            charset.setAttribute('charset', 'UTF-8')
+            const csp = doc.createElement('meta')
+            csp.httpEquiv = 'Content-Security-Policy'
+            csp.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'"
+            doc.head.prepend(charset, csp)
+            for (const sheet of document.styleSheets) {
+                let rules
+                try { rules = Array.from(sheet.cssRules) } catch { continue }
+                const style = doc.createElement('style')
+                style.textContent = rules.filter(r => r.type !== CSSRule.IMPORT_RULE).map(r => r.cssText).join('\n')
+                doc.head.append(style)
+            }
+            const resume = document.querySelector('.resume-export').cloneNode(true)
+            resume.querySelectorAll('script,iframe,object,embed,link,form').forEach(e => e.remove())
+            resume.querySelectorAll('img').forEach(e => { if (!e.src.startsWith('data:')) e.remove() })
+            doc.body.append(resume)
+            return '<!doctype html>\n' + doc.documentElement.outerHTML
+        }""")
+        return content.encode('utf-8')
 
 
 # ── 高度测量 ──────────────────────────────────────────────────────────────
@@ -198,25 +181,12 @@ async def fit_content_to_one_page(page: Page) -> None:
     阶段 1:压缩 section 间距 -2px × 3 次
     阶段 2:压缩行间距(line-height) -0.05 × 2 次
     阶段 3:压缩容器内边距 -4px × 3 次
-    阶段 4:整体 transform: scale,最低 0.85
+    阶段 4:整体缩放，最低 0.85
 
     每个阶段后检查是否已经塞进一页,达到就停止。
     """
-    base_spacing = await page.evaluate(
-        """() => {
-            const el = document.querySelector('.resume-export');
-            if (!el) return 16;
-            return parseFloat(getComputedStyle(el).getPropertyValue('--base-section-spacing')) || 16;
-        }"""
-    )
-    base_line_height = await page.evaluate(
-        """() => {
-            const el = document.querySelector('.resume-export');
-            if (!el) return 1.5;
-            return parseFloat(getComputedStyle(el).getPropertyValue('--base-line-spacing')) || 1.5;
-        }"""
-    )
-
+    if await _is_single_page(page):
+        return
     await page.add_style_tag(content=_SHRINK_BASE_RULES)
 
     max_section_steps = 3
@@ -277,46 +247,27 @@ async def fit_content_to_one_page(page: Page) -> None:
         if await _is_single_page(page):
             return
 
-    # 阶段 4: 整体缩放(收尾)
-    for scale in (0.95, 0.90, 0.85):
-        await page.evaluate(
-            """(scale) => {
-                const root = document.querySelector('.resume-export > div');
-                if (!root) return;
-                root.style.transform = `scale(${scale})`;
-                root.style.transformOrigin = 'top center';
-            }""",
-            scale,
-        )
-        await _wait_reflow(page)
-        if await _is_single_page(page):
-            return
+    # 超长简历保留自然分页，避免为了页数牺牲可读性。
+    await _fit_if_readable(page, 0.85)
 
 
 async def prevent_nearly_blank_page(page: Page) -> None:
-    """防"几乎全空的第二页" — 仅当超出 ≤15% 时触发
+    await _fit_if_readable(page, 0.95)
 
-    比 fitContentToOnePage 轻很多:只做一次 transform: scale 整体微缩,
-    不改分页规则,所以多页排版不受影响。
-    """
-    viewport_h = await _viewport_height(page)
-    doc_h = await _measure_height(page)
-    if doc_h <= viewport_h:
-        return  # 本来就 1 页
-    overflow = (doc_h - viewport_h) / viewport_h
-    if overflow > 0.15:
-        return  # 内容太多,不适合微缩,让 Puppeteer 正常多页输出
 
-    scale = max(0.95, 1 - overflow * 1.5)
-    await page.evaluate(
-        """(scale) => {
-            const root = document.querySelector('.resume-export > div');
-            if (!root) return;
-            root.style.transform = `scale(${scale})`;
-            root.style.transformOrigin = 'top center';
-        }""",
-        scale,
-    )
+async def _fit_if_readable(page: Page, minimum: float) -> None:
+    height, limit = await _measure_height(page), await _viewport_height(page)
+    if height <= limit:
+        return
+    scale = (limit - 2) / height
+    if scale < minimum:
+        return
+    # CSS zoom changes the layout height used for pagination. Transforms only
+    # paint a smaller copy and can leave a blank final page.
+    await page.evaluate('''scale => {
+        const card = document.querySelector('.resume-export > div')
+        if (card) card.style.zoom = String(scale)
+    }''', scale)
     await _wait_reflow(page)
 
 
@@ -340,8 +291,7 @@ async def _wait_reflow(page: Page) -> None:
 # (break-inside:avoid + overflow:hidden 会让 Chrome 视为 monolithic,不碎片化)
 _SHRINK_BASE_RULES = """
   .resume-export > div,
-  .resume-export [data-section],
-  .resume-export [data-section] * {
+  .resume-export [data-section] {
     break-inside: auto !important;
     overflow: visible !important;
   }

@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from auth_guard import require_jobseeker
 from services.career_store import CareerStore, CareerStoreError
-from services.career_workflow import start_run
+from services.career_workflow import start_run, stop_local_waiter
 
 router=APIRouter(prefix='/api/career-assistant',tags=['career-assistant'])
 
@@ -23,7 +23,7 @@ def ok(data):return {'success':True,'data':data}
 def call(method,*args,**kwargs):
     try:return getattr(CareerStore(),method)(*args,**kwargs)
     except CareerStoreError as exc:raise HTTPException(404,str(exc)) from None
-    except SQLAlchemyError:raise HTTPException(503,'小星资料库尚未就绪，请联系管理员执行 career_assistant.sql') from None
+    except SQLAlchemyError:raise HTTPException(503,'小星暂时无法读取对话。请稍后重试，也可以先在简历中心制作简历。') from None
 
 
 @router.get('/threads')
@@ -41,12 +41,18 @@ def delete_thread(tid:str,me=Depends(require_jobseeker)):
 
 @router.get('/threads/{tid}/run')
 async def latest_run(tid:str,me=Depends(require_jobseeker)):
-    run=call('latest_run',owner(me),tid)
-    if run:
-        status=call('recover_run',owner(me),run['id'])
-        if status=='pending':start_run(owner(me),run['id'])
-        run=call('get_run',owner(me),run['id'])
-    return ok({'id':run['id'],'status':run['status'],'events':run['payload'].get('events',[])} if run else None)
+    actor = owner(me)
+    run = await asyncio.to_thread(call, 'latest_run', actor, tid, recover=True)
+    if not run:
+        return ok(None)
+    if run['status'] == 'pending':
+        start_run(actor, run['id'])
+    payload = run['payload']
+    request = payload.get('request') or {}
+    # An interrupted turn may have used temporary files. Do not expose the original request.
+    return ok({'id': run['id'], 'status': run['status'], 'events': payload.get('events', []),
+               'requires_material': bool(request.get('attachment_ids') or request.get('github_url')),
+               'job_query': request.get('job_query')})
 
 
 @router.get('/threads/{tid}')
@@ -85,6 +91,7 @@ class Turn(BaseModel):
     message:str=Field(min_length=1,max_length=4000)
     request_id:str=Field(min_length=8,max_length=100,pattern=r'^[a-zA-Z0-9_-]+$')
     source_job_key:str|None=Field(default=None,pattern=r'^market:[1-9]\d*$')
+    job_query:str|None=Field(default=None,min_length=1,max_length=80)
     github_url:str|None=Field(default=None,max_length=300)
     attachment_ids:list[str]=Field(default_factory=list,max_length=4)
 
@@ -102,6 +109,7 @@ async def turn(tid:str,body:Turn,request:Request,me=Depends(require_jobseeker)):
 
     async def stream():
         count=0
+        delay = 0.10
         yield 'data: '+json.dumps({'event':'run','run_id':run['id'],'status':run['status']})+'\n\n'
         while not await request.is_disconnected():
             current=await asyncio.to_thread(call,'get_run',actor,run['id'])
@@ -111,8 +119,18 @@ async def turn(tid:str,body:Turn,request:Request,me=Depends(require_jobseeker)):
             if current['status'] in ('completed','failed','needs_input','cancelled','ready'):
                 yield 'data: [DONE]\n\n';return
             yield ': heartbeat\n\n'
-            await asyncio.sleep(.5)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 1.0)
     return StreamingResponse(stream(),media_type='text/event-stream',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+
+@router.post('/runs/{rid}/cancel')
+async def stop_answer(rid: str, me=Depends(require_jobseeker)):
+    actor = owner(me)
+    status = await asyncio.to_thread(call, 'cancel_run', actor, rid)
+    if status == 'cancelled':
+        stop_local_waiter(actor, rid)
+    return ok({'status': status})
 
 
 @router.get('/runs/{rid}')

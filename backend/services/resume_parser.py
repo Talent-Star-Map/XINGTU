@@ -4,7 +4,46 @@
 """
 
 import re, json, os
+import unicodedata
 import PyPDF2
+
+# 某些字体将普通汉字映射成同形部首。仅转换这部分，保留原文的公式和单位。
+_PDF_RADICALS = {cp: unicodedata.normalize('NFKC', chr(cp)) for cp in range(0x2f00, 0x2fd6)}
+_PDF_RADICALS[ord('⻓')] = '长'
+
+
+def _restore_pdf_links(page, text: str) -> str:
+    """PDF 字形间距可能让网址中间多出空格。仅使用与可见文字完全对应的同页链接。"""
+    if not re.search(r'https?://', text, re.I):
+        return text
+    urls = set()
+    try:
+        annotations = page.get('/Annots') or []
+        if hasattr(annotations, 'get_object'):
+            annotations = annotations.get_object()
+        for ref in annotations:
+            link = ref.get_object()
+            if link.get('/Subtype') != '/Link':
+                continue
+            action = link.get('/A') or {}
+            if hasattr(action, 'get_object'):
+                action = action.get_object()
+            url = action.get('/URI')
+            if (action.get('/S') == '/URI' and isinstance(url, str)
+                    and re.fullmatch(r'https?://[^\s\x00-\x1f]+', url, re.I)):
+                urls.add(url)
+    except Exception:
+        # 损坏或不支持的批注不影响可读的正文。
+        return text
+    if not urls:
+        return text
+    lines = text.split('\n')
+    for i, line in enumerate(lines):
+        joined = re.sub(r'[ \t\u00a0]', '', line)
+        if joined in urls:
+            lines[i] = joined
+    return '\n'.join(lines)
+
 
 def extract_pdf_text(path: str) -> str:
     """提取 PDF 文本"""
@@ -15,7 +54,7 @@ def extract_pdf_text(path: str) -> str:
             for page in reader.pages:
                 t = page.extract_text()
                 if t:
-                    text += t + '\n'
+                    text += _restore_pdf_links(page, t.translate(_PDF_RADICALS)) + '\n'
     except Exception:
         # 解析失败返回空串：调用方据此返回「无法提取文本内容」，
         # 不能把错误信息当正文继续抽字段（会生成一份全是垃圾字段的简历）
@@ -73,7 +112,7 @@ def extract_docx_text(path: str) -> str:
 
 
 def extract_txt(path: str) -> str:
-    with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+    with open(path, 'r', encoding='utf-8-sig', errors='ignore') as f:
         return f.read()
 
 
@@ -86,7 +125,7 @@ class TextExtractError(Exception):
     """文本提取失败，message 直接给用户看"""
 
 
-def extract_text_detail(path: str) -> tuple[str, str]:
+def extract_text_detail(path: str, *, allow_vision: bool = True) -> tuple[str, str]:
     """提取文本并返回 (文本, 来源)
 
     来源取值：pdf-text / pdf-ocr / docx / doc-convert / txt / image-ocr
@@ -99,6 +138,9 @@ def extract_text_detail(path: str) -> tuple[str, str]:
             return text, 'pdf-text'
         # 没有文字层：扫描件，走 OCR
         try:
+            if not allow_vision:
+                from services.resume_ocr import ocr_pdf
+                return ocr_pdf(path), 'pdf-ocr'
             from services.resume_ocr import extract_text_from_scanned_pdf
             return extract_text_from_scanned_pdf(path), 'pdf-ocr'
         except Exception as e:
@@ -136,6 +178,9 @@ def extract_text_detail(path: str) -> tuple[str, str]:
 
     if ext in IMAGE_EXTS:
         try:
+            if not allow_vision:
+                from services.resume_ocr import ocr_image
+                return ocr_image(path), 'image-ocr'
             from services.resume_ocr import extract_text_from_image
             return extract_text_from_image(path), 'image-ocr'
         except Exception as e:
@@ -178,6 +223,9 @@ def rule_based_extract(text: str) -> dict:
         'experience': '', 'target_position': '',
     }
 
+    # 纯文本导出常带有装饰分隔线和全角方括号，保留段落边界。
+    text = re.sub(r'(?m)^[ \t]*[-=━═－—_]{3,}[ \t]*$', '', text)
+    text = re.sub(r'(?m)^[ \t]*【([^】\n]{1,12})】[ \t]*$', r'\1', text)
     # 邮箱
     m = re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', text)
     if m: result['email'] = m.group()
@@ -196,13 +244,14 @@ def rule_based_extract(text: str) -> dict:
     # 兜底：简历首屏常把姓名单独放一行（没有「姓名：」标签），
     # 取前 6 行里第一个 2~4 字的中文短行，排除常见标题
     if not result['name']:
-        skip = {'个人简历', '求职简历', '简历', '个人信息', '联系方式', '教育背景', '工作经历'}
+        from services.resume_text_blocks import is_heading
+        skip = {'求职目标', '基本信息', '个人简历', '求职简历', '简历', '个人信息', '联系方式', '教育背景', '工作经历'}
         for line in text.splitlines()[:8]:
             s_line = line.strip()
             # 表格行取第一格（「陈嘉禾 | 求职意向：…」）
             first = re.split(r'\s*\|\s*|\t+|\s{2,}', s_line)[0].strip()
             for cand in (first, s_line):
-                if not cand or cand in skip or '：' in cand or ':' in cand:
+                if not cand or cand in skip or is_heading(cand) or '：' in cand or ':' in cand:
                     continue
                 if re.fullmatch(r'[\u4e00-\u9fa5]{2,4}', cand):
                     result['name'] = cand
@@ -309,12 +358,25 @@ def rule_based_extract(text: str) -> dict:
         if m:
             result['school'] = re.sub(r'^(毕业于|就读于|来自)', '', m.group(1))
 
-    # 期望岗位
-    for pat in [r'(?:目标岗位|期望岗位|应聘岗位|求职意向)[：:]\s*(\S{2,30})', r'(?:应聘|求职)[：:]\s*(\S{2,20})']:
-        m = re.search(pat, text)
-        if m:
-            result['target_position'] = m.group(1)
-            break
+    # 岗位可含英文空格，遇到下一字段或句末即停止。
+    target = re.search(
+        r'(?:目标岗位|期望岗位|应聘岗位|求职意向|应聘|求职)[：:][ \t]*'
+        r'([^\r\n,，。;；|｜]{2,80})', text,
+    )
+    if target:
+        result['target_position'] = re.split(
+            r'\s+\S{1,8}[：:]|\s{2,}', target[1], maxsplit=1,
+        )[0].strip()
+
+    # 独立姓名行下面、联系方式上面的职位行（含中英文混排）。
+    if not result['target_position'] and result['name']:
+        header = [ln.strip() for ln in text.splitlines() if ln.strip()][:4]
+        if len(header) >= 3 and header[0] == result['name'] and (
+            re.search(r'@|1[3-9]\d{9}', header[2]) and len(header[1]) <= 48
+            and re.search(r'实习生|工程师|经理|分析师|设计师|开发|运营|助理|专员|测试|架构师', header[1])
+            and not re.search(r'[：:，。@]', header[1])
+        ):
+            result['target_position'] = header[1]
 
     # 工作经验
     m = re.search(r'(?:工作经验|工作经历|工作年限)[：:]\s*(\S{2,20})', text)
@@ -410,17 +472,17 @@ def deepseek_extract(text: str) -> dict | None:
     return raw
 
 
-def parse_resume(file_path: str) -> dict:
+def parse_resume(file_path: str, *, use_ai: bool = True, include_source: bool = False) -> dict:
     """主入口：提取文本（文本层 / OCR / .doc 转换）→ 大模型优先 → 规则兜底"""
     try:
-        text, via = extract_text_detail(file_path)
+        text, via = extract_text_detail(file_path, allow_vision=use_ai)
     except TextExtractError as e:
         return {'success': False, 'message': str(e), 'data': {}}
     if not text.strip():
         return {'success': False, 'message': '无法提取文本内容', 'data': {}}
 
     # 大模型优先
-    llm_result = deepseek_extract(text)
+    llm_result = deepseek_extract(text) if use_ai else None
 
     # 规则兜底
     rule_result = rule_based_extract(text)
@@ -446,6 +508,7 @@ def parse_resume(file_path: str) -> dict:
 
     return {
         'success': True,
+        **({'source_text': text} if include_source else {}),
         'data': {
             **final,
             'raw_text_preview': text[:3000],

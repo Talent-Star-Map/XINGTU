@@ -27,6 +27,16 @@ python backend/scripts/install_career_sdk.py
 
 Linux容器可在独立虚拟环境 `/opt/career-sdk` 安装，设置 `CAREER_SDK_PYTHON=/opt/career-sdk/bin/python`。使用现有Dockerfile时，需要显式传入 `--build-arg INSTALL_CAREER_SDK=1`；默认镜像不会安装这组额外依赖。既有API的模型配置仍由管理员配置；SDK进程复用该配置。所有模型均使用API，不引入本地大模型/GPU推理。官方安装依赖较多，应缓存构建镜像并先检查磁盘与内存占用。
 
+使用 Compose 时，在仓库根目录执行 `INSTALL_CAREER_SDK=1 docker compose build api`（Linux shell）。该选项在构建时读取，单独写入后端运行时的 `.env` 不会安装依赖。容器中的 `CAREER_SDK_PYTHON` 留空时优先使用已安装的 `/opt/career-sdk/bin/python`。显式配置的解释器路径优先级最高。
+
+在测试环境运行 `python backend/tests/check_career_sdk.py --bridge`，用本地模拟模型验证两次独立请求、冷启动和复用。确认实际服务使用的解释器路径、模型配置、数据表与版本一致，再用专用测试账号走一遍选岗、生成、打开简历。检查过程中无需传入真实简历。未启用 SDK 时仍可选岗，用已有资料起草和编辑简历。
+
+默认按需启动智能体。若首次生成等待较长且服务器内存充足，可在后端环境设置 `CAREER_SDK_PREWARM=1`。每个 API 进程启动两个常驻子进程，后台导入 SDK。预热不加载用户资料，也不请求模型。多进程部署需按进程数估算总内存，上线前用实际镜像测量启动时间及内存峰值。设回 `0` 并重启即可恢复按需启动。
+
+隔离进程各自使用独立临时目录，最多处理 128 次模型调用后轮换。应用会话与简历保存在业务库中。停止操作以数据库状态为准，尚未开始的本机推理会退出等待，已发给模型的请求仍可能产生费用。应用会等底层调用结束才释放该并发名额。简历、岗位关联和成功回执在同一个事务内提交。
+
+单个 API 进程依次处理扫描件识别任务，也依次处理需要启动 Chromium 的 PDF 和 HTML 导出。两类任务可并行。Word、TXT、JSON 导出不占用浏览器名额。
+
 ## 数据库
 
 遵循项目方式B：审核并手动执行 `backend/sql/career_assistant.sql`，不在启动时偷偷create_all。SQL只新增career_threads、career_messages、career_facts、career_runs、resume_target_bindings。
@@ -39,10 +49,12 @@ Linux容器可在独立虚拟环境 `/opt/career-sdk` 安装，设置 `CAREER_SD
 
 - GET/POST /threads，GET/DELETE/PATCH /threads/{id}
 - GET /threads/{id}/messages，POST /threads/{id}/turn（SSE）
-- GET /threads/{id}/run，GET /runs/{id}
+- GET /threads/{id}/run，GET /runs/{id}，POST /runs/{id}/cancel
 - GET /memory，POST /memory/{id}/confirm，PATCH/DELETE /memory/{id}
 
-消息携带 request_id 做幂等。单会话跨进程互斥，独立会话可以并行。执行状态与事件落库，浏览器关闭不取消任务；重新进入页面拉取任务进度。长时间无心跳任务可恢复，已完成简历通过唯一run绑定避免重复制稿。
+相同请求用 `request_id` 去重。同一会话一次只处理一个任务。关闭浏览器后任务会继续，再次打开会恢复进度。重试失败的请求时，如果问题、岗位和材料都相同，聊天记录合并显示这条提问。每次尝试仍有独立的任务记录，每个任务最多保存一份简历。
+
+状态为 `reviewing` 时可以点击“停止”。服务端确认 `cancelled` 后，用户可以继续发送新消息，先前任务的迟到结果不会写入简历。已发往模型服务的请求仍可能计费。保存已经开始时以接口返回的实际状态为准，停止操作不会删除已保存的版本。
 
 简历地址 `#/resume-center?resumeId=123`，刷新后打开指定简历，实际内容仍须通过简历中心归属鉴权。
 
@@ -52,11 +64,13 @@ Linux容器可在独立虚拟环境 `/opt/career-sdk` 安装，设置 `CAREER_SD
 
 GitHub第一版支持公开仓库，固定commit读取部分README、依赖和代码；不执行代码/测试、不推断个人贡献、不虚构性能指标。私有仓库不要求把token粘到聊天里，暂时改用用户提供的选定材料。读取受大小和文件数量预算限制，标记partial。团队贡献须确认。用户可以跳过。
 
-简历定制只能选择真实经历、调整重点、修改措辞。姓名、日期、学历、公司、技能和数字等字段禁止模型直接改动。未掌握的JD技能只能作为缺口，不写进用户技能。监督Agent否决、格式错误、没有证据或模型不可用时不落库。
+简历定制依据目标岗位调整项目顺序，只允许对能定位到已确认来源的句子提出改写。协作项目保留原始分工。能核对项目、数值、顺序和单位的已确认团队成果会在资料检查前标明归属。原有姓名、日期、学历、公司、技能及数字不得由模型直接改动，岗位要求不能写成用户已掌握的能力。
+
+不合规的改写会被丢弃。保留原文的草稿也须经过最终审核，审核未通过时不自动保存。若模型不可用，用户仍可在简历中心用已有资料起草。
 
 ## 验证
 
-离线测试 `python backend/tests/test_career_assistant.py` 共13项，覆盖账号隔离、接口角色权限、记忆冲突、撤回、岗位ID校验、重复请求、并行Agent、审核拒绝、GitHub断网提示和事务保存。真实SDK用 `backend/tests/check_career_sdk.py` 验证导入、配置及模型接口；可用 `--bridge` 验证现有后端环境调用隔离SDK进程。前端在frontend目录运行 `npm run build`。
+离线测试 `python backend/tests/test_career_assistant.py` ，覆盖账号隔离、接口角色权限、记忆冲突、撤回、岗位ID校验、重复请求、并行Agent、审核拒绝、GitHub断网提示和事务保存。真实SDK用 `backend/tests/check_career_sdk.py` 验证导入、配置及模型接口；可用 `--bridge` 验证现有后端环境调用隔离SDK进程。前端在frontend目录运行 `npm run build`。
 
 2026-11-27本地验收：上述13项通过；前端构建通过；浏览器完成真实SQL岗位检索、官方SDK编排、监督通过后的简历保存、指定简历编辑页跳转、刷新恢复与TXT导出，无页面脚本错误。浏览器用 `backend/tests/serve_career_browser_fixture.py` 提供独立SQLite合成账号/岗位和本地模型响应，未连接生产数据库。GraphRAG分支使用替身；仍需用实际Neo4j及管理员配置的真实模型做联调。这些检查证明流程可运行，不代表真实模型准确率、线上延迟或反幻觉效果评测。
 

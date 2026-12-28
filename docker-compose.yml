@@ -20,7 +20,10 @@ services:
     restart: unless-stopped
 
   api:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        INSTALL_CAREER_SDK: "${INSTALL_CAREER_SDK:-0}"
     container_name: xingtu-api
     env_file:
       - ./backend/.env

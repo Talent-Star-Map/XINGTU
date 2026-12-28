@@ -229,8 +229,8 @@ def _build_work_items(data: dict, raw_text: str = '') -> list[dict]:
                 'endDate': None if w.get('current') else _norm_date(w.get('endDate')),
                 'current': bool(w.get('current')),
                 'description': str(w.get('description') or '').strip(),
-                'technologies': [],
-                'highlights': [h for h in (w.get('highlights') or []) if h][:6],
+                'technologies': w.get('technologies') or [],
+                'highlights': [h for h in (w.get('highlights') or []) if h],
             })
 
     if not items and data.get('experience') and _looks_like_work(str(data['experience'])):
@@ -291,7 +291,7 @@ def _build_education_items(data: dict, raw_text: str = '') -> list[dict]:
                 'startDate': _norm_date(e.get('startDate')),
                 'endDate': _norm_date(e.get('endDate')),
                 'gpa': '',
-                'highlights': [h for h in (e.get('highlights') or []) if h][:6],
+                'highlights': [h for h in (e.get('highlights') or []) if h],
             })
 
     if not items and (data.get('school') or data.get('education')):
@@ -337,17 +337,17 @@ def _build_project_items(data: dict, raw_text: str = '') -> list[dict]:
             items.append({
                 'id': _sid('proj', i),
                 'name': str(p.get('name') or '').strip(),
-                'url': '',
+                'url': p.get('url') or '',
                 'startDate': _norm_date(p.get('startDate')),
                 'endDate': _norm_date(p.get('endDate')),
                 'description': str(p.get('description') or '').strip(),
-                'technologies': [],
-                'highlights': [h for h in (p.get('highlights') or []) if h][:6],
+                'technologies': p.get('technologies') or [],
+                'highlights': [h for h in (p.get('highlights') or []) if h],
             })
     return items
 
 
-def build_sections(data: dict) -> list[dict]:
+def build_sections(data: dict, *, source_text: str = '') -> list[dict]:
     """解析结果 → 简历区块列表（顺序与编辑器侧栏一致）。
 
     返回值里同时带 section_type 和 type：后端 PUT 读前者，编辑器读后者。
@@ -379,7 +379,7 @@ def build_sections(data: dict) -> list[dict]:
         'content': {'text': str(data.get('bio') or data.get('experience') or '').strip()},
     }]
 
-    raw_text = str(data.get('raw_text_preview') or '')
+    raw_text = source_text or str(data.get('raw_text_preview') or '')
     work = [w for w in _build_work_items(data, raw_text) if _work_item_valid(w)]
     if work:
         sections.append({'section_type': 'work_experience', 'title': '工作经历',
