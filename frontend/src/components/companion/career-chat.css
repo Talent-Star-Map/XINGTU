@@ -123,8 +123,15 @@
 .career-composer .career-send:disabled {background:var(--tint);color:var(--muted);opacity:1;}
 .career-repo,.career-files {margin-bottom:.5rem;}
 .career-composer p {font-size:.83rem;color:var(--muted);}
-.career-files > span {min-width:0;padding:.3rem .5rem;border-radius:.5rem;background:var(--tint);}
-.career-files > span > span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.career-files > span {min-width:0;max-width:100%;padding:.14rem .3rem .14rem .6rem;border-radius:.6rem;background:var(--tint);font-size:.86rem;}
+.career-files > span > span {min-width:0;}
+.career-files > span > span > span {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.career-files small {display:block;font-size:.8rem;overflow-wrap:anywhere;color:var(--muted);}
+.career-files > .is-failed {background:color-mix(in srgb,var(--color-error) 7%,transparent);}
+.career-files .is-failed small {color:var(--color-error);}
+.career-files button {display:grid;place-items:center;flex:none;min-height:2rem;min-width:2rem;color:var(--blue);border-radius:.4rem;}
+.career-files button:last-child {color:var(--muted);}
+.career-files button:hover {background:var(--tint);}
 .career-memory label {padding-block:.45rem;}
 @container assistant (max-width:700px) {
   .career-head {padding:.6rem .9rem;}

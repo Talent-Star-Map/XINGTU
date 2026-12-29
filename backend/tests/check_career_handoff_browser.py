@@ -112,9 +112,116 @@ def exercise(browser, width):
     page.close()
 
 
+def exercise_attachments(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 650 if width < 500 else 810},
+                            has_touch=width < 500, color_scheme="dark" if width < 500 else "light")
+    page.set_default_timeout(5000)
+    errors, uploads, turns, outstanding = [], [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def mock(route):
+        url = urlsplit(route.request.url)
+        if url.hostname not in {"localhost", "127.0.0.1"}:
+            return route.abort()
+        path = url.path
+        if not path.startswith("/api/"):
+            return route.continue_()
+        result = []
+        if path.endswith("/threads"):
+            result = [{"id": "recent", "title": "求职"}, {"id": "older", "title": "学习"}]
+        elif path.endswith("/run"):
+            result = None
+        elif path.endswith("/turn"):
+            turns.append(route.request.post_data_json)
+            return route.fulfill(content_type="text/event-stream",
+                                 body='data: {"event":"error","reason":"attachment"}\n\ndata: [DONE]\n\n')
+        elif path.endswith("/attachments"):
+            uploads.append(route.request.headers.get("authorization"))
+            n = len(uploads)
+            if n == 2:
+                return route.fulfill(status=413, content_type="text/html", body="Request Entity Too Large")
+            if n == 3:
+                return route.abort()
+            if n in (5, 7):
+                outstanding.append(route)
+                return
+            result = {"id": str(n), "kind": "document", "name": str(n), "expires_in": 1 if n == 6 else 3600}
+        route.fulfill(json={"success": True, "data": result})
+
+    page.route("**/*", mock)
+    page.add_init_script("""
+        localStorage.xingtu_role = 'jobseeker'
+        localStorage.xingtu_token = 'fixture'
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:1, username:'测试'})
+    """)
+    page.goto(os.getenv("CAREER_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/") + "/#/ai-chat")
+    field = page.get_by_role("textbox", name="和小星对话")
+    pick = page.locator(".career input[type=file]")
+    send = page.get_by_role("button", name="发送", exact=True)
+    select = page.get_by_label("选择对话")
+    field.fill("请检查这两份材料")
+    expect(page.get_by_label("添加文档或图片")).to_be_enabled()
+
+    def file(name):
+        return {"name": name, "mimeType": "text/plain", "buffer": b"test"}
+
+    long_name = "Projects" * 17 + ".txt"
+    pick.set_input_files([file(long_name), file("太大.txt"), file("重试.txt")])
+    expect(page.get_by_text("文件过大", exact=False)).to_be_visible()
+    retry = page.get_by_label("重试上传重试.txt")
+    expect(retry).to_be_enabled()
+    expect(send).to_be_disabled()
+    assert len(uploads) == 3 and not turns
+    assert page.locator(".career-materials").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    select.select_option("older")
+    expect(field).to_be_empty()
+    expect(page.get_by_label("移除" + long_name)).not_to_be_visible()
+    select.select_option("recent")
+    expect(field).to_have_value("请检查这两份材料")
+    page.get_by_label("移除太大.txt").click()
+    retry.click()
+    expect(send).to_be_enabled()
+    assert len(uploads) == 4
+    pick.set_input_files(file("取消.txt"))
+    expect(select).to_be_disabled()
+    field.fill("保留改动")
+    page.get_by_label("移除取消.txt").click()
+    expect(send).to_be_enabled()
+    expect(field).to_have_value("保留改动")
+    assert len(uploads) == 5
+    pick.set_input_files(file("临时.txt"))
+    expect(page.get_by_text("文件已失效", exact=False)).to_be_visible()
+    expect(send).to_be_disabled()
+    page.get_by_label("移除临时.txt").click()
+    expect(send).to_be_enabled()
+    send.click()
+    expect(page.get_by_text("资料已失效或无法读取", exact=False)).to_be_visible()
+    page.get_by_role("button", name="填回原问题").click()
+    expect(field).to_have_value("保留改动")
+    assert len(turns) == 1 and turns[0]["message"] == "保留改动"
+    assert turns[0]["attachment_ids"] == ["1", "4"]
+    field.fill("待上传")
+    pick.set_input_files([file("当前.txt"), file("不要发送.txt")])
+    expect(select).to_be_disabled()
+    page.evaluate("""() => {
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:2})
+        localStorage.xingtu_token = 'other'
+        dispatchEvent(new StorageEvent('storage', {key:'xingtu_token'}))
+    }""")
+    expect(field).to_be_empty()
+    expect(select).to_be_enabled()
+    for route in outstanding:
+        route.fulfill(json={"success": True, "data": {"id": "late", "name": "late.txt"}})
+    expect(page.get_by_label("移除当前.txt")).not_to_be_visible()
+    assert len(uploads) == 7 and set(uploads) == {"Bearer fixture"}
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         chromium = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         for viewport in (320, 1440):
             exercise(chromium, viewport)
+            exercise_attachments(chromium, viewport)
         chromium.close()

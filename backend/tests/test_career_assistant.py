@@ -129,6 +129,32 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code,200)
                 call.assert_called_once_with('list_threads','jobseeker:7')
 
+    async def test_material_errors_stop_before_reasoning_and_identify_the_next_step(self):
+        from contextlib import ExitStack
+        from services import career_workflow as workflow, chat_materials
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            engine = create_engine('sqlite:///' + str(Path(directory) / 'test.sqlite'),
+                                   connect_args={'check_same_thread': False})
+            stack.callback(engine.dispose)
+            metadata.create_all(engine)
+            store = CareerStore(sessionmaker(bind=engine))
+            owner = 'jobseeker:1'
+            tid = store.create_thread(owner)['id']
+            for failure, step in [('attachment', 'load_materials'), ('image', 'material_context')]:
+                run = store.create_run(owner, tid, '', 'test-' + failure)
+                request = {'message': '分析我的经历', 'attachment_ids': ['a' * 32]}
+                store.update_run(owner, run['id'], 'pending', {'request': request})
+                with patch.object(workflow.career_context, 'load_profile', return_value={'evidence': []}), \
+                     patch.object(workflow.career_context, 'retrieve_graph', return_value=[]), \
+                     patch.object(chat_materials, 'load_materials', return_value=[{'kind': 'image'}]), \
+                     patch.object(chat_materials, step, side_effect=chat_materials.MaterialError('private details')):
+                    await workflow.execute_run(owner, run['id'], store)
+                result = store.get_run(owner, run['id'])
+                self.assertEqual(result['status'], 'failed')
+                error = result['payload']['events'][-1]
+                self.assertEqual((error['event'], error['reason']), ('error', failure))
+                self.assertNotIn('private details', str(error))
+
     async def test_repository_network_failure_is_recoverable(self):
         import httpx
         from services.career_github import inspect_repository

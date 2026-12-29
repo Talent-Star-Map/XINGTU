@@ -25,15 +25,29 @@ async function postJson<T = any>(url: string, body: any): Promise<T> {
   return j.data
 }
 
+export class MaterialUploadError extends Error {
+  constructor(message: string, readonly retryable = false) { super(message) }
+}
+
 export const kgApi = {
-  uploadAttachment: async (file: File): Promise<ChatAttachment> => {
+  uploadAttachment: async (file: File, signal?: AbortSignal): Promise<ChatAttachment> => {
+    if (!file.size) throw new MaterialUploadError('文件为空，请换一份')
+    if (file.size > 10 * 1024 * 1024) throw new MaterialUploadError('文件超过 10 MB，请压缩后重新添加')
     const form = new FormData()
     form.append('file', file)
     const response = await fetch('/api/kg/chat/attachments', {
-      method: 'POST', headers: { Authorization: `Bearer ${TOKEN()}` }, body: form,
+      method: 'POST', headers: { Authorization: `Bearer ${TOKEN()}` }, body: form, signal,
     })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(response.status === 401 ? '登录已失效，请重新登录' : data.detail || '材料上传失败，请重试')
+    if (response.status === 401) throw new MaterialUploadError('登录已失效，请重新登录')
+    if (response.status === 413) throw new MaterialUploadError('文件过大，请压缩后重新添加')
+    if (response.status === 429) throw new MaterialUploadError('上传太频繁，请稍后重试', true)
+    const data = await response.json().catch(() => null)
+    if (response.status === 422 && typeof data?.detail === 'string') {
+      throw new MaterialUploadError(data.detail)
+    }
+    if (!response.ok || !data?.success || typeof data.data?.id !== 'string' || !data.data.id) {
+      throw new MaterialUploadError('上传未完成，请重试', true)
+    }
     return data.data
   },
   removeAttachment: (id: string) => fetch(`/api/kg/chat/attachments/${encodeURIComponent(id)}`, {

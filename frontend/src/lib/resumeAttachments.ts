@@ -39,7 +39,10 @@ export async function parseAttachment(file: File | string, signal: AbortSignal, 
   const r = await fetch('/api/auth/' + (upload ? 'resume-parse?' : 'resume-reparse?') + args, {
     method:'POST', body:upload ? form : undefined, signal,
   })
-  const response = await r.json()
+  if (r.status === 413) throw Error('文件过大，请压缩后重新上传。')
+  if (r.status === 401) throw Error('登录已失效，请重新登录。')
+  const response = await r.json().catch(() => null)
+  if (!response) throw Error('识别服务暂时不可用，请稍后重试。')
   if (!r.ok || !response.success || !response.data) {
     if (response.data?.attachment && upload && keep) {
       throw Error('已保存原件，暂时无法识别。可在附件列表预览或重新识别。')

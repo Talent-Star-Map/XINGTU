@@ -196,8 +196,20 @@ async def execute_run(owner, run_id, store=None):
                 from services import chat_materials
                 # Reuse existing account-scoped, expiring uploads. Uploaded material
                 # may inform an answer but cannot become confirmed resume facts.
-                materials=await asyncio.to_thread(chat_materials.load_materials,owner,request['attachment_ids'])
-                content=await asyncio.to_thread(chat_materials.material_context,materials,message)
+                try:
+                    materials = await asyncio.to_thread(chat_materials.load_materials, owner, request['attachment_ids'])
+                except chat_materials.MaterialError:
+                    events.append({'event': 'error', 'reason': 'attachment',
+                                   'message': '资料已失效或无法读取，请重新添加后发送。'})
+                    await finish('failed')
+                    return
+                try:
+                    content = await asyncio.to_thread(chat_materials.material_context, materials, message)
+                except chat_materials.MaterialError:
+                    events.append({'event': 'error', 'reason': 'image',
+                                   'message': '未能读取图片，请改用文字或文档后再发送。'})
+                    await finish('failed')
+                    return
                 for index,item in enumerate(content):
                     context['evidence'].append({'id':f'chat-material:{index}','type':'user_material',
                         'text':json.dumps(item,ensure_ascii=False),'requires_confirmation':True})

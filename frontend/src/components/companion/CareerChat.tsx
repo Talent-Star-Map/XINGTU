@@ -51,6 +51,8 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
     return () => observer.disconnect()
   }, [compact, expanded])
   const disabled = busy || uploading || loading || setting || !tid
+  const failedFiles = draft.files.filter(item => item.state === 'failed').length
+  const sendingBlocked = disabled || !!failedFiles || !draft.text.trim()
   const empty = !messages.length && !busy && !loading && !failure && !events.length
 
   const last = messages[messages.length - 1]
@@ -188,18 +190,29 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
     </aside>}
     <form className="career-composer" onSubmit={e => {
       e.preventDefault()
-      if (disabled || !draft.text.trim()) return
+      if (sendingBlocked) return
       jump()
       toggleRepo(false)
       void send()
     }}>
       <div className="career-materials">
       {!!draft.files.length && <div className="career-files">
-        {draft.files.map(item => <span key={item.id}>
-          <span>{item.name}</span><button type="button" aria-label={'移除' + item.name} onClick={() => removeFile(item)}><X size={16}/></button>
+        {draft.files.map(item => <span key={item.key} className={'is-' + item.state}>
+          <span>
+            <span title={item.name}>{item.name}</span>
+            {item.state === 'failed' && <small>{item.reason}</small>}
+            {item.state === 'ready' && item.truncated && <small>仅读取前 1.2 万字</small>}
+          </span>
+          {item.state === 'failed' && item.file && (
+            <button type="button" disabled={disabled} aria-label={'重试上传' + item.name}
+              onClick={() => void uploadFiles(null, item)}>重试</button>
+          )}
+          <button type="button" aria-label={'移除' + item.name} onClick={() => removeFile(item)}><X size={16}/></button>
         </span>)}
       </div>}
-      {(uploading || !!draft.files.length) && <p role="status">{uploading ? '正在上传…' : '文件仅用于本次提问，1 小时后失效。'}</p>}
+      {!!draft.files.length && <p role="status">{uploading ? '正在上传…'
+        : failedFiles ? `有 ${failedFiles} 份资料未就绪，请重试或移除后发送。`
+        : '文件仅用于本次提问，1 小时后失效。'}</p>}
       {(repo || draft.github) && <div className="career-repo">
         <input type="url" value={draft.github} onChange={e => update({ github: e.target.value })} maxLength={300}
           placeholder="GitHub 公开仓库链接，只读不执行" aria-label="GitHub 仓库"/>
@@ -216,9 +229,9 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
           }
         }}/>
       <div className="career-compose-tools">
-        <input ref={filePicker} type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
+        <input ref={filePicker} type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp"
           onChange={e => { void uploadFiles(e.target.files); e.target.value = '' }}/>
-        <button type="button" disabled={disabled} aria-label="添加文档或图片" title="最多 4 个文件，每个 10 MB"
+        <button type="button" disabled={disabled || draft.files.length >= 4} aria-label="添加文档或图片" title="最多 4 个文件，每个 10 MB"
           onClick={() => filePicker.current?.click()}><Paperclip size={17}/><span>添加资料</span></button>
         {!compact && <button type="button" aria-label={draft.github ? '移除 GitHub 仓库链接' : repo ? '收起仓库输入框' : '添加 GitHub 仓库'}
           aria-expanded={repo || !!draft.github} onClick={() => {
@@ -230,7 +243,7 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
           onClick={() => { expand(!expanded); field.current?.focus() }}>
           {expanded ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
         </button>}
-        <button className="career-send" type="submit" disabled={disabled || !draft.text.trim()} aria-label="发送">
+        <button className="career-send" type="submit" disabled={sendingBlocked} aria-label="发送">
           <ArrowUp size={19}/></button>
       </div>
     </form>

@@ -1,9 +1,16 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { careerApi, careerThreadKey, careerToken as token, careerTurn, initializeCareer, type CareerEvent, type CareerThread } from '../../lib/careerApi'
-import { kgApi, type ChatAttachment } from '../kg/api'
+import { kgApi, MaterialUploadError } from '../kg/api'
 
 export type Message = { id: string; role: string; content: string; metadata?: { run_id?: string; events?: CareerEvent[] } }
-type Draft = { text: string; github: string; files: ChatAttachment[] }
+type Material = { key: string; name: string } & (
+  | { state: 'pending'; file: File }
+  | { state: 'failed'; reason: string; file?: File }
+  | { state: 'ready'; id: string; expiresAt: number; truncated: boolean }
+)
+type Draft = { text: string; github: string; files: Material[] }
+type PendingFile = Extract<Material, { state: 'pending' }>
+const expired = (item: Material) => item.state === 'ready' && item.expiresAt <= Date.now()
 type Command = { text: string; job?: string; query?: string }
 type Turn = { message: string; source_job_key?: string; job_query?: string; attachment_ids: string[]; github_url?: string; request_id: string }
 type Failure = { message: string; making?: boolean; job?: string; retry?: Turn; recover?: boolean; restoreText?: string }
@@ -13,6 +20,11 @@ const waiting = ['pending', 'running', 'reviewing']
 const isResume = (text: string) => /简历|继续制作/.test(text)
 
 function failureFor(event: CareerEvent, turn?: Turn): Failure {
+  if (event.reason === 'attachment' || event.reason === 'image') {
+    const message = event.reason === 'attachment' ? '资料已失效或无法读取，请重新添加后发送。'
+      : '暂时读不到图片，请改用文字或文档后再发送。'
+    return { message, restoreText: turn?.message }
+  }
   const making = event.making ?? isResume(turn?.message || '')
   const message = event.reason === 'target' ? '无法读取这条招聘信息，请重新选择岗位。'
     : event.reason === 'timeout' ? '这次等待时间过长，请重试。'
@@ -47,6 +59,7 @@ export function useCareerSession(active: boolean) {
   const visible = useRef(false)
   const lastRead = useRef(0)
   const uploadLock = useRef(false)
+  const upload = useRef<{ key: string; controller: AbortController } | null>(null)
   const current = (seq: number) => seq === generation.current && actor.current === token()
 
   function update(patch: Partial<Draft>, id = tid) {
@@ -67,6 +80,10 @@ export function useCareerSession(active: boolean) {
     setStopNote('')
     pausePoll()
     resumePoll.current = null
+    upload.current?.controller.abort()
+    upload.current = null
+    uploadLock.current = false
+    setUploading(false)
     pending.current?.abort()
     pending.current = null
     return ++generation.current
@@ -106,6 +123,10 @@ export function useCareerSession(active: boolean) {
       setStatus('')
       if (error || run?.status === 'failed') {
         // A refreshed page no longer owns the temporary files or the repository link.
+        if (error?.reason === 'attachment' || error?.reason === 'image') {
+          fail({ ...failureFor(error), restoreText: recovery?.message || user?.content })
+          return
+        }
         if (run?.requires_material && !recovery) {
           fail({
             message: '这次请求未完成。请重新添加文件或仓库链接，再发送原问题。',
@@ -151,6 +172,7 @@ export function useCareerSession(active: boolean) {
   }
 
   async function select(thread: CareerThread) {
+    if (uploadLock.current) return
     const seq = stop()
     const id = thread.id
     setLoading(true)
@@ -176,8 +198,9 @@ export function useCareerSession(active: boolean) {
   }
 
   async function refresh(background = false) {
-    const seq = stop()
     const nextActor = token()
+    if (actor.current === nextActor && uploadLock.current) return
+    const seq = stop()
     if (actor.current !== nextActor) {
       drafts.current.clear()
       setTid('')
@@ -251,42 +274,101 @@ export function useCareerSession(active: boolean) {
     }
   }
 
-  async function uploadFiles(files: FileList | null) {
-    if (!files?.length || uploadLock.current || pending.current) return
-    const batch = Array.from(files)
-    if (draft.files.length + batch.length > 4 || batch.some(f => f.size > 10 * 1024 * 1024)) {
-      fail({ message: '最多添加 4 个文件，每个不超过 10 MB。' })
+  // Keep a stable slot while an upload resolves. Removing a pending item
+  // must never reinsert it or replace edits made to the rest of the draft.
+  const filesNow = () => drafts.current.get(tid)?.files || []
+  function expireFiles() {
+    const files = filesNow()
+    if (!files.some(expired)) return
+    update({ files: files.map(item => expired(item)
+      ? { key: item.key, name: item.name, state: 'failed', reason: '文件已失效，请移除后重新添加' }
+      : item) })
+  }
+  const checkExpiry = useEffectEvent(expireFiles)
+  useEffect(() => {
+    if (!active) return
+    const next = Math.min(...draft.files.map(item => item.state === 'ready' ? item.expiresAt : Infinity))
+    if (!Number.isFinite(next)) return
+    const timer = window.setTimeout(() => checkExpiry(), Math.max(0, next - Date.now()) + 5)
+    const onVisible = () => { if (!document.hidden) checkExpiry() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [draft.files, active])
+
+  async function uploadFiles(files: FileList | null, retry?: Material) {
+    if ((!files?.length && !retry) || !tid || uploadLock.current || pending.current ||
+        busy || loading || actor.current !== token()) return
+    const batch: PendingFile[] = retry?.state === 'failed' && retry.file
+      ? [{ ...retry, state: 'pending', file: retry.file }]
+      : Array.from(files || [], file => ({ key: key(), name: file.name, state: 'pending', file }))
+    if (!batch.length) return
+    const next = retry ? filesNow().map(item => item.key === retry.key ? batch[0] : item) : [...filesNow(), ...batch]
+    if (next.length > 4) {
+      fail({ message: '一次最多添加 4 份资料。这批文件尚未上传，请减少数量后重新选择。' })
       return
     }
     const seq = generation.current
     uploadLock.current = true
     setUploading(true)
-    fail(undefined)
+    update({ files: next })
     try {
-      for (const file of batch) {
-        const saved = await kgApi.uploadAttachment(file)
+      for (const item of batch) {
         if (!current(seq)) break
-        update({ files: [...(drafts.current.get(tid)?.files || []), saved] })
+        if (!filesNow().some(f => f.key === item.key)) continue
+        const controller = new AbortController()
+        upload.current = { key: item.key, controller }
+        const timeout = window.setTimeout(() => controller.abort(), 60_000)
+        let result: Material
+        try {
+          const saved = await kgApi.uploadAttachment(item.file, controller.signal)
+          if (!current(seq)) break
+          if (!filesNow().some(f => f.key === item.key)) {
+            void kgApi.removeAttachment(saved.id).catch(() => {})
+            continue
+          }
+          result = { key: item.key, name: item.name, state: 'ready', id: saved.id, truncated: saved.truncated,
+            expiresAt: Date.now() + 1000 * (saved.expires_in ?? 3600) }
+        } catch (error) {
+          if (!current(seq)) break
+          const issue = error instanceof MaterialUploadError ? error
+            : new MaterialUploadError(controller.signal.aborted ? '上传超时' : '网络中断，上传失败', true)
+          result = { key: item.key, name: item.name, state: 'failed', reason: issue.message,
+            file: issue.retryable ? item.file : undefined }
+        } finally {
+          window.clearTimeout(timeout)
+          if (upload.current?.controller === controller) upload.current = null
+        }
+        update({ files: filesNow().map(f => f.key === item.key ? result : f) })
       }
-    } catch {
-      if (current(seq)) fail({ message: '部分文件未能上传，请检查文件格式和网络。' })
     } finally {
-      uploadLock.current = false
-      setUploading(false)
+      if (generation.current === seq) {
+        uploadLock.current = false
+        setUploading(false)
+      }
     }
   }
 
-  function removeFile(item: ChatAttachment) {
-    update({ files: draft.files.filter(f => f.id !== item.id) })
-    void kgApi.removeAttachment(item.id).catch(() => {})
+  function removeFile(item: Material) {
+    if (actor.current !== token()) return
+    if (upload.current?.key === item.key) upload.current.controller.abort()
+    update({ files: filesNow().filter(f => f.key !== item.key) })
+    if (item.state === 'ready') void kgApi.removeAttachment(item.id).catch(() => {})
   }
 
   async function send(command?: Command, retry?: Turn) {
     if (!tid || busy || loading || setting || uploadLock.current || pending.current || actor.current !== token()) return
     const message = (retry?.message || command?.text || draft.text).trim()
     if (!message) return
+    const materials = command || retry ? [] : filesNow()
+    if (materials.some(file => file.state !== 'ready' || expired(file))) {
+      expireFiles()
+      return
+    }
     const turn: Turn = retry || {
-      message, request_id: key(), attachment_ids: command ? [] : draft.files.map(item => item.id),
+      message, request_id: key(), attachment_ids: materials.flatMap(item => item.state === 'ready' ? [item.id] : []),
       ...(command?.job ? { source_job_key: command.job } : {}),
       ...(command?.query ? { job_query: command.query } : {}),
       ...(!command && draft.github.trim() ? { github_url: draft.github.trim() } : {}),
