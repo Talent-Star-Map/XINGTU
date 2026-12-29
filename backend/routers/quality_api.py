@@ -1,134 +1,116 @@
-"""数据质量 API — 管理员鉴权 + 质检报告 + 准确率测试
+"""招聘样本质检与独立标注集评估。"""
+import json
+from collections import Counter, defaultdict
+from itertools import islice
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 
-@owner: 佳豪（幻觉防控质检）
-"""
-from fastapi import APIRouter, Query, Depends, HTTPException
-# services 跨目录引用
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy import func
+
+from auth_guard import require_admin
+from database import get_session, CrawledJob as Job
 from services.quality_checker import full_quality_report, cross_validate, detect_plagiarism, detect_inflation
-from database import verify_token, get_session, CrawledJob
-import json, os, tempfile
+from services.posting_evidence import recruitment_filter, source_link
+from services.public_snapshot import PublicSnapshot
+
+router = APIRouter(prefix='/api/quality', tags=['quality'], dependencies=[Depends(require_admin)])
+TEST_DATA_DIR = Path(__file__).resolve().parent.parent / 'test_data'
+_overview = PublicSnapshot(ttl=30)
+
+
+def _sourced():
+    return (recruitment_filter() & Job.source_url.isnot(None) &
+            (func.lower(func.trim(Job.source)).notin_(('', 'unknown', 'ai_discovered', '未知'))))
 
 
 def _load_jobs():
-    """从数据库加载岗位数据，用于质检报告"""
-    expanded = os.path.join(os.path.dirname(__file__), '..', 'test_data', 'expanded_jobs.json')
-    if os.path.exists(expanded):
-        with open(expanded, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    # 从数据库查询
+    """Only sample postings whose descriptions can be compared in full."""
     session = get_session()
     try:
-        jobs = session.query(CrawledJob).filter(CrawledJob.data_type == 1).limit(50).all()
-        return [{
-            'id': j.id, 'title': j.title, 'company': j.company_name,
-            'skills': j.skill_tags or [], 'source': j.source or 'unknown',
-            'description': j.job_description or '',
-        } for j in jobs]
+        rows = session.query(Job.id, Job.title, Job.company_name, Job.skill_tags, Job.source, Job.source_url,
+                             Job.job_description).filter(
+            _sourced(), func.length(func.trim(Job.job_description)) > 0,
+            func.length(Job.job_description) <= 16000
+        ).order_by(Job.crawl_time.desc(), Job.id.desc()).yield_per(64)
+        return list(islice(({
+            'id': j.id, 'title': j.title or '', 'company': j.company_name,
+            'skills': j.skill_tags if isinstance(j.skill_tags, list) else [],
+            'source': j.source.strip(), 'description': j.job_description,
+        } for j in rows if source_link(j.source_url) and j.job_description.strip()), 50))
     finally:
         session.close()
-
-# ─── 管理员鉴权依赖 — 所有质检接口必须携带管理员 token 才能访问 ──────────────
-from auth_guard import require_admin
-
-
-# 路由级依赖：注册到此 router 的所有接口都自动应用 require_admin 鉴权
-router = APIRouter(prefix='/api/quality', tags=['quality'], dependencies=[Depends(require_admin)])
-
-TEST_DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'test_data')
-os.makedirs(TEST_DATA_DIR, exist_ok=True)
 
 
 def _load_db_source_skills():
-    """从爬虫主表按来源聚合技能（真实数据驱动交叉验证）。
-
-    对原始 skill_tags 做技能词典归一与噪声过滤：只有命中技能词典/同义词表的
-    标签才参与统计，其余计入 noise_filtered（作为"数据噪声检测"的量化结果）。
-    返回 ([(source, [canonical_skill])], noise_filtered_count)。
-    """
-    from collections import defaultdict
     from services.resume_parser import _JD_SKILLS
     from services.skill_synonyms import SYNONYM_MAP
-    _dict_lower = {s.lower() for s in _JD_SKILLS}
-
-    def _canon(tag):
-        t = str(tag).strip().lower()
-        if not t:
-            return None
-        for std, syns in SYNONYM_MAP.items():
-            if t == std or t in syns:
-                return std
-        return t if t in _dict_lower else None
-
+    lookup = {}
+    for root, names in SYNONYM_MAP.items():
+        for key in (root, *names):
+            lookup.setdefault(key.lower(), root)
+    for item in _JD_SKILLS:
+        lookup.setdefault(item.lower(), item.lower())
     session = get_session()
-    noise = 0
+    skills = defaultdict(set)
+    noise = count = 0
     try:
-        rows = (session.query(CrawledJob.source, CrawledJob.skill_tags)
-                .filter(CrawledJob.data_type == 1).all())
-        source_skills = defaultdict(list)
-        for source, tags in rows:
-            if not tags:
+        rows = session.query(Job.source, Job.skill_tags, Job.source_url).filter(_sourced()).yield_per(512)
+        for source, tags, url in rows:
+            if not source_link(url):
+                continue
+            count += 1
+            if not isinstance(tags, list):
                 continue
             for tag in tags:
-                canon = _canon(tag)
-                if canon:
-                    source_skills[source or 'unknown'].append(canon)
+                name = lookup.get(str(tag).strip().lower())
+                if name:
+                    skills[source.strip().casefold()].add(name)
                 else:
                     noise += 1
-        return [(s, v) for s, v in source_skills.items()], noise
     finally:
         session.close()
+    return [(s, sorted(v)) for s, v in sorted(skills.items())], noise, count
 
 
-def _source_skills_for_cross_validation():
-    """优先真实数据库多来源；数据不足时回退种子文件。返回 (skills_per_source, mode, noise)。"""
-    db, noise = _load_db_source_skills()
-    distinct = {s for s, _ in db}
-    if len(distinct) >= 2:
-        return db, 'database', noise
-    expanded = os.path.join(os.path.dirname(__file__), '..', 'test_data', 'expanded_jobs.json')
-    if os.path.exists(expanded):
-        from collections import defaultdict
-        with open(expanded, 'r', encoding='utf-8') as f:
-            jobs = json.load(f)
-        agg = defaultdict(list)
-        for j in jobs:
-            agg[j.get('source', 'unknown')].extend(j.get('skills', []))
-        return [(s, v) for s, v in agg.items()], 'seed_file', noise
-    return db, 'database', noise
+def _report():
+    jobs = _load_jobs()
+    sources, noise, count = _load_db_source_skills()
+    report = full_quality_report(jobs, sources)
+    report['scope'] = {'data_mode': 'database', 'postings': count, 'sources': len(sources),
+                       'descriptions': len(jobs), 'sample_limit': 50, 'max_bytes': 16000}
+    report['data_noise'] = {'filtered_tags': noise, 'note': '未收录在词典或同义词表中的标签，留待复核。'}
+    return report
 
 
 @router.get('/report')
-def get_quality_report():
-    jobs = _load_jobs()
-    skills_per_source, _mode, noise = _source_skills_for_cross_validation()
-    report = full_quality_report(jobs, skills_per_source)
-    report['data_noise'] = {
-        'filtered_tags': noise,
-        'note': '原始 skill_tags 中命中技能词典/同义词表之外的噪声标签数，'
-                '已从多源交叉验证中过滤（数据噪声检测结果）。',
-    }
+def get_quality_report(summary: bool = False):
+    report = _overview.get(_report)
+    if summary:
+        cross = report['cross_validation']
+        pairs = report['plagiarism']
+        report = {
+            **report, 'cross_validation': {**cross, 'details': {k: v['sources'] for k, v in cross['details'].items()}},
+            'plagiarism': {**pairs, 'pairs': pairs['pairs'][:5]},
+        }
     return {'success': True, 'data': report}
 
 
 @router.get('/cross-validate')
 def api_cross_validate():
-    skills_per_source, mode, noise = _source_skills_for_cross_validation()
-    result = cross_validate(skills_per_source)
+    sources, noise, count = _load_db_source_skills()
+    result = cross_validate(sources)
     verified = {k: v for k, v in result.items() if v['verified']}
     unconfirmed = {k: v for k, v in result.items() if not v['verified']}
-    return {
-        'success': True,
-        'data': {
-            'total_sources': len(skills_per_source),
-            'data_mode': mode,
-            'total_unique_skills': len(result),
-            'noise_filtered': noise,
-            'verified_count': len(verified),
-            'unconfirmed_count': len(unconfirmed),
-            'verified': verified,
-            'unconfirmed': unconfirmed,
-        }
-    }
+    return {'success': True, 'data': {
+        'total_sources': len(sources), 'postings': count, 'data_mode': 'database',
+        'total_unique_skills': len(result), 'noise_filtered': noise,
+        'verified_count': len(verified), 'unconfirmed_count': len(unconfirmed),
+        'verified': verified, 'unconfirmed': unconfirmed,
+    }}
 
 
 @router.get('/plagiarism')
@@ -143,97 +125,163 @@ def api_inflation():
     return {'success': True, 'data': {'total_flagged': len(flagged), 'jobs': flagged}}
 
 
+def _dataset(filename, fields):
+    try:
+        data = json.loads((Path(TEST_DATA_DIR) / filename).read_text(encoding='utf-8'))
+        if not isinstance(data, list) or not data:
+            raise ValueError
+        seen = set()
+        for row in data:
+            if not isinstance(row, dict) or type(row.get('id')) not in (str, int):
+                raise ValueError
+            key = str(row['id']).strip()
+            if not key or key in seen:
+                raise ValueError
+            seen.add(key)
+            for name in fields:
+                value = row.get(name)
+                if name.endswith('skills'):
+                    if not isinstance(value, list) or not value or not all(isinstance(x, str) and x.strip() for x in value):
+                        raise ValueError
+                elif name == 'match_score':
+                    if type(value) not in (float, int) or not 0 <= value <= 1:
+                        raise ValueError
+                elif not isinstance(value, str) or not value.strip():
+                    raise ValueError
+        return data
+    except (OSError, TypeError, ValueError) as exc:
+        raise HTTPException(409, '标注集缺失、内容不完整或标识重复，未生成测评结果。') from exc
+
+
+def _samples(kind):
+    if kind == 'resume':
+        return _dataset('resumes_test.json', ('category', 'text', 'skills'))
+    samples = _dataset('scraped_jds.json', ('title', 'description'))
+    gold = {s['id']: s for s in _dataset('standard_answers.json', ('title', 'skills'))}
+    if len(gold) != len(samples) or any(gold.get(s['id'], {}).get('title') != s['title'] for s in samples):
+        raise HTTPException(409, '岗位与标注未一一对应，未生成测评结果。')
+    return [{**s, 'text': s['title'] + '\n' + s['description'], 'skills': gold[s['id']]['skills']} for s in samples]
+
+
+def _hits(pred, expected):
+    """One-to-one skill matching even for overlapping synonym groups."""
+    from services.skill_synonyms import is_synonym
+    edges = [[i for i, t in enumerate(expected) if is_synonym(s, t)] for s in pred]
+    matched = {}
+
+    def connect(index, visited):
+        for i in edges[index]:
+            if i in visited:
+                continue
+            visited.add(i)
+            if i not in matched or connect(matched[i], visited):
+                matched[i] = index
+                return True
+        return False
+
+    return sum(connect(i, set()) for i in range(len(edges)))
+
+
+def _measure(kind, sample, use_ai):
+    from services.resume_parser import extract_jd_skills, parse_resume
+    if kind == 'jd':
+        result = extract_jd_skills(sample['text'], use_ai=use_ai)
+        meta = {'title': sample['title']}
+    else:
+        with TemporaryDirectory(prefix='xt-skill-') as folder:
+            path = Path(folder) / 'sample.txt'
+            path.write_text(sample['text'], encoding='utf-8')
+            parsed = parse_resume(str(path), use_ai=use_ai)
+        result = parsed['data'] if parsed.get('success') else {'method': 'failed'}
+        meta = {'category': sample['category']}
+    pred = result.get('skills') or []
+    if not isinstance(pred, list) or not all(isinstance(s, str) for s in pred):
+        pred = []
+        result = {'method': 'failed'}
+    gold = sample['skills']
+    hits = _hits(pred, gold)
+    precision = hits / max(len(pred), 1)
+    recall = hits / len(gold)
+    return {
+        'id': sample['id'], **meta, 'method': result.get('method', 'failed'),
+        'precision': precision, 'recall': recall, 'f1': 2 * hits / (len(pred) + len(gold)),
+        'extracted': pred, 'expected': gold,
+        'literal_labels': sum(skill.casefold() in sample['text'].casefold() for skill in gold),
+    }
+
+
+def _metrics(kind, rows, requested_ai=False):
+    n = len(rows)
+    means = {k: sum(r[k] for r in rows) / n for k in ('precision', 'recall', 'f1')}
+    methods = Counter(r['method'] for r in rows)
+    return {
+        'total_samples': n, 'methods': methods, 'requested_ai': requested_ai,
+        'label_count': sum(len(r['expected']) for r in rows),
+        'literal_labels': sum(r['literal_labels'] for r in rows),
+        **{'avg_' + k: round(v, 3) for k, v in means.items()},
+        'accuracy': round(100 * means['precision'], 1), 'pass': means['precision'] >= 0.9,
+        'metric': 'precision', 'note': '逐份测评后取平均。召回率以全部标注技能为分母，含原文中未直接写出的标签。',
+        'details': rows if kind == 'jd' else rows[:3],
+    }
+
+
 @router.get('/accuracy-test')
 def run_accuracy_test():
-    """JD 解析准确率测评。
+    return {'success': True, 'data': _metrics('jd', [_measure('jd', row, False) for row in _samples('jd')])}
 
-    口径（对齐赛题与看板）：准确率 = 平均精确率，pass = 精确率 ≥ 0.9；
-    召回率与 F1 作为参考指标一并返回。技能匹配按同义词归一后判定。
-    数据集缺失时返回明确错误，不再静默回退到不具代表性的兜底样本。
-    """
-    jd_path = os.path.join(TEST_DATA_DIR, 'scraped_jds.json')
-    ans_path = os.path.join(TEST_DATA_DIR, 'standard_answers.json')
-    if not os.path.exists(jd_path) or not os.path.exists(ans_path):
-        return {'success': False,
-                'message': '测试数据集缺失：需要 backend/test_data/scraped_jds.json 与 '
-                           'standard_answers.json（标准标注集随部署打包，见软件测试说明附录 A）。'}
 
-    with open(jd_path, 'r', encoding='utf-8') as f:
-        samples = json.load(f)
-    with open(ans_path, 'r', encoding='utf-8') as f:
-        answers = json.load(f)
+@router.get('/resume-test')
+def run_resume_test():
+    return {'success': True, 'data': _metrics('resume', [_measure('resume', row, False) for row in _samples('resume')])}
 
-    from services.resume_parser import extract_jd_skills
-    from services.skill_synonyms import is_synonym
 
-    def _match(pred: str, gold: set) -> bool:
-        return any(is_synonym(pred, g) for g in gold)
+# At most one serial evaluation per worker. A disconnected client stops further submissions.
+_model_run = Lock()
 
-    total_precision = 0
-    total_recall = 0
-    total_f1 = 0
-    details = []
 
-    for sample, answer in zip(samples, answers):
-        # 技能提取只用标题+正文，排除公司名等元信息，避免"Oracle 公司"之类的误报
-        full_text = f"{sample['title']}\n{sample['description']}"
-        result = extract_jd_skills(full_text)
-        pred_skills = result.get('skills', [])
-        true_skills = [s.lower() for s in answer.get('skills', [])]
+@router.post('/model-test/{kind}')
+async def model_test(kind: str, request: Request, confirmed: bool = False):
+    from services.llm import is_global_enabled, is_mock_mode
+    if kind not in ('jd', 'resume') or not confirmed:
+        raise HTTPException(400, '请先确认测评类型与模型用量。')
+    if not await run_in_threadpool(is_global_enabled) or await run_in_threadpool(is_mock_mode):
+        raise HTTPException(409, '模型尚未开启，仍可运行本地测评。')
+    samples = await run_in_threadpool(_samples, kind)
 
-        tp = sum(1 for p in pred_skills if _match(p, true_skills))
-        fp = len(pred_skills) - tp
-        fn = sum(1 for g in true_skills if not any(is_synonym(p, g) for p in pred_skills))
+    def line(**fields):
+        return json.dumps(fields, ensure_ascii=False) + '\n'
 
-        precision = tp / max(tp + fp, 1)
-        recall = tp / max(tp + fn, 1)
-        f1 = 2 * precision * recall / max(precision + recall, 0.001)
+    async def events():
+        if not _model_run.acquire(blocking=False):
+            yield line(error='当前已有模型测评，请稍后重试。')
+            return
+        rows = []
+        fallback = 0
+        try:
+            yield line(done=0, total=len(samples))
+            for sample in samples:
+                if await request.is_disconnected():
+                    return
+                row = await run_in_threadpool(_measure, kind, sample, True)
+                rows.append(row)
+                fallback = 0 if row['method'] in ('deepseek', 'llm+rule') else fallback + 1
+                if fallback >= 3:
+                    yield line(error='连续三份样本未获得有效模型结果，已停止。请检查模型配置后重试。')
+                    return
+                yield line(done=len(rows), total=len(samples))
+            yield line(data=_metrics(kind, rows, requested_ai=True))
+        except Exception:
+            yield line(error='测评中断，未生成完整结果。')
+        finally:
+            _model_run.release()
 
-        total_precision += precision
-        total_recall += recall
-        total_f1 += f1
-
-        details.append({
-            'id': sample['id'],
-            'title': sample['title'],
-            'extracted': list(pred_skills),
-            'expected': list(true_skills),
-            'method': result.get('method', 'rule'),
-            'precision': round(precision, 3),
-            'recall': round(recall, 3),
-            'f1': round(f1, 3),
-        })
-
-    n = max(len(samples), 1)
-    avg_precision = round(total_precision / n, 3)
-    avg_recall = round(total_recall / n, 3)
-    avg_f1 = round(total_f1 / n, 3)
-    return {
-        'success': True,
-        'data': {
-            'total_samples': n,
-            'avg_precision': avg_precision,
-            'avg_recall': avg_recall,
-            'avg_f1': avg_f1,
-            'accuracy': round(avg_precision * 100, 1),
-            'pass': avg_precision >= 0.9,
-            'details': details,
-            'metric': 'precision',
-            'note': f'口径：准确率=平均精确率（赛题“解析准确率”），共 {n} 条标注 JD；'
-                    f'召回 {avg_recall}、F1 {avg_f1} 为参考。',
-        }
-    }
+    return StreamingResponse(events(), media_type='application/x-ndjson',
+                             headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store'})
 
 
 @router.get('/match-test')
 def run_match_test():
-    match_path = os.path.join(TEST_DATA_DIR, 'match_pairs.json')
-    if not os.path.exists(match_path):
-        return {'success': False, 'message': 'match_pairs.json not found'}
-
-    with open(match_path, 'r', encoding='utf-8') as f:
-        pairs = json.load(f)
-
+    pairs = _dataset('match_pairs.json', ('jd_title', 'resume_skills', 'jd_skills', 'match_score'))
     from services.skill_synonyms import is_synonym
 
     def calc_match(resume_skills, jd_skills):
@@ -252,7 +300,7 @@ def run_match_test():
     for pair in pairs:
         result = calc_match(pair['resume_skills'], pair['jd_skills'])
         expected = pair['match_score']
-        error = abs(result['score'] - expected)
+        error = round(abs(result['score'] - expected), 12)
         details.append({
             'id': pair['id'],
             'resume_skills': pair['resume_skills'],
@@ -277,78 +325,8 @@ def run_match_test():
             'avg_error': round(avg_error, 3),
             'correct_count': correct,
             'accuracy': accuracy,
-            'pass': accuracy >= 90,
+            'pass': correct / len(pairs) >= 0.9,
+            'metric': 'skill_overlap_error_below_0.1',
             'details': details[:5],
-        }
-    }
-
-
-@router.get('/resume-test')
-def run_resume_test():
-    """简历提取准确率测试 — 100份标注简历"""
-    resume_path = os.path.join(TEST_DATA_DIR, 'resumes_test.json')
-    if not os.path.exists(resume_path):
-        return {'success': False, 'message': 'resumes_test.json not found'}
-
-    with open(resume_path, 'r', encoding='utf-8') as f:
-        resumes = json.load(f)
-
-    from services.resume_parser import parse_resume
-    from services.skill_synonyms import is_synonym
-
-    total_precision = 0
-    total_recall = 0
-    total_f1 = 0
-    details = []
-
-    for resume in resumes:
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False, encoding='utf-8') as f:
-            f.write(resume['text'])
-            tmp = f.name
-        result = parse_resume(tmp)
-        os.unlink(tmp)
-        extracted = result.get('data', {})
-        pred_skills = [s.lower() for s in extracted.get('skills', [])]
-        true_skills = [s.lower() for s in resume['skills']]
-
-        tp = sum(1 for p in pred_skills if any(is_synonym(p, t) for t in true_skills))
-        fp = len(pred_skills) - tp
-        fn = sum(1 for t in true_skills if not any(is_synonym(p, t) for p in pred_skills))
-
-        precision = tp / max(tp + fp, 1)
-        recall = tp / max(tp + fn, 1)
-        f1 = 2 * precision * recall / max(precision + recall, 0.001)
-
-        total_precision += precision
-        total_recall += recall
-        total_f1 += f1
-
-        details.append({
-            'id': resume['id'],
-            'category': resume['category'],
-            'extracted': pred_skills[:8],
-            'expected': true_skills[:8],
-            'method': extracted.get('method', 'rule_based'),
-            'precision': round(precision, 3),
-            'recall': round(recall, 3),
-            'f1': round(f1, 3),
-        })
-
-    n = max(len(resumes), 1)
-    avg_precision = round(total_precision / n, 3)
-    avg_recall = round(total_recall / n, 3)
-    avg_f1 = round(total_f1 / n, 3)
-    return {
-        'success': True,
-        'data': {
-            'total_samples': n,
-            'avg_precision': avg_precision,
-            'avg_recall': avg_recall,
-            'avg_f1': avg_f1,
-            'accuracy': round(avg_precision * 100, 1),
-            'pass': avg_precision >= 0.9,
-            'details': details[:3],
-            'metric': 'precision',
-            'note': f'口径：准确率=平均精确率，共 {n} 份标注简历；召回 {avg_recall}、F1 {avg_f1} 为参考。',
         }
     }

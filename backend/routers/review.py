@@ -11,7 +11,7 @@ routers/review.py — 管理员人工审核 API(2026-09-05)
 
 鉴权:
     复用 routers/admin.py 的 require_admin(token) 依赖(role=admin)。
-    前端通过 ?token=xxx 注入,与其他管理员端点一致。
+    前端复用管理端登录凭据。
 """
 
 from fastapi import APIRouter, Depends, Query
@@ -36,13 +36,13 @@ def _err(code: str, message: str, status_code: int = 400):
 # ════════════════════════════════════════════════════════════════
 class ReviewActionReq(BaseModel):
     """通过 / 驳回的请求体"""
-    comment: str = Field('', description='审核意见(驳回必填)')
+    comment: str = Field('', max_length=2000, description='审核意见(驳回必填)')
 
 
 class ModifyReq(BaseModel):
     """修改后通过的请求体"""
     modified_content: dict = Field(..., description='修改后的内容(JSON 对象)')
-    comment: str = Field('', description='审核意见')
+    comment: str = Field('', max_length=2000, description='审核意见')
 
 
 # ════════════════════════════════════════════════════════════════
@@ -60,8 +60,8 @@ def list_tasks(
         return {'success': True, 'data': data, 'message': 'ok'}
     except ReviewError as e:
         raise _err(e.code, e.message, e.status_code)
-    except Exception as e:
-        raise _err('INTERNAL', f'查询失败: {e}', 500)
+    except Exception:
+        raise _err('INTERNAL', '查询失败，请稍后重试。', 500)
 
 
 @router.get('/tasks/{task_id}')
@@ -69,12 +69,12 @@ def get_task(task_id: int):
     try:
         data = review_service.get_task(task_id)
         if not data:
-            raise _err('NOT_FOUND', f'任务不存在: id={task_id}', 404)
+            raise ReviewError('NOT_FOUND', '审核任务不存在，请刷新列表。', 404)
         return {'success': True, 'data': data, 'message': 'ok'}
     except ReviewError as e:
         raise _err(e.code, e.message, e.status_code)
-    except Exception as e:
-        raise _err('INTERNAL', f'查询失败: {e}', 500)
+    except Exception:
+        raise _err('INTERNAL', '查询失败，请稍后重试。', 500)
 
 
 @router.post('/tasks/{task_id}/approve')
@@ -86,8 +86,8 @@ def approve_task(task_id: int, req: ReviewActionReq,
         return {'success': True, 'data': data, 'message': '审核已通过'}
     except ReviewError as e:
         raise _err(e.code, e.message, e.status_code)
-    except Exception as e:
-        raise _err('INTERNAL', f'通过失败: {e}', 500)
+    except Exception:
+        raise _err('INTERNAL', '通过失败，请稍后重试。', 500)
 
 
 @router.post('/tasks/{task_id}/reject')
@@ -99,8 +99,8 @@ def reject_task(task_id: int, req: ReviewActionReq,
         return {'success': True, 'data': data, 'message': '已驳回'}
     except ReviewError as e:
         raise _err(e.code, e.message, e.status_code)
-    except Exception as e:
-        raise _err('INTERNAL', f'驳回失败: {e}', 500)
+    except Exception:
+        raise _err('INTERNAL', '驳回失败，请稍后重试。', 500)
 
 
 @router.put('/tasks/{task_id}/modify')
@@ -113,8 +113,8 @@ def modify_task(task_id: int, req: ModifyReq,
         return {'success': True, 'data': data, 'message': '已修改并通过'}
     except ReviewError as e:
         raise _err(e.code, e.message, e.status_code)
-    except Exception as e:
-        raise _err('INTERNAL', f'修改审核失败: {e}', 500)
+    except Exception:
+        raise _err('INTERNAL', '修改审核失败，请稍后重试。', 500)
 
 
 @router.get('/stats')
@@ -122,5 +122,5 @@ def stats():
     try:
         data = review_service.get_stats()
         return {'success': True, 'data': data, 'message': 'ok'}
-    except Exception as e:
-        raise _err('INTERNAL', f'统计失败: {e}', 500)
+    except Exception:
+        raise _err('INTERNAL', '统计失败，请稍后重试。', 500)

@@ -1,303 +1,219 @@
-import { useState, useEffect } from 'react'
-import { Shield, CheckCircle, AlertTriangle, TrendingUp, Loader2, Crosshair, Copy, Zap, Users, FileText } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import ReviewModule from '../../components/admin/ReviewModule'
+import { LoadIssue, Panel } from '../../components/Management'
+import LeavePrompt, { type LeaveGuard } from '../../components/LeavePrompt'
+import { errorText, requestData, useList } from '../../lib/management'
 
-// 拼接管理员 token 到质检接口 URL（质检 API 已加管理员鉴权，必须携带 token）
+type Report = {
+  scope: {postings:number; sources:number; descriptions:number; sample_limit:number; max_bytes:number}
+  cross_validation: {total_skills:number; verified:number; unconfirmed:number; details: Record<string,string[]>}
+  data_noise:{filtered_tags:number}
+  plagiarism:{total_pairs:number; pairs:{jd_a:number; jd_b:number; title_a:string; title_b:string; company_a:string; company_b:string; similarity:number}[]}
+  inflation:{total_flagged:number; jobs:{jd_id:number; title:string; skill_count:number; group_mean:number}[]}
+}
+const tabs = {sample:'招聘样本',review:'图谱审核',bench:'标注集测评'}
+const percent = (part:number) => (100*part).toFixed(1)+'%'
 
-export default function QualityDashboard() {
-  const [report, setReport] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [testing, setTesting] = useState<Set<string>>(new Set())
-  const [jdResult, setJdResult] = useState<any>(null)
-  const [matchResult, setMatchResult] = useState<any>(null)
-  const [resumeResult, setResumeResult] = useState<any>(null)
-  const [errors, setErrors] = useState<Record<string, string>>({})
+export default function QualityDashboard({beforeLeave}: {beforeLeave?:LeaveGuard}) {
+  const [tab,setTab] = useState<keyof typeof tabs>('sample')
+  const [visited,setVisited] = useState(false)
+  const publish = useRef(false)
+  return <div className="hire-page">
+    <header className="hire-top"><h1>数据质检</h1></header>
+    <div className="hire-tabs" aria-label="质检任务">
+      {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key=>
+        <button key={key} aria-pressed={tab===key} onClick={async()=>{
+          if (key===tab || publish.current) return
+          publish.current = true
+          const allow = !beforeLeave?.current || await beforeLeave.current()
+          publish.current = false
+          if (!allow) return
+          if (key==='bench') setVisited(true)
+          setTab(key)
+        }}>{tabs[key]}</button>)}
+    </div>
+    {tab==='sample' && <Sample/>}
+    {tab==='review' && <ReviewModule beforeLeave={beforeLeave}/>}
+    {visited && <div hidden={tab!=='bench'}><Bench active={tab==='bench'} beforeLeave={beforeLeave}/></div>}
+  </div>
+}
 
-  const [panelLoading, setPanelLoading] = useState(false)
+function Sample() {
+  const {data,loading,error,reload} = useList<Report>('quality/report?summary=true')
+  const cross = data?.cross_validation
+  const pairs = data?.plagiarism
+  const flags = data?.inflation
+  return <section aria-busy={loading}>
+    <div className="hire-top">
+      <h2>有原始链接的招聘记录</h2>
+      <button className="hire-btn" disabled={loading} onClick={reload}><RefreshCw size={16}/>{loading?'读取中…':'刷新'}</button>
+    </div>
+    {error && <LoadIssue error={error} retry={reload}/>}
+    {data && cross && pairs && flags && <>
+      <p className="hire-sub mt-2 mb-5">
+        {error?'上次读取的数据 · ':''}共 {data.scope.postings.toLocaleString()} 条，已排除推测岗位。统计最多延迟 30 秒。
+      </p>
+      <div className="grid gap-4 lg:grid-cols-2 items-start">
+        <section className="hire-list p-5 space-y-4">
+          <h3 className="font-semibold">技能来源</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <Summary number={cross.verified} label="至少两个来源"/>
+            <Summary number={cross.unconfirmed} label="仅一个来源"/>
+          </div>
+          <p className="hire-sub">{data.scope.sources<2?'可比较的来源不足两个，暂无法交叉核对。':
+            `${data.scope.sources} 个来源中的技能标签合并后共 ${cross.total_skills} 项。`}
+            {data.data_noise.filtered_tags>0 && `另有 ${data.data_noise.filtered_tags.toLocaleString()} 个标签未被技能词典收录。`}</p>
+          {!!cross.total_skills && <details>
+            <summary className="cursor-pointer py-2">查看技能与来源</summary>
+            <dl className="mt-3 space-y-3 text-sm">{Object.entries(cross.details).sort((a,b)=>b[1].length-a[1].length)
+              .map(([skill,sources])=><div className="flex flex-wrap gap-2 justify-between" key={skill}>
+                <dt className="font-medium">{skill}</dt><dd className="hire-sub">{sources.join('、')}</dd>
+              </div>)}</dl>
+          </details>}
+        </section>
+        <section className="hire-list p-5 space-y-4">
+          <h3 className="font-semibold">近期岗位描述</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <Summary number={pairs.total_pairs} label="相似文本对"/>
+            <Summary number={flags.total_flagged} label="技能数偏高的岗位"/>
+          </div>
+          <p className="hire-sub">按采集时间抽取最近 {data.scope.descriptions} 条有正文的记录，最多 {data.scope.sample_limit} 条，单篇不超过 {data.scope.max_bytes.toLocaleString()} 字节。</p>
+          <p className="hire-sub">相似度达到 90% 时提示复核，企业复用模板也会命中。技能数按职位名称前四个字分组，超过组均值两个标准差时提示复核。</p>
+          {pairs.total_pairs>0 && <details><summary className="cursor-pointer py-2">相似文本示例（{pairs.pairs.length} 对）</summary>
+            {pairs.pairs.map(p=><div className="pt-3 text-sm" key={p.jd_a+'-'+p.jd_b}>
+              <strong>{percent(p.similarity)} 相似</strong>
+              <p>{p.title_a} · {p.company_a||'未标明企业'}</p><p>{p.title_b} · {p.company_b||'未标明企业'}</p>
+            </div>)}
+          </details>}
+          {flags.jobs.map(job=><p key={job.jd_id}>{job.title} · {job.skill_count} 项技能，组均值 {job.group_mean} 项</p>)}
+        </section>
+      </div>
+    </>}
+  </section>
+}
 
-  const loadReport = () => {
-    setLoading(true)
-    fetch('/api/quality/report').then(r => r.json()).then(d => {
-      if (d.success) setReport(d.data)
-      setLoading(false)
-    }).catch(() => setLoading(false))
+function Summary({number,label,unit=''}:{number:number;label:string;unit?:string}) {
+  return <div><strong className="block text-2xl tabular-nums">{number.toLocaleString()}{unit}</strong><span className="hire-sub">{label}</span></div>
+}
+
+const tests = {
+  jd:['岗位技能提取','accuracy-test'],
+  resume:['简历技能提取','resume-test'],
+  match:['技能匹配基线','match-test'],
+}
+type Kind = keyof typeof tests
+type Result = {
+  total_pairs:number; correct_count:number; avg_error:number; accuracy:number
+  total_samples:number; avg_precision:number; avg_f1:number; avg_recall:number; methods:Record<string,number>
+  requested_ai:boolean; literal_labels:number; label_count:number
+}
+class TestError extends Error {}
+
+async function runModel(kind:Kind, signal:AbortSignal, show:(n:string)=>void) {
+  const r = await fetch('/api/quality/model-test/'+kind+'?confirmed=true',{method:'POST',signal})
+  if (!r.ok || !r.body) {
+    const body = await r.json().catch(()=>null)
+    throw new TestError(typeof body?.detail==='string'?body.detail:'无法启动模型测评，请检查模型配置。')
   }
-
-  const refreshPanels = async () => {
-    setPanelLoading(true)
-    const r = await fetch('/api/quality/report')
-    const d = await r.json()
-    if (d.success) setReport(d.data)
-    setPanelLoading(false)
-  }
-
-  useEffect(() => { loadReport() }, [])
-
-  const runTest = async (type: string) => {
-    setTesting(prev => new Set(prev).add(type))
-    let url = ''
-    if (type === 'jd') url = '/api/quality/accuracy-test'
-    else if (type === 'match') url = '/api/quality/match-test'
-    else if (type === 'resume') url = '/api/quality/resume-test'
-
-    const r = await fetch(url)
-    const d = await r.json()
-    if (d.success) {
-      if (type === 'jd') setJdResult(d.data)
-      else if (type === 'match') setMatchResult(d.data)
-      else if (type === 'resume') setResumeResult(d.data)
-      setErrors(prev => { const n = { ...prev }; delete n[type]; return n })
-    } else {
-      setErrors(prev => ({ ...prev, [type]: d.message || '测试运行失败' }))
+  const decoder = new TextDecoder()
+  const reader = r.body.getReader()
+  let buffer = '', result:Result|undefined
+  try {
+    while (true) {
+      const {done,value} = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value,{stream:true})
+      const lines = buffer.split('\n')
+      buffer = lines.pop()||''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const current = JSON.parse(line)
+        if (current.error) throw new TestError(current.error)
+        if (current.data) result=current.data
+        else if (!signal.aborted) show(current.done+' / '+current.total)
+      }
     }
-    setTesting(prev => { const n = new Set(prev); n.delete(type); return n })
-  }
-
-  const refreshAll = () => {
-    setJdResult(null)
-    setMatchResult(null)
-    setResumeResult(null)
-    setErrors({})
-    loadReport()
-  }
-
-  if (loading) return (
-    <div className="flex items-center justify-center h-64">
-      <Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--color-primary)' }} />
-    </div>
-  )
-
-  const cv = report?.cross_validation
-  const pl = report?.plagiarism
-  const inf = report?.inflation
-
-  const jdPass = jdResult ? jdResult.avg_precision >= 0.9 : false
-  const resumePass = resumeResult ? resumeResult.avg_precision >= 0.9 : false
-  const matchPass = matchResult?.pass ?? false
-  const allRun = jdResult && matchResult && resumeResult
-  const allPass = jdPass && matchPass && resumePass
-
-  return (
-    <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Shield className="h-6 w-6" style={{ color: 'var(--accent-green)' }} />
-          <div>
-            <h1 className="text-xl font-bold" style={{ color: 'var(--color-on-surface)' }}>幻觉防控 · 质检看板</h1>
-            <p className="text-sm mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-              DeepSeek 大模型 + 多源交叉验证 + 置信度评分 + 抄袭/通胀检测
-            </p>
-          </div>
-        </div>
-        <button onClick={refreshAll} className="px-4 py-2 rounded-lg text-sm font-semibold border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-          刷新数据
-        </button>
-      </div>
-
-      {/* ─── 三项硬指标 ─── */}
-      <div>
-        <h2 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>赛题三项硬指标（要求均 ≥90%）</h2>
-        <div className="grid grid-cols-4 gap-4">
-          {/* JD解析 — 精确率（赛题要求的指标） */}
-          <TestCard
-            icon={Crosshair} label="JD解析精确率" testType="jd"
-            result={jdResult} testing={testing} onTest={runTest}
-            error={errors['jd']}
-            value={jdResult ? `${(jdResult.avg_precision * 100).toFixed(1)}%` : null}
-            sub={jdResult ? `${jdResult.total_samples}条JD · F1 ${(jdResult.avg_f1 * 100).toFixed(1)}% · 召回 ${(jdResult.avg_recall * 100).toFixed(0)}%` : '赛题要求精确率≥90%，基于DeepSeek+标准答案'}
-            pass={jdResult ? jdResult.avg_precision >= 0.9 : false}
-            passLabel={jdResult ? (jdResult.avg_precision >= 0.9 ? '已达标' : '未达标') : '点击测试'}
-            slow
-          />
-          {/* 简历提取 — 独立测试 */}
-          <TestCard
-            icon={FileText} label="简历提取精确率" testType="resume"
-            result={resumeResult} testing={testing} onTest={runTest}
-            error={errors['resume']}
-            value={resumeResult ? `${(resumeResult.avg_precision * 100).toFixed(1)}%` : null}
-            sub={resumeResult ? `${resumeResult.total_samples}份简历 · F1 ${(resumeResult.avg_f1 * 100).toFixed(1)}% · 召回 ${(resumeResult.avg_recall * 100).toFixed(0)}%` : '100份标注简历 · DeepSeek提取+标准答案对比'}
-            pass={resumePass}
-            passLabel={resumeResult ? (resumePass ? '已达标' : '未达标') : '点击测试'}
-            slow
-          />
-          {/* 人岗匹配 */}
-          <TestCard
-            icon={Users} label="人岗匹配准确率" testType="match"
-            result={matchResult} testing={testing} onTest={runTest}
-            error={errors['match']}
-            value={matchResult ? `${matchResult.accuracy}%` : null}
-            sub={matchResult ? `${matchResult.total_pairs}组配对 · ${matchResult.correct_count}组正确` : '简历技能 vs 岗位技能匹配'}
-            pass={matchPass}
-            passLabel={matchResult ? (matchPass ? '已达标' : '未达标') : '点击测试'}
-          />
-          {/* 综合 */}
-          <div className="rounded-2xl border shadow-sm p-5 text-center" style={{
-            borderColor: allRun ? (allPass ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--color-outline-variant)',
-            background: allRun ? (allPass ? 'var(--accent-green-dim)' : 'var(--accent-red-dim)') : 'var(--color-surface-container-lowest)',
-          }}>
-            <CheckCircle className="h-5 w-5 mx-auto mb-2" style={{ color: allRun ? (allPass ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--color-on-surface-variant)' }} />
-            <p className="text-sm font-semibold" style={{ color: 'var(--color-on-surface-variant)' }}>综合达标</p>
-            <p className="text-2xl font-extrabold mt-1" style={{ color: allRun ? (allPass ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--color-on-surface-variant)' }}>
-              {allRun ? (allPass ? '全部达标' : '部分达标') : '待测试'}
-            </p>
-            <p className="text-[10px] mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {allRun ? `${[jdPass && 'JD', matchPass && '匹配', resumePass && '简历'].filter(Boolean).length}/3 通过` : '请依次点击上方三个测试按钮'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── 多源交叉验证 + 抄袭/通胀 ─── */}
-      <div className="grid grid-cols-2 gap-6">
-        {/* 多源交叉验证 */}
-        <div className="rounded-2xl border shadow-sm p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-              <Zap className="h-4 w-4" style={{ color: 'var(--accent-green)' }} /> 多源交叉验证
-            </h3>
-            <div className="flex items-center gap-2">
-              <button onClick={refreshPanels} disabled={panelLoading} className="text-xs px-2 py-1 rounded-lg font-medium border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-                {panelLoading ? <Loader2 className="h-3 w-3 animate-spin inline" /> : null} 刷新检测
-              </button>
-              <span className="text-xs px-2 py-1 rounded-full font-medium" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>
-                {cv?.total_skills ?? 0} 项唯一技能
-              </span>
-            </div>
-          </div>
-          {cv && (
-            <>
-              <div className="grid grid-cols-3 gap-3 mb-4">
-                <MiniStat label="已验证(≥2来源)" value={cv.verified} color="var(--accent-green)" />
-                <MiniStat label="高置信" value={cv.high_confidence} color="var(--color-primary)" />
-                <MiniStat label="待确认" value={cv.unconfirmed} color="var(--accent-orange)" />
-              </div>
-              <div className="flex items-center gap-2 text-sm mb-2">
-                <span style={{ color: 'var(--color-on-surface-variant)' }}>平均置信度</span>
-                <span className="font-bold" style={{ color: cv.avg_confidence >= 0.7 ? 'var(--accent-green)' : 'var(--accent-orange)' }}>{cv.avg_confidence}</span>
-                <div className="flex-1 h-2 rounded-full" style={{ background: 'var(--color-surface-container)' }}>
-                  <div className="h-full rounded-full transition-all" style={{ width: `${cv.avg_confidence * 100}%`, background: cv.avg_confidence >= 0.7 ? 'var(--accent-green)' : 'var(--accent-orange)' }} />
-                </div>
-              </div>
-              <details>
-                <summary className="text-xs cursor-pointer" style={{ color: 'var(--color-on-surface-variant)' }}>查看已验证技能详情</summary>
-                <div className="mt-2 max-h-48 overflow-y-auto space-y-1">
-                  {Object.entries(cv.details).filter(([_, v]: [string, any]) => v.verified).map(([skill, info]: [string, any]) => (
-                    <div key={skill} className="flex items-center justify-between text-xs p-1.5 rounded-lg" style={{ background: 'var(--accent-green-dim)' }}>
-                      <span className="flex items-center gap-1.5"><CheckCircle className="h-3 w-3" style={{ color: 'var(--accent-green)' }} />{skill}</span>
-                      <span style={{ color: 'var(--color-on-surface-variant)' }}>{info.sources.join(', ')}（{info.confidence}）</span>
-                    </div>
-                  ))}
-                </div>
-              </details>
-            </>
-          )}
-        </div>
-
-        {/* 抄袭 + 通胀 */}
-        <div className="space-y-6">
-          <div className="rounded-2xl border shadow-sm p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-                <Copy className="h-4 w-4" style={{ color: 'var(--accent-purple)' }} /> JD抄袭检测
-              </h3>
-              <div className="flex items-center gap-2">
-                <button onClick={refreshPanels} disabled={panelLoading} className="text-xs px-2 py-1 rounded-lg font-medium border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-                {panelLoading ? <Loader2 className="h-3 w-3 animate-spin inline" /> : null} 刷新检测
-              </button>
-                <span className="text-xs px-2 py-1 rounded-full font-medium"
-                  style={{ background: (pl?.total_pairs ?? 0) > 0 ? 'var(--accent-red-dim)' : 'var(--accent-green-dim)', color: (pl?.total_pairs ?? 0) > 0 ? 'var(--accent-red)' : 'var(--accent-green)' }}>
-                  {pl?.total_pairs ?? 0} 对
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 mb-2">
-              <span className="text-2xl font-extrabold" style={{ color: (pl?.total_pairs ?? 0) > 0 ? 'var(--accent-red)' : 'var(--accent-green)' }}>{pl?.total_pairs ?? 0}</span>
-              <span className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>对JD被标记为疑似抄袭（相似度 &gt; 90%）</span>
-            </div>
-            {pl?.pairs?.slice(0, 2).map((p: any, i: number) => (
-              <div key={i} className="text-xs p-2 rounded-lg mb-1" style={{ background: 'var(--accent-red-dim)' }}>
-                <span style={{ color: 'var(--accent-red)' }}>{p.title_a}</span> @{p.company_a} ↔ <span style={{ color: 'var(--accent-red)' }}>{p.title_b}</span> @{p.company_b} · 相似度 {(p.similarity * 100).toFixed(1)}%
-              </div>
-            ))}
-            {(pl?.total_pairs ?? 0) === 0 && <p className="text-xs" style={{ color: 'var(--accent-green)' }}>未检测到抄袭对</p>}
-          </div>
-
-          <div className="rounded-2xl border shadow-sm p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-                <TrendingUp className="h-4 w-4" style={{ color: 'var(--accent-orange)' }} /> 技能通胀检测
-              </h3>
-              <div className="flex items-center gap-2">
-                <button onClick={refreshPanels} disabled={panelLoading} className="text-xs px-2 py-1 rounded-lg font-medium border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-                {panelLoading ? <Loader2 className="h-3 w-3 animate-spin inline" /> : null} 刷新检测
-              </button>
-                <span className="text-xs px-2 py-1 rounded-full font-medium"
-                  style={{ background: (inf?.total_flagged ?? 0) > 0 ? 'var(--accent-orange-dim)' : 'var(--accent-green-dim)', color: (inf?.total_flagged ?? 0) > 0 ? 'var(--accent-orange)' : 'var(--accent-green)' }}>
-                  {inf?.total_flagged ?? 0} 个异常
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 mb-2">
-              <span className="text-2xl font-extrabold" style={{ color: (inf?.total_flagged ?? 0) > 0 ? 'var(--accent-orange)' : 'var(--accent-green)' }}>{inf?.total_flagged ?? 0}</span>
-              <span className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>个岗位存在技能要求虚高（超均值 2σ）</span>
-            </div>
-            {inf?.jobs?.slice(0, 2).map((j: any, i: number) => (
-              <div key={i} className="text-xs p-2 rounded-lg mb-1" style={{ background: 'var(--accent-orange-dim)' }}>
-                <span style={{ color: 'var(--accent-orange)' }}>{j.title}</span> @{j.company} · 技能数 {j.skill_count}（组均值 {j.group_mean}）· z={j.z_score}
-              </div>
-            ))}
-            {(inf?.total_flagged ?? 0) === 0 && <p className="text-xs" style={{ color: 'var(--accent-green)' }}>未检测到通胀异常</p>}
-          </div>
-        </div>
-      </div>
-
-      {/* ─── 人工审核（AI 生成内容 review gate） ─── */}
-      <div className="mt-8">
-        <ReviewModule />
-      </div>
-    </div>
-  )
+  } finally { await reader.cancel().catch(()=>{}) }
+  if (!result) throw new TestError('测评中断，未生成完整结果。')
+  return result
 }
 
-function TestCard({ icon: Icon, label, testType, result, testing, onTest, error, value, sub, pass, passLabel, slow }: {
-  icon: any; label: string; testType: string; result: any; testing: Set<string>
-  onTest: (t: string) => void; error?: string; value: string | null; sub: string; pass: boolean; passLabel: string; slow?: boolean
-}) {
-  const isTesting = testing.has(testType)
-  return (
-    <div className="rounded-2xl border p-5 text-center" style={{
-      borderColor: result ? (pass ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--color-outline-variant)',
-      background: 'var(--color-surface-container-lowest)',
-    }}>
-      <Icon className="h-5 w-5 mx-auto mb-2" style={{ color: result ? (pass ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--accent-purple)' }} />
-      <p className="text-sm font-semibold" style={{ color: 'var(--color-on-surface-variant)' }}>{label}</p>
-      {value ? (
-        <>
-          <p className="text-3xl font-extrabold mt-1" style={{ color: pass ? 'var(--accent-green)' : 'var(--accent-red)' }}>{value}</p>
-          <p className="text-[10px] mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>{sub}</p>
-          <p className="text-xs font-bold mt-1" style={{ color: pass ? 'var(--accent-green)' : 'var(--accent-red)' }}>{passLabel}</p>
-        </>
-      ) : (
-        <>
-          <p className="text-3xl font-extrabold mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>--</p>
-          <p className="text-[10px] mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>{sub}</p>
-          <button onClick={() => onTest(testType)} disabled={isTesting}
-            className="mt-3 px-4 py-2 rounded-lg text-xs font-semibold disabled:opacity-60"
-            style={{ background: 'var(--accent-purple)', color: 'var(--color-on-primary)' }}>
-            {isTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin mx-auto" /> : slow ? '运行测试（较慢）' : '运行测试'}
-          </button>
-          {error && <p className="text-[10px] mt-2 px-1 text-left" style={{ color: 'var(--accent-red)' }}>{error}</p>}
-        </>
-      )}
+function Bench({active,beforeLeave}: {active:boolean;beforeLeave?:LeaveGuard}) {
+  const [results,setResults] = useState<Partial<Record<Kind,Result>>>({})
+  const [info,setInfo] = useState<Partial<Record<Kind,string>>>({})
+  const [running,setRunning] = useState<Kind>()
+  const [confirm,setConfirm] = useState<Kind>()
+  const [progress,setProgress] = useState('')
+  const work = useRef<AbortController|null>(null)
+  const billable = useRef(false)
+  function cancel() {
+    work.current?.abort()
+    work.current = null
+    setRunning(undefined)
+    if (running) setInfo(prev=>({...prev,[running]:'已停止本次测评。'+(billable.current?'已发出的模型请求可能计费。':'')}))
+  }
+  useEffect(()=>()=>{work.current?.abort()},[])
+  useEffect(()=>{if (!active && work.current) cancel()},[active])
+  async function run(kind:Kind,useAI=false) {
+    if (work.current) return
+    const c = new AbortController()
+    work.current=c
+    billable.current=useAI
+    setRunning(kind); setProgress('测评中…')
+    setInfo(current=>({...current,[kind]:''}))
+    setConfirm(undefined)
+    try {
+      const result = useAI?await runModel(kind,c.signal,setProgress):
+        await requestData<Result>('quality/'+tests[kind][1],{signal:c.signal})
+      if (!c.signal.aborted) setResults(prev=>({...prev,[kind]:result}))
+    } catch (e) {
+      if (!c.signal.aborted) setInfo(prev=>({...prev,[kind]:e instanceof TestError?e.message:errorText(e)}))
+    } finally {
+      if (work.current===c) {work.current=null;setRunning(undefined)}
+    }
+  }
+  return <section>
+    <h2 className="text-lg font-semibold">固定标注集测评</h2>
+    <p className="hire-sub mt-2 mb-5">本地测评只用规则，不调用模型。各项结果仅代表随系统提供的测试样本。</p>
+    <div className="grid gap-4 lg:grid-cols-3">
+      {(Object.keys(tests) as Kind[]).map(key=>{
+        const r=results[key]
+        const busy=running===key
+        const note=info[key]
+        return <section className="hire-list p-5 flex flex-col gap-3" key={key}>
+          <h3 className="font-semibold">{tests[key][0]}</h3>
+          <p className="hire-sub">{key==='match'?'按岗位技能覆盖率 60% 和个人技能利用率 40% 计分。此项仅测技能重合，与求职端综合推荐分开评估。':
+            '每份样本的提取结果与标注技能逐项对照，再按样本取平均。每个同义词只匹配一次。'}</p>
+          {r && <div className="space-y-2 text-sm leading-6">
+            <p className="hire-sub">{busy || note?'上次完成 · ':''}{r.requested_ai?'模型与规则':'本地规则'}</p>
+            <Summary number={r.accuracy} unit="%" label={key==='match'?'误差小于 0.1 的配对占比':'平均精确率'}/>
+            {key==='match'?<p>{r.correct_count} / {r.total_pairs} 组，平均绝对误差 {r.avg_error}</p>:<>
+              <p>{r.total_samples} 份 · 召回率 {percent(r.avg_recall)} · F1 {percent(r.avg_f1)}</p>
+              {r.requested_ai && <p>含模型结果 {(r.methods.deepseek||0)+(r.methods['llm+rule']||0)} 份，纯规则 {(r.methods.rule||0)+(r.methods.rule_based||0)} 份。</p>}
+              {!!r.methods.failed && <p>解析失败 {r.methods.failed} 份，按零分计入。</p>}
+              <p className="hire-sub">共 {r.label_count} 个标注，其中 {r.literal_labels} 个能在原文中直接找到同名文字。召回率按全部标注计算。</p>
+            </>}
+          </div>}
+          {note && <p role="status" className="text-sm">{note}</p>}
+          <div className="hire-actions mt-auto">
+            {busy ? <><span className="text-sm tabular-nums" role="status">{progress}</span>
+              <button className="hire-btn" onClick={cancel}>停止测评</button></>:<>
+              <button className="hire-btn link" disabled={!!running} onClick={()=>run(key)}>{r?'重新测评':'本地测评'}</button>
+              {key!=='match' && <button disabled={!!running} className="hire-btn" onClick={()=>setConfirm(key)}>使用模型</button>}
+            </>}
+          </div>
+        </section>
+      })}
     </div>
-  )
-}
-
-function MiniStat({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <div className="text-center p-3 rounded-xl" style={{ background: 'var(--color-surface)' }}>
-      <p className="text-lg font-extrabold" style={{ color }}>{value}</p>
-      <p className="text-[10px] font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>{label}</p>
-    </div>
-  )
+    {confirm && <Panel title={'使用模型测评'+tests[confirm][0]} onClose={()=>setConfirm(undefined)}>
+      <div className="hire-body">将逐份向已配置的快速模型发送测试集中的{confirm==='jd'?'岗位标题与描述':'简历文本'}，每份可能产生一次调用费用。请先确认这些样本可以交给服务商处理。测评过程中可以停止后续请求。</div>
+      <footer className="hire-footer hire-actions end">
+        <button className="hire-btn" onClick={()=>setConfirm(undefined)}>取消</button>
+        <button className="hire-btn solid" onClick={()=>run(confirm,true)}>确认调用模型</button>
+      </footer>
+    </Panel>}
+    <LeavePrompt guard={beforeLeave} active={active && !!running && billable.current}
+      stay="继续测评" leave="停止并离开" title="停止模型测评？">离开后会停止后续调用，已发出的请求仍可能计费。</LeavePrompt>
+  </section>
 }

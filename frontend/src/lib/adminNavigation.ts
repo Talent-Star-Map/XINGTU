@@ -11,7 +11,7 @@ export const adminPages: Record<AdminPage, { label: string; description: string;
   jobs: { label: '职位管理', description: '查看和维护平台职位与招聘信息。', icon: Briefcase },
   'classification-review': { label: '分类审核', description: '核对招聘原文，审核工作性质与岗位方向归类。', icon: GitBranch },
   'role-definitions': { label: '岗位定义', description: '维护岗位职责、技能证据及定义版本，审核后发布。', icon: FileCheck2 },
-  quality: { label: '数据质检', description: '检查多源一致性、疑似复制与异常要求，追踪数据质量。', icon: ShieldCheck },
+  quality: { label: '数据质检', description: '查看招聘样本、审核图谱记录和测评技能提取。', icon: ShieldCheck },
   resources: { label: '学习资源', description: '维护课程、资料及技能学习资源。', icon: BookOpen },
   models: { label: '模型配置', description: '配置模型服务、调用参数并验证连接状态。', icon: Cpu },
 }

@@ -23,7 +23,7 @@ def main():
             {'skill': 'MadeUp', 'evidence': '另需掌握 MadeUp'},
             {'skill': 'RAG', 'evidence': '另需掌握 FluxDBX'},
         ]
-        result = resume_parser.extract_jd_skills(text)
+        result = resume_parser.extract_jd_skills(text, use_ai=True)
         assert 'python' in result['skills']
         assert all(quote in text for quotes in result['evidence'].values() for quote in quotes)
         assert result['novel_candidates'] == [{

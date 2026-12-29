@@ -607,42 +607,29 @@ def _jd_rule_extract(text: str) -> list[tuple[str, list[str]]]:
 
 def _jd_llm_extract(text: str):
     """JD 专用 LLM 提取：强制逐条返回原文证据。"""
-    api_key = os.getenv('DEEPSEEK_API_KEY', '')
-    if not api_key:
-        return []
     try:
-        import requests
-        resp = requests.post(
-            os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com/v1').rstrip('/') + '/chat/completions',
-            headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
-            json={
-                'model': os.getenv('DEEPSEEK_MODEL', 'deepseek-chat'),
-                'messages': [
-                    {'role': 'system', 'content':
-                     '你是岗位描述（JD）技能解析器。只提取正文中明确出现的技术技能、编程语言、框架、工具、平台。'
-                     '禁止推测、禁止补充正文没有的技能。返回 JSON：'
-                     '{"skills":[{"skill":"技能名","evidence":"包含该技能的原文句子"}]}'},
-                    {'role': 'user', 'content': f'岗位描述：\n{text[:6000]}'},
-                ],
-                'temperature': 0.0, 'max_tokens': 1500,
-            },
-            timeout=60,
+        from services.llm import complete, LLMTier
+        result = complete(
+            LLMTier.FAST,
+            '你是岗位描述（JD）技能解析器。只提取正文中明确出现的技术技能、编程语言、框架、工具、平台。'
+            '禁止推测、禁止补充正文没有的技能。返回 JSON：'
+            '{"skills":[{"skill":"技能名","evidence":"包含该技能的原文句子"}]}',
+            [{'role': 'user', 'content': f'岗位描述：\n{text[:6000]}'}],
+            json_mode=True, max_tokens=1500,
         )
-        raw = resp.json()['choices'][0]['message']['content'].strip()
-        if raw.startswith('```'):
-            raw = raw.split('\n', 1)[1].rsplit('\n```', 1)[0]
-        data = json.loads(raw)
-        return data.get('skills', [])
+        data = result.get('raw') or _parse_json_loose(result.get('text', ''))
+        items = data.get('skills') if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
     except Exception:
         return []
 
 
-def extract_jd_skills(text: str) -> dict:
-    """JD 技能提取主入口：规则 + LLM，全部经"原文证据"硬过滤，返回规范技能名与证据。"""
+def extract_jd_skills(text: str, *, use_ai: bool = False) -> dict:
+    """JD 技能提取。模型与规则均需保留原文证据。"""
     from services.skill_synonyms import SYNONYM_MAP
     from services.evidence_extraction import verify_skill_quote
     rule_items = _jd_rule_extract(text)
-    llm_items = _jd_llm_extract(text)
+    llm_items = _jd_llm_extract(text) if use_ai else []
     _dict_lower = {s.lower() for s in _JD_SKILLS}
 
     merged: list[dict] = []
@@ -674,12 +661,12 @@ def extract_jd_skills(text: str) -> dict:
             continue
         if canonical in seen:
             continue
-        seen.add(canonical)
         # Never return a model-invented quote. Recover a literal rule sentence
         # only for an already-known concept; novel concepts require a valid quote.
         ev = quote['quote'] if quote is not None else _evidence_sentences(s, text)[0]
         if ev == '(原文未找到明确提及)' or ev not in text:
             continue
+        seen.add(canonical)
         merged.append({'skill': canonical, 'evidence': [ev]})
 
     for canon, ev in rule_items:

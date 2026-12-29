@@ -28,37 +28,30 @@ def cross_validate(skills_per_source: list[tuple[str, list[str]]]) -> dict:
 
     # 统计每个技能在哪些来源中出现
     skill_sources: dict[str, set[str]] = {}
-    skill_evidence: dict[str, list[str]] = {}
 
     for source, skills in skills_per_source:
         for s in skills:
             key = s.strip()
             if key not in skill_sources:
                 skill_sources[key] = set()
-                skill_evidence[key] = []
             skill_sources[key].add(source)
             # A source label and a skill list contain no verbatim JD quote.
             # Never synthesize a sentence and present it as observed evidence.
 
     result = {}
-    total_sources = len(skills_per_source)
+    total_sources = len({s for s, _ in skills_per_source})
     for skill, sources in skill_sources.items():
         source_count = len(sources)
         verified = source_count >= 2
-        confidence = min(source_count / max(total_sources, 1), 1.0)
-        if source_count >= 3:
-            confidence = min(confidence + 0.1, 1.0)
-        if source_count == 1:
-            confidence = max(confidence, 0.3)
-
+        confidence = source_count / max(total_sources, 2)
         result[skill] = {
             'verified': verified,
             'source_count': source_count,
-            'sources': list(sources),
+            'sources': sorted(sources),
             'confidence': round(confidence, 2),
             'evidence': [],
             'evidence_status': 'no_verbatim_source_text',
-            'status': 'verified' if verified else ('high_conf' if confidence >= 0.7 else 'unconfirmed'),
+            'status': 'verified' if verified else 'unconfirmed',
         }
     return result
 
@@ -121,17 +114,24 @@ def trace_skills(skills: list[str], source_text: str) -> list[dict]:
 # ─── 抄袭检测 ───
 
 def detect_plagiarism(jds: list[dict], threshold: float = 0.9) -> list[dict]:
-    """
-    检测 JD 间抄袭
-    jds: [{'id': ..., 'title': ..., 'description': ..., 'company': ...}, ...]
-    返回抄袭对列表
-    """
+    """Flag similar, non-empty descriptions for inspection. Similarity cannot establish authorship."""
     pairs = []
-    for i in range(len(jds)):
-        for j in range(i + 1, len(jds)):
-            sim = SequenceMatcher(None,
-                jds[i].get('description', ''),
-                jds[j].get('description', '')).ratio()
+    texts = [(j.get('description') or '').strip() for j in jds]
+    for j, right in enumerate(texts):
+        if not right:
+            continue
+        matcher = SequenceMatcher(None, '', right)
+        for i in range(j):
+            left = texts[i]
+            if not left:
+                continue
+            if left == right:
+                sim = 1.0
+            else:
+                matcher.set_seq1(left)
+                if matcher.real_quick_ratio() < threshold or matcher.quick_ratio() < threshold:
+                    continue
+                sim = matcher.ratio()
             if sim >= threshold:
                 pairs.append({
                     'jd_a': jds[i].get('id'), 'jd_b': jds[j].get('id'),
@@ -245,7 +245,6 @@ def full_quality_report(jobs: list[dict], skills_per_source: list[tuple[str, lis
             'resume_extract': None,
             'match_accuracy': None,
             'method': '待运行实测',
-            'note': '三项硬指标以 accuracy-test / resume-test / match-test 实测为准；'
-                    'accuracy_estimate 不再给出未经实测的估算值，避免误导',
+            'note': '技能提取及技能匹配指标来自单独运行的标注集测试。',
         },
     }

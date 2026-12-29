@@ -2,7 +2,7 @@ import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import type { LeaveGuard } from './LeavePrompt'
-import { useState, useRef, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
 import { motion } from 'framer-motion'
 import { LogOut, Sun, Moon, Menu, X, ChevronRight } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -79,6 +79,19 @@ export default function AdminShell({ onLogout }: Props) {
   const group = groupForPage(page)
   const current = adminPages[page]
   const PageComp = pages[page]
+  const tabs = useRef<HTMLElement>(null)
+  const content = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const nav = tabs.current
+    const selected = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (nav && selected) {
+      const bounds = nav.getBoundingClientRect()
+      const button = selected.getBoundingClientRect()
+      if (button.right > bounds.right) nav.scrollLeft += button.right - bounds.right + 6
+      else if (button.left < bounds.left) nav.scrollLeft -= bounds.left - button.left + 6
+    }
+    if (content.current) content.current.scrollTop = 0
+  }, [page])
 
   return (
     <div className="xt-shell xt-admin flex flex-col h-full w-full">
@@ -145,16 +158,16 @@ export default function AdminShell({ onLogout }: Props) {
           </div>
         </nav>}
         <div className="border-t" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-3 md:px-6">
-            <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}><span>管理中心</span><ChevronRight className="h-3 w-3" /><span>{group.label}</span><ChevronRight className="h-3 w-3" /><span className="font-semibold" style={{ color: 'var(--color-on-surface)' }}>{current.label}</span></div>
-            <nav aria-label={`${group.label}功能导航`} className="flex flex-wrap gap-1">
-              {group.pages.map(key => { const entry = adminPages[key]; return <button key={key} onClick={() => navigate(key)} aria-current={page === key ? 'page' : undefined} title={entry.description} className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors hover:bg-black/5" style={{ background: page === key ? 'var(--accent-green-dim)' : undefined, color: page === key ? 'var(--accent-green)' : 'var(--color-on-surface-variant)' }}><entry.icon className="h-3.5 w-3.5" />{entry.label}</button> })}
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-2 py-1.5 md:px-6">
+            <div className="hidden lg:flex items-center gap-2 text-xs shrink-0" style={{ color: 'var(--color-on-surface-variant)' }}><span>管理中心</span><ChevronRight className="h-3 w-3" /><span>{group.label}</span><ChevronRight className="h-3 w-3" /><span className="font-semibold" style={{ color: 'var(--color-on-surface)' }}>{current.label}</span></div>
+            <nav ref={tabs} aria-label={`${group.label}功能导航`} className="flex min-w-0 items-center h-11 gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+              {group.pages.map(key => { const entry = adminPages[key]; return <button key={key} onClick={() => navigate(key)} aria-current={page === key ? 'page' : undefined} title={entry.description} className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 sm:px-3 h-10 text-xs sm:text-sm font-medium transition-colors hover:bg-black/5" style={{ background: page === key ? 'var(--accent-green-dim)' : undefined, color: page === key ? 'var(--accent-green)' : 'var(--color-on-surface-variant)' }}><entry.icon className="h-3.5 w-3.5" />{entry.label}</button> })}
             </nav>
           </div>
-          <p className="mx-auto max-w-[1440px] px-4 pb-3 text-[11px] leading-5 md:px-6" style={{ color: 'var(--color-on-surface-variant)' }}>{current.description}</p>
+          <p className="sr-only" style={{ color: 'var(--color-on-surface-variant)' }}>{current.description}</p>
         </div>
       </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      <main ref={content} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div key={page} className="xt-screen max-w-[1440px] mx-auto">
           <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
             <PageComp onNav={navigate} beforeLeave={beforeLeave} />
