@@ -10,6 +10,7 @@ def exercise(browser, width):
     page = browser.new_page(viewport={"width": width, "height": 740}, has_touch=width < 500,
                             reduced_motion="reduce" if width < 500 else "no-preference")
     errors, requested, pending = [], [], []
+    offline = True
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     city = {"jobs": 3, "city": "郑州", "companies": 2, "salary_samples": 0, "median_salary_k": None}
     post = {"id": 42, "title": "测试工程师", "city": "郑州", "company": "甲公司",
@@ -45,7 +46,7 @@ def exercise(browser, width):
         if url.path == "/api/trend/visuals" and query.get("part") == ["market"]:
             result = market
         elif url.path == "/api/trend/jobs/42/observations":
-            if requested.count(url.path) == 1:
+            if offline:
                 return route.fulfill(status=503, body="{}")
             result = history
         elif url.path == "/api/trend/jobs/7/observations":
@@ -74,6 +75,7 @@ def exercise(browser, width):
     dialog = page.get_by_role("dialog", name="岗位历史变化")
     expect(dialog).to_contain_text("暂时无法读取")
     expect(dialog).not_to_contain_text("暂无")
+    offline = False
     dialog.get_by_role("button", name="重试公开记录").click()
     events = dialog.get_by_role("list", name="同一条招聘的变化")
     expect(events.get_by_role("listitem")).to_have_count(2)
@@ -99,7 +101,9 @@ def exercise(browser, width):
     expect(detail).to_contain_text("数据分析师")
     open_history.click()
     expect(dialog).to_contain_text("尚未采集")
-    pending[0].fulfill(json={"success": True, "data": history})
+    assert pending
+    for delayed in pending:
+        delayed.fulfill(json={"success": True, "data": history})
     expect(dialog).not_to_contain_text("甲公司")
     expect(dialog).not_to_contain_text("工具55")
     expect(dialog).to_contain_text("丙公司")

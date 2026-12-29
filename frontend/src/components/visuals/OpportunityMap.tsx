@@ -37,12 +37,14 @@ function useRegions(enabled: boolean) {
     let observer: IntersectionObserver | undefined
     if (typeof IntersectionObserver === 'undefined') load()
     else {
+      // Observe the shell's actual scroller so clipping at its edge doesn't
+      // consume the lead time for the map download.
       observer = new IntersectionObserver(entries => {
         if (entries.some(entry => entry.isIntersecting)) {
           observer?.disconnect()
           load()
         }
-      }, { rootMargin: '140px 0px' })
+      }, { root: el.closest('main'), rootMargin: '460px 0px' })
       observer.observe(el)
     }
     return () => { active = false; observer?.disconnect() }
