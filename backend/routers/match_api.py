@@ -19,7 +19,7 @@ from collections import defaultdict
 from database import get_session, get_user_model_by_role
 # 跨模块引用：routers/services 已分目录
 from routers.jobs import load_job_by_id, load_jobs_by_ids
-from services.job_market import current_market, learning_frequencies
+from services.job_market import current_market, learning_frequencies, build_market
 from services.match_cache import MatchCache
 from services.match_analyzer import compute_match_score, extract_profile_features, SCORE_VERSION
 from services.match_contract import complete_profile, cache_fingerprint
@@ -202,7 +202,12 @@ def api_match_recommend(
     n = n or req.n
     market = current_market()
     ids = market.candidates(profile['skills'])
-    candidate_jobs = load_jobs_by_ids(ids, include_description=False)
+    fresh = load_jobs_by_ids(ids, include_description=False)
+    # An edit during the short indexing window can remove the last skill in
+    # common. Never recommend it just because its previous version qualified.
+    live = build_market((job['id'], job['skills']) for job in fresh)
+    by_id = {job['id']: job for job in fresh}
+    candidate_jobs = [by_id[i] for i in live.candidates(profile['skills'])]
     # Only inputs that affect these scores belong in the cache key.
     from services.skill_synonyms import normalize_preprocess
     relevant = {normalize_preprocess(tag) for job in candidate_jobs for tag in job['skills']}

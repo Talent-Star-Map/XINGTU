@@ -1,6 +1,6 @@
 """求职端「趋势洞察」三个 Tab 的 API 封装:
 
-- /api/trend/skills        技能热度排行(Neo4j Entity.hot_score)
+- /api/trend/skills        近 30 天可追溯岗位的技能提及数
 - /api/trend/concepts      趋势概念排行(Neo4j Entity, type=concept)
 - /api/trend/salary        薪资分布(按聚合的岗位标题,高薪优先 + 脏数据过滤)
 - /api/trend/new-jobs      AI 发现的新岗位(jobs.source='ai_discovered')
@@ -14,24 +14,32 @@
 
 @owner: 我和吴家（新岗位发现+求职端趋势+企业端市场洞察）
 """
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 
 from fastapi import APIRouter, Query, HTTPException
 from sqlalchemy import func, text
 
 from database import get_session, CrawledJob
 from database import get_neo4j_driver
+from time_util import fmt
+from services.jobseeker_visuals import load_visuals, open_source_data, recent_recruitment_heat, weekly_history, title_pay
 
 router = APIRouter(prefix='/api/trend', tags=['trend'])
 
 
 @router.get('/visuals')
 def jobseeker_visuals(family: str = Query('', max_length=80), experience: str = Query('', max_length=40),
-                      city: str = Query('', max_length=80), skill: str = Query('', max_length=100)):
-    from services.jobseeker_visuals import load_visuals
-    return _ok(load_visuals(family, experience, city, skill))
+                      city: str = Query('', max_length=80), skill: str = Query('', max_length=100),
+                      part: Literal['all', 'market', 'weekly', 'github', 'evidence'] = 'all'):
+    """Keep the combined endpoint for existing callers. UI sources load independently."""
+    if part == 'github':
+        return _ok(open_source_data())
+    if part == 'weekly':
+        return _ok([] if city or experience else weekly_history(family))
+    return _ok(load_visuals(family, experience, city, skill,
+                           market_only=part == 'market', evidence_only=part == 'evidence'))
 
 
 def _ok(data, message: str = 'ok'):
@@ -58,7 +66,7 @@ def source_status():
 # ────────────────────────────────────────────────────────────
 
 @router.get('/skills')
-async def trending_skills(
+def trending_skills(
     limit: int = Query(20, ge=1, le=100),
     type: str = Query('all', description='skill/tool/concept/framework/all'),
 ):
@@ -71,106 +79,33 @@ async def trending_skills(
         with get_neo4j_driver().session() as graph:
             names = {canonical_name(r['name']) for r in graph.run(
                 'MATCH (e:Entity {type:$type}) RETURN e.name AS name', type=type)}
-    data = _recent_recruitment_heat()
+    data = recent_recruitment_heat()
     return _ok([r for r in data if names is None or r['name'] in names][:limit])
 
 
-def _recent_recruitment_heat():
-    from services.jobseeker_visuals import prepare, aggregate
-    with get_session() as session:
-        rows = session.execute(text('SELECT title,source,source_url,company_name,city,skill_tags,experience,'
-                                    'salary_min,salary_max,crawl_time FROM jobs WHERE data_type=1 '
-                                    'AND crawl_time>=UTC_TIMESTAMP()-INTERVAL 30 DAY '
-                                    'AND crawl_time<=UTC_TIMESTAMP()')).mappings().all()
-    prepared = prepare(rows)
-    summary = aggregate(prepared)
-    counts = Counter(s for row in prepared for s in row['skills'])
-    return [{'name': name, 'type': 'skill', 'hot_score': count, 'mention_count': count,
-             'aliases': [], 'is_real': True, 'sample_count': len(prepared),
-             'latest_collection': summary['latest_collection'], 'window_days': 30,
-             'method': '近30天可追溯技术招聘样本，同一来源链接去重；每项技能每个岗位计一次。'}
-            for name, count in counts.most_common()]
-
-
 @router.get('/concepts')
-async def trending_concepts(limit: int = Query(15, ge=1, le=50)):
+def trending_concepts(limit: int = Query(15, ge=1, le=50)):
     """Existing concept taxonomy ranked by recent recruitment mentions."""
     driver = get_neo4j_driver()
     from services.skill_synonyms import canonical_name
     cypher = "MATCH (e:Entity {type: 'concept'}) RETURN e.name AS name"
     with driver.session() as session:
         names = {canonical_name(r['name']) for r in session.run(cypher)}
-    return _ok([{**r, 'type': 'concept'} for r in _recent_recruitment_heat() if r['name'] in names][:limit])
+    return _ok([{**r, 'type': 'concept'} for r in recent_recruitment_heat() if r['name'] in names][:limit])
 
 
 @router.get('/salary')
-async def salary_distribution(limit: int = Query(10, ge=1, le=30)):
-    """热门岗位平均月薪 Top N(真实数据,优先展示高薪岗位)。
-
-    - 排除脏岗位(司机/普工/销售/总监/总裁/...)
-    - 只保留能识别出具体技术栈的岗位(tech_stack != 'other')
-    - 至少出现 2 次才计入,避免噪声
-    - 优先展示高薪岗位(按 avg_salary 降序)
-    返回:[{title, avg_salary_k, count, tech_stack, is_real}, ...]
-    """
-    session = get_session()
-    try:
-        # 优化:不再用 45 个 NOT LIKE 子句(慢且被云 MySQL 踢连接),
-        # 改为一次性取 top 200 高薪聚合行,Python 端按脏关键词 + tech_stack 过滤。
-        sql = text("""
-                SELECT title, COUNT(*) AS cnt,
-                       AVG((salary_min + salary_max) / 2) AS avg_salary
-                FROM jobs
-                WHERE data_type = 1
-                  AND source <> 'ai_discovered'
-                  AND salary_min >= 1000
-                  AND salary_max >= salary_min
-                GROUP BY title
-                HAVING cnt >= 2
-                ORDER BY avg_salary DESC
-                LIMIT 200
-            """)
-        rows = session.execute(sql).fetchall()
-
-        dirty_kws = ['司机', '货运', '物流', '快递', '配送', '外卖', '普工', '操作工',
-                     '销售', '客服', '导购', '收银', '促销', '营业员', '业务员',
-                     '保安', '保洁', '保姆', '钟点工', '月嫂', '餐饮', '服务员',
-                     '厨师', '洗碗', '后厨', '主播', '直播', '管培生', '助理', '学徒',
-                     '合规', '总监', '总裁', 'CEO', '合伙人', '董事长', '总经理',
-                     '副总', 'VP', '管理岗', '人事', '行政', '财务', '法务', '采购']
-
-        def _is_dirty(title: str) -> bool:
-            return any(kw in title for kw in dirty_kws)
-
-        result = []
-        for r in rows:
-            title = r[0] or ''
-            avg_salary = float(r[2] or 0) / 1000
-            if avg_salary < 1:
-                continue
-            if _is_dirty(title):
-                continue
-            ts = _infer_tech_stack(title)
-            if ts == 'other':  # 排除非技术岗
-                continue
-            result.append({
-                'title': title,
-                'avg_salary_k': round(avg_salary, 1),
-                'count': int(r[1]),
-                'tech_stack': ts,
-                'is_real': True,
-            })
-            if len(result) >= limit:
-                break
-        return _ok(result)
-    finally:
-        session.close()
+def salary_distribution(limit: int = Query(10, ge=1, le=30)):
+    """同标题至少两条可比的招聘月薪，按区间中点的均值排序。"""
+    return _ok([{'title': name, 'avg_salary_k': average, 'count': count,
+                 'tech_stack': _infer_tech_stack(name), 'is_real': True}
+                for name, average, count in title_pay()[:limit]])
 
 
 def _infer_tech_stack(title: str) -> str:
     """从 title 反推技术栈。"""
     t = (title or '').lower()
-    if any(k in t for k in ['java', 'spring', 'jvm']):
+    if 'javascript' not in t and any(k in t for k in ['java', 'spring', 'jvm']):
         return 'java'
     if any(k in t for k in ['python', 'django', 'flask', 'fastapi']):
         return 'python'
@@ -196,7 +131,7 @@ def _infer_tech_stack(title: str) -> str:
 # ────────────────────────────────────────────────────────────
 
 @router.get('/new-jobs')
-async def ai_new_jobs(
+def ai_new_jobs(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
@@ -223,12 +158,12 @@ def _format_ai_job(j: CrawledJob) -> Dict[str, Any]:
         'summary': j.summary or '',
         'salary_min_k': j.salary_min // 1000 if j.salary_min else 0,
         'salary_max_k': j.salary_max // 1000 if j.salary_max else 0,
-        'crawl_time': j.crawl_time.strftime('%Y-%m-%d') if j.crawl_time else '',
+        'crawl_time': fmt(j.crawl_time, '%Y-%m-%d'),
     }
 
 
 @router.get('/growth')
-async def growth_trend(months: int = Query(12, ge=1, le=12)):
+def growth_trend(months: int = Query(12, ge=1, le=12)):
     """Recorded candidate counts by collection month, not market emergence counts.
 
     Zero means no dated records in this database. Collection coverage is unknown.
@@ -265,7 +200,7 @@ def skill_change_river(job_id: Optional[int] = Query(None, ge=1)):
         rows = session.execute(text('''
             SELECT c.id, c.job_id, c.added_skills, c.removed_skills,
                    c.modified_skills, c.data_sources, c.run_id, c.created_at,
-                   j.title AS job_title
+                   j.title AS job_title, j.company_name AS company
             FROM job_skill_changes c LEFT JOIN jobs j ON j.id = c.job_id
         ''' + clause), {'job_id': job_id} if job_id is not None else {}).mappings().all()
         return _ok(aggregate_changes(rows))
@@ -274,7 +209,7 @@ def skill_change_river(job_id: Optional[int] = Query(None, ge=1)):
 
 
 @router.get('/skill-changes')
-async def skill_changes(
+def skill_changes(
     job_id: Optional[int] = Query(None, description='指定岗位,留空 = 按岗位聚合的最新 diff'),
     limit: int = Query(20, ge=1, le=100),
 ):
@@ -327,7 +262,7 @@ def _format_skill_change(r) -> Dict[str, Any]:
         'modified': _safe_json(r[4]),
         'data_sources': sources,
         'run_id': r[6],
-        'created_at': r[7].strftime('%Y-%m-%d %H:%M') if r[7] else '',
+        'created_at': fmt(r[7]),
         'job_title': r[8] or '',
         'company': r[9] or '',
         'source': r[10] or '',
@@ -357,7 +292,7 @@ def _safe_json(v) -> List[Any]:
 # ────────────────────────────────────────────────────────────
 
 @router.get('/jobs')
-async def trending_jobs(
+def trending_jobs(
     skill: Optional[str] = Query(None, description='按 skill_tags LIKE 过滤'),
     sort: str = Query('hot', description='hot/quality/crawl'),
     limit: int = Query(20, ge=1, le=50),

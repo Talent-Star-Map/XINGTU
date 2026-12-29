@@ -34,6 +34,12 @@ class SkillChangeRiverTests(unittest.TestCase):
         self.assertEqual(window['modified'], {'Python': 1})
         self.assertEqual(window['sources'], ['GitHub'])
 
+    def test_date_uses_the_same_timezone_as_the_history_dialog(self):
+        rows = [{**record(), 'created_at': '2026-09-05 16:01:00'}, {**record(), 'id': 2, 'created_at': '2026-09-06 01:00:00'}]
+        windows = aggregate_changes(rows)['windows']
+        self.assertEqual([w['date'] for w in windows], ['2026-09-06'])
+        self.assertEqual(windows[0]['samples'], 1)
+
     def test_undated_records_do_not_invent_windows(self):
         self.assertEqual(aggregate_changes([{**record(), 'created_at': None}])['windows'], [])
 

@@ -14,8 +14,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import threading
-import time
 from collections import Counter, defaultdict
 from datetime import datetime
 from typing import Any, Iterable
@@ -23,6 +21,7 @@ from typing import Any, Iterable
 from sqlalchemy import text
 
 from database import Job, get_session
+from services.public_snapshot import PublicSnapshot
 
 CACHE_TTL = 300
 
@@ -120,9 +119,7 @@ _SOURCE_PRIORITY = {
     'ai_discovered': 9,
 }
 
-_DATASET: dict[str, Any] | None = None
-_DATASET_AT = 0.0
-_LOCK = threading.Lock()
+_dataset = PublicSnapshot[dict](CACHE_TTL)
 
 
 # ── 字段归一 ────────────────────────────────────────────────
@@ -366,12 +363,10 @@ def _load_skill_changes(session) -> list[dict[str, Any]]:
 
 
 def get_dataset() -> dict[str, Any]:
-    global _DATASET, _DATASET_AT
-    now = time.time()
-    with _LOCK:
-        if _DATASET is not None and now - _DATASET_AT < CACHE_TTL:
-            return _DATASET
+    return _dataset.get(_load_dataset)
 
+
+def _load_dataset() -> dict[str, Any]:
     session = get_session()
     try:
         raw = session.execute(text("""
@@ -379,7 +374,7 @@ def get_dataset() -> dict[str, Any]:
                    salary_min, salary_max, salary_months, education, experience,
                    source, publish_time, crawl_time
             FROM jobs
-            WHERE data_type = 1
+            WHERE data_type = 1 AND (source IS NULL OR source <> 'ai_discovered')
         """)).mappings().all()
         clusters = _load_clusters(session)
         changes = _load_skill_changes(session)
@@ -395,9 +390,6 @@ def get_dataset() -> dict[str, Any]:
         'raw_count': len(raw_rows),
         'loaded_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
     }
-    with _LOCK:
-        _DATASET = dataset
-        _DATASET_AT = time.time()
     return dataset
 
 

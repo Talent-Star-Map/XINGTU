@@ -1,15 +1,13 @@
-"""Read today's market without copying descriptions or keeping a job snapshot.
+"""Bounded reuse of non-personal skill postings.
 
-Concurrent readers share an in-flight scan. Once it finishes, only the aggregate
-skill frequencies survive, for use in learning advice. A new recommendation
-always looks at the current postings, including inserts and changed tags.
+The index is used only to shortlist ids and estimate aggregate demand. Each
+recommendation reads its job cards again before scoring, so revoked listings,
+changed pay and edited evidence do not survive as cached recommendations.
 """
 from collections import Counter
-from concurrent.futures import Future
 from dataclasses import dataclass
 from itertools import chain
-from threading import Lock
-from time import monotonic
+from services.public_snapshot import PublicSnapshot
 
 from services.skill_synonyms import canonical_name, normalize_preprocess, normalize_skill
 from services.posting_evidence import recruitment_filter
@@ -63,37 +61,12 @@ def _scan() -> SkillMarket:
     return build_market(rows)
 
 
-_lock = Lock()
-_reading: Future | None = None
-_advice: dict[str, float] = {}
-_expires = 0.0
+_index = PublicSnapshot[SkillMarket](30)
 
 
 def current_market() -> SkillMarket:
-    global _reading, _advice, _expires
-    with _lock:
-        owner = _reading is None
-        if owner:
-            _reading = Future()
-        pending = _reading
-    if not owner:
-        return pending.result()
-    try:
-        result = _scan()
-    except BaseException as exc:
-        with _lock:
-            _reading = None
-        pending.set_exception(exc)
-        raise
-    with _lock:
-        _reading = None
-        _advice, _expires = result.popularity, monotonic() + 60
-    pending.set_result(result)
-    return result
+    return _index.get(_scan)
 
 
 def learning_frequencies() -> dict[str, float]:
-    with _lock:
-        if monotonic() < _expires:
-            return _advice
     return current_market().popularity

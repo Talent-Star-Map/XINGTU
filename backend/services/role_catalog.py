@@ -5,6 +5,7 @@ Unrelated postings are excluded and uncategorised technology roles are shown
 explicitly so coverage gaps are measurable rather than hidden.
 """
 from collections import Counter
+from functools import lru_cache
 import json
 import re
 from urllib.parse import urlsplit
@@ -53,12 +54,19 @@ ROLE_RULES = [
 EXCLUDE = re.compile(r'司机|货运|快递员|配送员|普工|分拣员|店员|保洁|保姆|家政|销售代表|销售专员|客服专员|导购|收银|餐饮服务|文职|主播|康养|财务专员|行政专员|人事专员|新闻官', re.I)
 
 
+_COMPILED_ROLES = tuple((family, role, re.compile(pattern, re.I)) for family, role, pattern in ROLE_RULES)
+
+
 def classify_title(title: str):
-    title = str(title or '').strip()
+    return _classify(str(title or '').strip())
+
+
+@lru_cache(maxsize=16384)
+def _classify(title: str):
     if not title or EXCLUDE.search(title):
         return None
-    for family, role, pattern in ROLE_RULES:
-        if re.search(pattern, title, re.I):
+    for family, role, pattern in _COMPILED_ROLES:
+        if pattern.search(title):
             return family, role
     return None
 

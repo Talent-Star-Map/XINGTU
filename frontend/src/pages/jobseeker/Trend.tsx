@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import ActionDialog from '../../components/ActionDialog'
 import { TrendingUp, Plus, Minus, Edit3, Zap, BarChart3, LineChart, Activity, Database, Clock, AlertCircle, History } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import JobEvolutionTimeline from '../../components/kg/JobEvolutionTimeline'
 import JobseekerInsights from '../../components/visuals/JobseekerInsights'
 import SkillChangeRiver from '../../components/visuals/SkillChangeRiver'
-import { sourceTime, useTrendRefresh } from '../../lib/useTrendRefresh'
+import { sourceTime, useTrendRefresh, useTrendSource } from '../../lib/useTrendRefresh'
 
 type TrendSkill = { name: string; type: string; hot_score: number; mention_count: number; aliases: string[]; latest_collection?: string; sample_count?: number }
 type TrendConcept = { name: string; hot_score: number; mention_count: number }
@@ -37,115 +38,45 @@ type SkillChange = {
 }
 type GrowthRow = { month: string; count: number; cum_count: number; has_observations?: boolean }
 
-async function loadTrendData<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const token = localStorage.getItem('xingtu_token') || ''
-  const response = await fetch(path, { signal, headers: { Authorization: `Bearer ${token}` } })
-  if (!response.ok) throw new Error('趋势数据暂不可用，请稍后重试')
-  const result = await response.json()
-  if (!result.success) throw new Error('趋势数据暂不可用，请稍后重试')
-  return result.data
-}
-
-function formatSalary(min: number, max: number) {
-  if (!min && !max) return '面议'
-  return `${min}K-${max}K`
+const views = {
+  visuals: '招聘样本', trend: '热度与薪资', discovery: '潜在新岗位', update: '技能变化', github: '开源观察',
 }
 
 export default function Trend() {
   const { revision, refresh } = useTrendRefresh()
-  const [sourceStatus, setSourceStatus] = useState<Record<string, string | null>>({})
-  const [statusError, setStatusError] = useState('')
-  const [detailError, setDetailError] = useState('')
-  const [tab, setTab] = useState<'visuals' | 'trend' | 'discovery' | 'update'>('visuals')
-
-  const [skills, setSkills] = useState<TrendSkill[]>([])
-  const [concepts, setConcepts] = useState<TrendConcept[]>([])
-  const [salary, setSalary] = useState<SalaryRow[]>([])
-  const [growth, setGrowth] = useState<GrowthRow[]>([])
-  const [trendLoading, setTrendLoading] = useState(true)
-  const [trendError, setTrendError] = useState('')
-
-  const [newJobs, setNewJobs] = useState<NewJob[]>([])
-  const [newJobsLoading, setNewJobsLoading] = useState(true)
-
-  const [skillChanges, setSkillChanges] = useState<SkillChange[]>([])
-  const [changesLoading, setChangesLoading] = useState(true)
-  const [selectedChange, setSelectedChange] = useState<SkillChange | null>(null)
+  const [tab, setTab] = useState<keyof typeof views>('visuals')
+  const [selectedId, setSelectedId] = useState<number>()
   const [historyFor, setHistoryFor] = useState<{ jobId: number; jobTitle: string } | null>(null)
-  const [history, setHistory] = useState<SkillChange[]>([])
-  const [historyLoading, setHistoryLoading] = useState(false)
-  // 演化轨迹模态框(真实数据,接 JobEvolutionTimeline 组件)
   const [evolutionFor, setEvolutionFor] = useState<{ jobId: number; jobTitle: string } | null>(null)
-
-  useEffect(() => {
-    let active = true
-    loadTrendData<Record<string, string | null>>('/api/trend/status')
-      .then(data => { if (active) { setSourceStatus(data); setStatusError('') } })
-      .catch(() => { if (active) setStatusError('数据更新时间读取失败') })
-    return () => { active = false }
-  }, [revision])
-
-  useEffect(() => {
-    if (tab !== 'trend') return
-    const controller = new AbortController()
-    setTrendLoading(true); setTrendError('')
-    Promise.all([
-      loadTrendData<TrendSkill[]>('/api/trend/skills?limit=10', controller.signal),
-      loadTrendData<TrendConcept[]>('/api/trend/concepts?limit=8', controller.signal),
-      loadTrendData<SalaryRow[]>('/api/trend/salary?limit=6', controller.signal),
-      loadTrendData<GrowthRow[]>('/api/trend/growth?months=6', controller.signal),
-    ]).then(([sk, co, sa, gr]) => {
-      if (controller.signal.aborted) return
-      setSkills(sk); setConcepts(co); setSalary(sa); setGrowth(gr)
-    }).catch(() => {
-      if (!controller.signal.aborted) setTrendError('趋势数据刷新失败，当前保留上次结果，请重试')
-    }).finally(() => { if (!controller.signal.aborted) setTrendLoading(false) })
-    return () => controller.abort()
-  }, [tab, revision])
-
-  useEffect(() => {
-    if (tab !== 'discovery') return
-    const controller = new AbortController()
-    setNewJobsLoading(true); setDetailError('')
-    loadTrendData<NewJob[]>('/api/trend/new-jobs?limit=20', controller.signal)
-      .then(data => { if (!controller.signal.aborted) setNewJobs(data) })
-      .catch(() => { if (!controller.signal.aborted) setDetailError('岗位候选刷新失败，请重试') })
-      .finally(() => { if (!controller.signal.aborted) setNewJobsLoading(false) })
-    return () => controller.abort()
-  }, [tab, revision])
-
-  useEffect(() => {
-    if (tab !== 'update') return
-    const controller = new AbortController()
-    setChangesLoading(true); setDetailError('')
-    loadTrendData<SkillChange[]>('/api/trend/skill-changes?limit=30', controller.signal)
-      .then(list => {
-        if (controller.signal.aborted) return
-        setSkillChanges(list)
-        setSelectedChange(previous => list.find(item => item.job_id === previous?.job_id) || list[0] || null)
-      })
-      .catch(() => { if (!controller.signal.aborted) setDetailError('技能差异刷新失败，请重试') })
-      .finally(() => { if (!controller.signal.aborted) setChangesLoading(false) })
-    return () => controller.abort()
-  }, [tab, revision])
-
-  useEffect(() => {
-    if (!historyFor) return
-    const controller = new AbortController()
-    setHistoryLoading(true)
-    loadTrendData<SkillChange[]>(`/api/trend/skill-changes?job_id=${historyFor.jobId}`, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setHistory(data) })
-      .catch(() => { if (!controller.signal.aborted) { setHistory([]); setDetailError('岗位历史刷新失败，请重试') } })
-      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false) })
-    return () => controller.abort()
-  }, [historyFor, revision])
+  const overview = tab === 'visuals' || tab === 'github'
+  const trends = tab === 'trend'
+  const status = useTrendSource<Record<string, string | null>>(!overview ? '/api/trend/status' : null, revision)
+  const sourceStatus = status.data || {}
+  const heat = useTrendSource<TrendSkill[]>(trends ? '/api/trend/skills?limit=5' : null, revision)
+  const topics = useTrendSource<TrendConcept[]>(trends ? '/api/trend/concepts?limit=8' : null, revision)
+  const pay = useTrendSource<SalaryRow[]>(trends ? '/api/trend/salary?limit=6' : null, revision)
+  const growthSeries = useTrendSource<GrowthRow[]>(trends ? '/api/trend/growth?months=6' : null, revision)
+  const candidates = useTrendSource<NewJob[]>(tab === 'discovery' ? '/api/trend/new-jobs?limit=20' : null, revision)
+  const changes = useTrendSource<SkillChange[]>(tab === 'update' ? '/api/trend/skill-changes?limit=30' : null, revision)
+  const snapshots = useTrendSource<SkillChange[]>(historyFor ? `/api/trend/skill-changes?job_id=${historyFor.jobId}` : null, revision)
+  const skills = heat.data || []
+  const salary = pay.data || []
+  const concepts = topics.data || []
+  const growth = growthSeries.data || []
+  const newJobs = candidates.data || []
+  const skillChanges = changes.data || []
+  const selectedChange = skillChanges.find(c => c.id === selectedId) || skillChanges[0]
+  const history = snapshots.data || []
+  const sources = { 技能热度: heat, 技术概念: topics, 薪资: pay, 候选数量: growthSeries, 潜在新岗位: candidates, 技能变化: changes }
+  const updating = Object.values(sources).some(source => source.loading)
+  const newJobsLoading = candidates.loading && !candidates.data
+  const changesLoading = changes.loading && !changes.data
+  const historyLoading = snapshots.loading && !snapshots.data
 
   const openHistory = (jobId: number, jobTitle: string) => {
-    setHistory([])
     setHistoryFor({ jobId, jobTitle })
   }
 
-  // 打开演化轨迹模态框(真实数据,JobEvolutionTimeline 走 /api/kg/*)
   const openEvolution = (jobId: number, jobTitle: string) => {
     setEvolutionFor({ jobId, jobTitle })
   }
@@ -154,40 +85,43 @@ export default function Trend() {
   const growthData = growth.map(g => ({ n: g.month, v: g.count }))
 
   return (
-    <div className="space-y-6 px-6 py-8 max-w-[1400px] mx-auto">
+    <div className="space-y-4 px-4 py-5 sm:px-6 sm:py-8 max-w-[1400px] mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold whitespace-nowrap" style={{ color: 'var(--color-on-surface)' }}>趋势洞察</h1>
-        <div className="flex gap-2 w-full sm:w-auto overflow-x-auto pb-1">
-          {(['visuals', 'trend', 'discovery', 'update'] as const).map(t => (
-            <button key={t} onClick={() => setTab(t)} className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-lg text-xs font-semibold"
-              style={{ background: tab === t ? 'var(--color-primary)' : 'var(--color-surface)', color: tab === t ? 'var(--color-on-primary)' : 'var(--color-on-surface-variant)', border: tab === t ? 'none' : '1px solid var(--color-outline-variant)' }}>
-              {t === 'visuals' ? '求职数据观察' : t === 'trend' ? '已有指标' : t === 'discovery' ? '新岗位候选' : '技能演化'}
+        <div className="flex flex-wrap gap-2 max-w-full">
+          {(Object.keys(views) as (keyof typeof views)[]).map(t => (
+            <button key={t} onClick={() => setTab(t)} aria-pressed={t === tab}
+              className="whitespace-nowrap px-3 py-2 rounded-lg text-sm font-semibold border"
+              style={{ background: tab === t ? 'var(--color-primary)' : 'var(--color-surface)', color: tab === t ? 'var(--color-on-primary)' : 'var(--color-on-surface-variant)', borderColor: tab === t ? 'var(--color-primary)' : 'var(--color-outline-variant)' }}>
+              {views[t]}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="text-xs rounded-xl border p-3 flex items-center justify-between gap-3" style={{ borderColor: 'var(--color-outline-variant)' }}>
-        <span>可见时每分钟刷新；读取最新已保存数据。{statusError || (tab === 'discovery' ? `AI候选最近记录：${sourceTime(sourceStatus.ai_candidates)}（北京时间）。没有新分析记录时保留历史，不代表近期新发现。` : tab === 'update' ? `差异最近记录：${sourceTime(sourceStatus.skill_changes)}；真实观测：${sourceTime(sourceStatus.observations)}（北京时间）。` : tab === 'trend' ? `招聘采集：${sourceTime(sourceStatus.recruitment)}；薪资样本：${sourceTime(sourceStatus.salary)}；AI候选：${sourceTime(sourceStatus.ai_candidates)}（北京时间）。各图数据源更新时间不同。` : '各数据源更新时间见下方。')}</span>
-        <button className="shrink-0 underline" onClick={refresh}>刷新全部</button>
-      </div>
-
-      {detailError && (tab === 'update' || tab === 'discovery') && <p role="alert" className="text-xs text-red-500">{detailError}</p>}
-      {tab === 'visuals' && <JobseekerInsights refreshKey={revision} onRefresh={refresh} />}
+      {overview ? <JobseekerInsights view={tab} refreshKey={revision} onRefresh={refresh} /> : <>
+        <div className="text-xs rounded-xl border p-3 flex items-center justify-between gap-3 leading-relaxed">
+          <span>{tab === 'discovery' ? '下方为 AI 推测的岗位方向，尚未核实企业招聘需求。' : ''}
+            {status.failed ? '更新时间读取失败' : !status.data ? '正在读取更新时间…' :
+              tab === 'discovery' ? `最近分析 ${sourceTime(sourceStatus.ai_candidates)}` :
+              tab === 'update' ? `最近变化 ${sourceTime(sourceStatus.skill_changes)} · 最近采集 ${sourceTime(sourceStatus.observations)}` :
+              `最近采集 ${sourceTime(sourceStatus.recruitment)} · 薪资 ${sourceTime(sourceStatus.salary)}`}
+          </span>
+          <button className="shrink-0 underline" onClick={refresh} disabled={updating}>{updating ? '更新中…' : '刷新数据'}</button>
+        </div>
+        {Object.entries(sources).map(([name, source]) => source.failed &&
+          <p key={name} role="alert" className="text-sm">{name}暂时无法更新。{source.data && '保留了上次结果。'}
+            <button onClick={source.retry} className="underline ml-2">重试{name}</button>
+          </p>)}
+      </>}
 
       {tab === 'trend' && (
-        <div className="space-y-6">
-          {trendError && <div role="alert" className="text-sm" style={{ color: 'var(--accent-red)' }}>{trendError}</div>}
-          {trendLoading && (
-            <div className="text-sm text-center py-4" style={{ color: 'var(--color-on-surface-variant)' }}>
-              正在读取近期招聘统计…
-            </div>
-          )}
+        <div className="space-y-6 xt-screen">
           <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
             <div className="flex items-center gap-2 mb-6">
               <LineChart className="h-5 w-5" style={{ color: 'var(--color-primary)' }} />
               <h2 className="text-base font-bold" style={{ color: 'var(--color-on-surface)' }}>
-                Top {top5Skills.length} 技能招聘提及数（近30天）
+                近 30 天岗位提及最多的技能
               </h2>
             </div>
             {top5Skills.length > 0 ? (
@@ -208,7 +142,7 @@ export default function Trend() {
               </>
             ) : (
               <div className="text-sm py-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>
-                近30天暂无可统计的技术招聘技能标签
+                {heat.loading ? '正在读取技能…' : heat.failed ? '技能暂不可用' : '近 30 天没有可统计的技术招聘技能标签'}
               </div>
             )}
           </div>
@@ -217,21 +151,16 @@ export default function Trend() {
             <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
               <div className="flex items-center gap-2 mb-5">
                 <BarChart3 className="h-5 w-5" style={{ color: 'var(--accent-purple)' }} />
-                <h2 className="text-base font-bold" style={{ color: 'var(--color-on-surface)' }}>重复标题岗位平均薪资(K)</h2>
+                <h2 className="text-base font-bold" style={{ color: 'var(--color-on-surface)' }}>同名岗位的月薪区间中点均值</h2>
               </div>
               {salary.length > 0 ? (
-                <ResponsiveContainer width="100%" height={250}>
-                  <BarChart data={salary.map(s => ({ n: s.title.length > 8 ? s.title.slice(0, 8) + '…' : s.title, v: s.avg_salary_k }))}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-outline-variant)" strokeOpacity={0.4} />
-                    <XAxis dataKey="n" tick={{ fill: 'var(--color-on-surface-variant)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fill: 'var(--color-on-surface-variant)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={{ background: 'var(--color-surface-container-lowest)', border: '1px solid var(--color-outline-variant)', borderRadius: 8, fontSize: 12 }} />
-                    <Bar dataKey="v" fill="#7C3AED" radius={[6, 6, 0, 0]} maxBarSize={50} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="text-sm py-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>暂无数据</div>
-              )}
+                <ol className="space-y-3 text-sm tabular-nums">{salary.map(s =>
+                  <li key={s.title} className="grid grid-cols-[1fr_auto] gap-1">
+                    <span className="[overflow-wrap:anywhere]">{s.title} <span className="opacity-70 text-xs">· {s.count} 份</span></span>
+                    <strong>{s.avg_salary_k}K</strong>
+                    <span className="col-span-2 h-1.5 rounded-full bg-violet-500 xt-measure" style={{ transform: `scaleX(${s.avg_salary_k / salary[0].avg_salary_k})` }} />
+                  </li>)}</ol>
+              ) : <p className="text-sm py-8 text-center">{pay.loading ? '正在读取薪资…' : pay.failed ? '薪资暂不可用' : '暂无同名且至少有两份有效月薪的样本'}</p>}
             </div>
 
             <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
@@ -249,11 +178,11 @@ export default function Trend() {
                       contentStyle={{ background: 'var(--color-surface-container-lowest)', border: '1px solid var(--color-outline-variant)', borderRadius: 8, fontSize: 12 }}
                       formatter={(v: any) => [v, '已记录候选数']}
                     />
-                    <Bar dataKey="v" fill="#00C8FF" radius={[0, 6, 6, 0]} maxBarSize={30} />
+                    <Bar isAnimationActive={false} dataKey="v" fill="#00C8FF" radius={[0, 6, 6, 0]} maxBarSize={30} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="text-sm py-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>近 6 个月暂无带采集时间的候选记录</div>
+                <div className="text-sm py-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>{growthSeries.loading ? '正在读取记录…' : growthSeries.failed ? '记录暂不可用' : '近 6 个月暂无带采集时间的候选记录'}</div>
               )}
               <p className="text-xs mt-2" style={{ color: 'var(--color-on-surface-variant)' }}>按已记录的采集月份统计；零值表示库内无记录，不能说明市场没有新岗位。缺少采集时间的记录不计入。</p>
             </div>
@@ -282,10 +211,10 @@ export default function Trend() {
         <div className="space-y-4">
           {newJobsLoading && (
             <div className="text-sm text-center py-4" style={{ color: 'var(--color-on-surface-variant)' }}>
-              拉取 AI 发现的新岗位…
+              正在读取岗位候选…
             </div>
           )}
-          {!newJobsLoading && newJobs.length === 0 && (
+          {!newJobsLoading && !candidates.failed && newJobs.length === 0 && (
             <div className="rounded-2xl border p-8 text-center text-sm"
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)', color: 'var(--color-on-surface-variant)' }}>
               暂无新兴岗位候选记录，请在数据更新后查看
@@ -303,12 +232,6 @@ export default function Trend() {
                       <h2 className="text-lg font-bold" style={{ color: 'var(--color-primary)' }}>{job.title}</h2>
                       <span className="text-xs px-2 py-0.5 rounded font-semibold"
                         style={{ background: 'var(--accent-cyan-dim)', color: 'var(--color-primary)' }}>AI 生成候选 · 未核验</span>
-                      {job.salary_min_k > 0 && (
-                        <span className="text-xs px-2 py-0.5 rounded"
-                          style={{ background: 'var(--accent-green-dim)', color: 'var(--accent-green)' }}>
-                          {formatSalary(job.salary_min_k, job.salary_max_k)}
-                        </span>
-                      )}
                     </div>
                     <p className="text-sm leading-relaxed" style={{ color: 'var(--color-on-surface-variant)' }}>
                       {job.summary || '基于图谱热度生成的岗位候选，仍需原文证据与人工审核'}
@@ -350,11 +273,11 @@ export default function Trend() {
           <SkillChangeRiver refreshKey={revision} />
           {changesLoading && (
             <div className="text-sm text-center py-4" style={{ color: 'var(--color-on-surface-variant)' }}>
-              拉取能力 diff…
+              正在读取技能变化…
             </div>
           )}
 
-          {!changesLoading && skillChanges.length === 0 && (
+          {!changesLoading && !changes.failed && skillChanges.length === 0 && (
             <div className="rounded-2xl border p-8 text-center text-sm"
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)', color: 'var(--color-on-surface-variant)' }}>
               暂无技能差异候选记录
@@ -367,7 +290,7 @@ export default function Trend() {
                 {skillChanges.map(c => {
                   const isSelected = selectedChange?.id === c.id
                   return (
-                    <button key={c.id} onClick={() => setSelectedChange(c)}
+                    <button key={c.id} onClick={() => setSelectedId(c.id)} aria-pressed={isSelected}
                       className="w-full text-left rounded-xl border p-3 transition-all"
                       style={{
                         borderColor: isSelected ? 'var(--color-primary)' : 'var(--color-outline-variant)',
@@ -422,20 +345,17 @@ export default function Trend() {
       )}
 
       {historyFor && (
-        <div className="fixed inset-0 z-50 flex items-end justify-end" onClick={() => setHistoryFor(null)}>
-          <div className="absolute inset-0 bg-black/40" />
-          <div className="relative w-[640px] max-w-[90vw] h-[80vh] rounded-tl-2xl shadow-2xl overflow-y-auto"
-            style={{ background: 'var(--color-surface-container-lowest)' }}
-            onClick={e => e.stopPropagation()}>
+        <ActionDialog label="岗位历史变化" className="w-[640px]" onClose={() => setHistoryFor(null)}>
+          <div>
             <div className="sticky top-0 px-6 py-4 border-b flex items-center justify-between"
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
               <div>
                 <h2 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
                   <Clock className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />
-                  历史差异候选:{historyFor.jobTitle}
+                  技能变化 · {historyFor.jobTitle}
                 </h2>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  岗位 ID: {historyFor.jobId} · {historyLoading ? '加载中…' : `${history.length} 条候选`}
+                  {historyLoading ? '加载中…' : `${history.length} 条候选`}
                 </p>
               </div>
               <button onClick={() => setHistoryFor(null)} className="text-xs px-3 py-1.5 rounded-lg"
@@ -445,9 +365,10 @@ export default function Trend() {
             </div>
             <div className="p-6 space-y-4">
               {historyLoading && <div className="text-sm text-center py-4">加载中…</div>}
-              {!historyLoading && history.length === 0 && (
+              {snapshots.failed && <p role="alert">读取记录失败。<button onClick={snapshots.retry} className="underline">重试</button></p>}
+              {!historyLoading && !snapshots.failed && history.length === 0 && (
                 <div className="text-sm text-center py-8" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  该岗位暂无历史 diff 记录
+                  该岗位暂无技能变化记录
                 </div>
               )}
               {history.map((h, idx) => (
@@ -467,7 +388,7 @@ export default function Trend() {
                         {h.created_at}
                       </p>
                       <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        run: {h.run_id}
+                        {h.company || h.source}
                       </p>
                     </div>
                   </div>
@@ -509,16 +430,12 @@ export default function Trend() {
               ))}
             </div>
           </div>
-        </div>
+        </ActionDialog>
       )}
 
-      {/* ─── 演化轨迹模态框(真实数据,JobEvolutionTimeline) ─── */}
       {evolutionFor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6" onClick={() => setEvolutionFor(null)}>
-          <div className="absolute inset-0 bg-black/50" />
-          <div className="relative w-[760px] max-w-[95vw] h-[640px] max-h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
-               style={{ background: 'var(--color-surface-container-lowest)' }}
-               onClick={e => e.stopPropagation()}>
+        <ActionDialog label="岗位演化轨迹" className="w-[760px]" onClose={() => setEvolutionFor(null)}>
+          <div>
             <div className="px-5 py-3 border-b flex items-center justify-between shrink-0"
                  style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
               <div>
@@ -527,7 +444,7 @@ export default function Trend() {
                   演化轨迹 · {evolutionFor.jobTitle}
                 </h2>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  job_id={evolutionFor.jobId} · 数据来源 Neo4j /api/kg/*(真实)
+                  按采集时间查看技能、事件和薪资变化
                 </p>
               </div>
               <button onClick={() => setEvolutionFor(null)} className="text-xs px-3 py-1.5 rounded-lg"
@@ -539,7 +456,7 @@ export default function Trend() {
               <JobEvolutionTimeline jobId={evolutionFor.jobId} refreshKey={revision} jobTitle={evolutionFor.jobTitle} height={420} />
             </div>
           </div>
-        </div>
+        </ActionDialog>
       )}
     </div>
   )
@@ -561,7 +478,7 @@ function ChangeDetail({ change, onOpenEvolution, onOpenHistory }: { change: Skil
             {change.job_title || `岗位 #${change.job_id}`}
           </h2>
           <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--color-on-surface-variant)' }}>
-            {change.company || '—'} · {change.created_at} · run: {change.run_id}
+            {change.company || '—'} · {change.created_at}
           </p>
         </div>
         <div className="flex gap-2 shrink-0">
@@ -575,9 +492,9 @@ function ChangeDetail({ change, onOpenEvolution, onOpenHistory }: { change: Skil
           <button onClick={onOpenHistory}
             className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5"
             style={{ background: 'var(--accent-cyan-dim)', color: 'var(--color-primary)', border: '1px solid var(--color-primary)' }}
-            title="查看该岗位的旧 diff 历史记录">
+            title="查看该岗位的历史变化">
             <History className="h-3.5 w-3.5" />
-            diff 历史
+            历史变化
           </button>
         </div>
       </div>
@@ -615,7 +532,7 @@ function ChangeDetail({ change, onOpenEvolution, onOpenHistory }: { change: Skil
             </summary>
             <ul className="mt-1.5 space-y-0.5 text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
               {sources.map((s, i) => (
-                <li key={i}>· {s.source} · {s.company} · job#{s.job_id}</li>
+                <li key={i}>· {s.source} · {s.company}</li>
               ))}
             </ul>
           </details>
@@ -640,7 +557,7 @@ function ChangeDetail({ change, onOpenEvolution, onOpenHistory }: { change: Skil
       {change.current_skills.length > 0 && (
         <div className="mb-4 rounded-xl p-3" style={{ background: 'var(--color-surface-container-low)' }}>
           <p className="text-xs font-semibold mb-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-            当前 skill_tags({change.current_skills.length})
+            当前技能 ({change.current_skills.length})
           </p>
           <div className="flex flex-wrap gap-1.5">
             {change.current_skills.map(s => (
@@ -722,7 +639,7 @@ function ChangeDetail({ change, onOpenEvolution, onOpenHistory }: { change: Skil
               <ul className="space-y-1">
                 {change.modified.map((m, i) => (
                   <li key={i} className="text-xs">
-                    <span className="font-semibold" style={{ color: 'var(--accent-purple)' }}>{m.skill || JSON.stringify(m)}</span>
+                    <span className="font-semibold" style={{ color: 'var(--accent-purple)' }}>{m.skill || '技能要求'}</span>
                     {m.from && m.to && (
                       <span style={{ color: 'var(--color-on-surface-variant)' }}> · {m.from} → {m.to}</span>
                     )}

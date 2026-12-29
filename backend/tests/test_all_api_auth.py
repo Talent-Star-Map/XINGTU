@@ -109,6 +109,39 @@ class AllAPIAccessTests(unittest.TestCase):
         self.assertEqual(client.get('/api/jobs/stats',headers=header(),params={'token':database.create_token(2,'jobseeker')}).status_code,401)
         self.assertEqual(client.get('/api/jobs/stats?token=x&token=y').status_code,401)
 
+    def test_market_pages_preserve_order_and_hide_inferred_jobs(self):
+        from routers import jobs
+        from services.public_snapshot import PublicSnapshot
+        company = 'Pagination Fixture'
+        with database.get_session() as session:
+            for ident, pay in enumerate([14000, None, 5000, 300, 99999, 88888], 21200):
+                session.add(database.CrawledJob(id=ident, title='岗位', company_name=company,
+                    salary_min=pay, salary_max=pay, source='ai_discovered' if ident == 21204 else 'jobs',
+                    data_type=2 if ident == 21205 else 1, job_description='detail only'))
+            session.commit()
+
+        def listing(**params):
+            res = client.get('/api/jobs', params=params, headers=header())
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertTrue(all('description' not in row for row in body['data']))
+            return body['total'], [row['id'] for row in body['data']]
+
+        self.assertEqual(listing(company=company, sort='salary-asc', size=2), (4, [21202, 21200]))
+        self.assertEqual(listing(company=company, sort='salary-desc', size=2), (4, [21200, 21202]))
+        self.assertEqual(listing(company=company, sort='salary-asc', size=2, page=2), (4, [21201, 21203]))
+        self.assertEqual(listing(company=company, page=999), (4, []))
+        with patch.object(jobs, '_landing', PublicSnapshot(5)):
+            self.assertIn(21200, listing()[1])
+            with database.get_session() as session:
+                session.get(database.CrawledJob, 21200).source = 'ai_discovered'
+                session.commit()
+            remaining = listing()[1]
+            self.assertNotIn(21200, remaining)
+            self.assertNotIn(21204, remaining)
+            self.assertNotIn(21205, remaining)
+            self.assertIn(21202, remaining)
+
     def test_learning_projection_marks_and_job_scope(self):
         with database.get_session() as session:
             for uid in (941, 942):

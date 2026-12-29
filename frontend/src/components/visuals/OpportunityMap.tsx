@@ -3,7 +3,6 @@ import rawMap from '../../assets/maps/china-provinces.geo.json?raw'
 import { EmptyVisual } from './VisualPrimitives'
 
 export interface RegionStat { city: string; jobs: number; companies: number; salary_samples: number; median_salary_k: number | null; q1: number | null; q3: number | null; minimum: number | null; maximum: number | null }
-const boundary = JSON.parse(rawMap)
 const project = ([lon, lat]: number[]) => [(lon - 72) * 10, 620 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 520]
 const featurePath = (feature: any) => {
   const polys = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates
@@ -13,6 +12,10 @@ const featurePath = (feature: any) => {
   }).join(' ') + 'Z').join(' ')).join(' ')
 }
 
+// The projected boundary does not depend on the pointer or filters.
+const regions = JSON.parse(rawMap).features.filter((f: any) => f.properties.name)
+  .map((f: any) => ({ name: f.properties.name as string, d: featurePath(f) }))
+
 export default function OpportunityMap({ rows, onPick }: { rows: RegionStat[]; onPick: (province: string) => void }) {
   const [mode, setMode] = useState<'jobs' | 'companies' | 'salary'>('jobs')
   const [hover, setHover] = useState('')
@@ -21,16 +24,15 @@ export default function OpportunityMap({ rows, onPick }: { rows: RegionStat[]; o
   const max = Math.max(1, ...rows.map(row => value(row) || 0))
   const active = values.get(hover)
   return <div>
-    <div className="flex gap-2 mb-2 flex-wrap">{([['jobs', '岗位数量'], ['companies', '招聘企业数'], ['salary', '薪资中位数']] as const).map(([key, title]) => <button key={key} onClick={() => setMode(key)} className="text-xs px-3 py-2 rounded-lg border" style={{ borderColor: mode === key ? '#4f6ef7' : 'var(--color-outline-variant)', color: mode === key ? '#4f6ef7' : undefined }}>{title}</button>)}</div>
-    {!rows.length ? <EmptyVisual>暂无可映射到国内省级区域的岗位</EmptyVisual> : <svg viewBox="0 0 700 540" className="w-full h-auto" aria-label="采集范围内IT招聘分布地图" role="img">
+    <div className="flex gap-2 mb-2 flex-wrap">{([['jobs', '岗位数量'], ['companies', '招聘企业数'], ['salary', '薪资中位数']] as const).map(([key, title]) => <button key={key} aria-pressed={mode === key} onClick={() => setMode(key)} className="text-xs px-3 py-2 rounded-lg border" style={{ borderColor: mode === key ? '#4f6ef7' : 'var(--color-outline-variant)', color: mode === key ? '#4f6ef7' : undefined }}>{title}</button>)}</div>
+    {!rows.length ? <EmptyVisual>暂无可映射到国内省级区域的岗位</EmptyVisual> : <svg viewBox="0 0 700 540" className="w-full h-auto" aria-label="采集范围内IT招聘分布地图" role="group">
       <defs><linearGradient id="opportunity-legend"><stop offset="0%" stopColor="#e5eaff" /><stop offset="100%" stopColor="#3b55d6" /></linearGradient></defs>
-      {boundary.features.filter((f: any) => f.properties.name).map((f: any) => {
-        const name = f.properties.name
+      {regions.map(({ name, d }: { name: string; d: string }) => {
         const row = values.get(name)
         const n = value(row)
         const ratio = n === null ? 0 : Math.sqrt(n / max)
-        return <path key={f.properties.adcode || name} d={featurePath(f)} fill={n === null ? '#e6e9ef' : `hsl(228 74% ${94 - ratio * 42}%)`} stroke={hover === name ? '#182b88' : '#fff'} strokeWidth={hover === name ? 1.8 : .8}
-          onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover('')} onFocus={() => setHover(name)} onClick={() => onPick(name)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(name) } }} tabIndex={0} role="button" aria-label={`${name} ${n === null ? '无有效样本' : n}`} className="cursor-pointer transition-colors">
+        return <path key={name} d={d} fill={n === null ? '#e6e9ef' : `hsl(228 74% ${94 - ratio * 42}%)`} stroke={hover === name ? '#182b88' : '#fff'} strokeWidth={hover === name ? 1.8 : .8}
+          onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover('')} onFocus={() => setHover(name)} onBlur={() => setHover('')} onClick={() => onPick(name)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(name) } }} tabIndex={0} role="button" aria-label={`${name} ${n === null ? '无有效样本' : n}`} className="cursor-pointer transition-colors">
           <title>{name}：{n === null ? '无有效样本' : `${n}${mode === 'salary' ? 'K/月' : '条/家'}`}{row ? `；薪资样本${row.salary_samples}条` : ''}</title>
         </path>
       })}

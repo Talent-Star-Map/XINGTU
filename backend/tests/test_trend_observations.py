@@ -18,7 +18,7 @@ assert all(r['count'] == 0 for r in monthly_observations({}, 12, datetime(2026, 
 # Execute the actual endpoint with an injected read-only database double.
 source = Path(__file__).resolve().parents[1] / 'routers' / 'trend.py'
 tree = ast.parse(source.read_text(encoding='utf-8'))
-endpoint = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'growth_trend')
+endpoint = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'growth_trend')
 endpoint.decorator_list = []
 endpoint.args.defaults = [ast.Constant(12)]
 queries = []
@@ -39,8 +39,7 @@ from datetime import timezone
 namespace = dict(datetime=datetime, timezone=timezone, text=lambda x: x,
                  get_session=lambda: session, _ok=lambda data: data)
 exec(compile(ast.fix_missing_locations(ast.Module(body=[endpoint], type_ignores=[])), str(source), 'exec'), namespace)
-import asyncio
-result = asyncio.run(namespace['growth_trend'](6))
+result = namespace['growth_trend'](6)
 assert len(result) == 6 and all(r['count'] == 0 for r in result)
 assert len(queries) == 1 and session.closed
 print('PASS: calendar boundaries, empty data, observation semantics, read-only endpoint')

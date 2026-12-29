@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.update(DATABASE_URL='sqlite:///:memory:', JWT_SECRET=uuid4().hex * 2,
                   PYTHON_DOTENV_DISABLED='1', DEEPSEEK_API_KEY='')
 
-from services import job_market
+from services import job_market, public_snapshot
 from services.match_cache import MatchCache
 from services.match_analyzer import compute_match_score
 from services.skill_synonyms import get_skill_popularity
@@ -88,13 +88,15 @@ class SkillMarketTests(unittest.TestCase):
     def test_refresh_after_error_and_posting_change(self):
         a = job_market.build_market([(5, ['Git'])])
         b = job_market.build_market([(5, ['SQL']), (8, ['Python'])])
-        with patch.object(job_market, '_expires', 0), patch.object(job_market, '_advice', {}), \
-                patch.object(job_market, 'monotonic', return_value=100) as clock, \
+        with patch.object(job_market, '_index', public_snapshot.PublicSnapshot(30)), \
+                patch.object(public_snapshot, 'monotonic', return_value=100) as clock, \
                 patch.object(job_market, '_scan', side_effect=[RuntimeError('offline'), a, b, a]) as scan:
             with self.assertRaises(RuntimeError):
                 job_market.current_market()
             self.assertEqual(job_market.current_market().candidates(['Git']), [5])
             self.assertEqual(job_market.learning_frequencies()['git'], 1)
+            self.assertEqual(scan.call_count, 2)
+            clock.return_value += 31
             self.assertEqual(job_market.current_market().candidates(['Python']), [8])
             self.assertEqual(job_market.learning_frequencies()['sql'], .5)
             clock.return_value += 61
@@ -109,15 +111,18 @@ class SkillMarketTests(unittest.TestCase):
         def join(self, *args):
             waiting.set()
             return original(self, *args)
-        original = job_market.Future.result
-        with patch.object(job_market, '_expires', 0), patch.object(job_market, '_advice', {}), \
+        original = public_snapshot.Future.result
+        with patch.object(job_market, '_index', public_snapshot.PublicSnapshot(30)), \
                 patch.object(job_market, '_scan', side_effect=scan) as loader, ThreadPoolExecutor(2) as pool:
-            class ObservedFuture(job_market.Future):
+            class ObservedFuture(public_snapshot.Future):
                 result = join
-            with patch.object(job_market, 'Future', ObservedFuture):
+            with patch.object(public_snapshot, 'Future', ObservedFuture), \
+                    patch.object(public_snapshot, 'monotonic', return_value=100) as clock:
                 a, b = [pool.submit(job_market.current_market) for _ in range(2)]
                 self.assertIs(a.result(5), b.result(5))
                 self.assertEqual(loader.call_count, 1)
+                self.assertIs(job_market.current_market(), a.result())
+                clock.return_value += 31
                 job_market.current_market()
                 self.assertEqual(loader.call_count, 2)
 

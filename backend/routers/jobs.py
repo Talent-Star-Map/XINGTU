@@ -11,6 +11,7 @@ from sqlalchemy.orm import load_only
 from database import get_session, CrawledJob
 from services.china_regions import GROUPS, province_for_city
 from services.posting_evidence import pay_label, recruitment_filter, source_link
+from services.public_snapshot import PublicSnapshot
 from time_util import fmt
 
 router = APIRouter(prefix='/api/jobs', tags=['jobs'])
@@ -105,18 +106,32 @@ def load_jobs_by_ids(job_ids: list[int], *, include_description: bool = True) ->
         session.close()
 
 
+# The landing page and the first few plain browse pages ask the same question.
+# Share only the count and first ids briefly. Always re-read the job cards.
+_landing = PublicSnapshot[tuple](5)
+
+
+def _landing_jobs():
+    def read():
+        with get_session() as session:
+            q = session.query(CrawledJob.id).filter(recruitment_filter())
+            total = q.with_entities(func.count(CrawledJob.id)).scalar()
+            recent = q.order_by(CrawledJob.crawl_time.desc(), CrawledJob.id).limit(MAX_PAGE_SIZE)
+            return total, tuple(job_id for job_id, in recent)
+    return _landing.get(read)
+
+
 @router.get('/stats')
 def job_stats(company: str = Query('')):
     """企业岗位统计 — 传 company 过滤公司名"""
-    session = get_session()
-    try:
-        query = session.query(CrawledJob).filter(recruitment_filter())
-        if company:
-            query = query.filter(CrawledJob.company_name == company)
-        total = query.with_entities(func.count(CrawledJob.id)).scalar()
-        return {'success': True, 'data': {'total': total, 'active': total, 'closed': 0, 'draft': 0, 'company': company}}
-    finally:
-        session.close()
+    if not company:
+        total, _ = _landing_jobs()
+    else:
+        with get_session() as session:
+            total = session.query(func.count(CrawledJob.id)).filter(
+                recruitment_filter(), CrawledJob.company_name == company
+            ).scalar()
+    return {'success': True, 'data': {'total': total, 'active': total, 'closed': 0, 'draft': 0, 'company': company}}
 
 
 @router.get('/locations')
@@ -172,6 +187,15 @@ def list_jobs(
         jobs = load_jobs_by_ids(id_list)
         return {'success': True, 'data': jobs, 'total': len(jobs), 'page': 1, 'size': len(jobs)}
 
+    offset = (page - 1) * size
+    plain = not any((keyword, skill, city, company, province, exact_city, district)) and sort == 'match'
+    if plain and offset + size <= MAX_PAGE_SIZE:
+        total, recent = _landing_jobs()
+        requested = recent[offset:offset + size]
+        cards = load_jobs_by_ids(list(requested), include_description=False)
+        if len(cards) == len(requested):
+            return {'success': True, 'data': cards, 'total': total, 'page': page, 'size': size}
+
     session = get_session()
     try:
         query = session.query(CrawledJob).filter(recruitment_filter())
@@ -216,7 +240,6 @@ def list_jobs(
         if company:
             query = query.filter(CrawledJob.company_name == company)
 
-        total = query.with_entities(func.count(CrawledJob.id)).scalar()
         if sort in ('salary-desc', 'salary-asc'):
             # Keep undisclosed pay last in either direction; sort before pagination.
             disclosed = (CrawledJob.salary_min >= 1000) & (CrawledJob.salary_max >= CrawledJob.salary_min)
@@ -224,10 +247,14 @@ def list_jobs(
             salary = case((disclosed, CrawledJob.salary_min))
             query = query.order_by(func.coalesce(disclosed, False).desc(),
                                    salary.desc() if sort == 'salary-desc' else salary.asc())
-        # Sort narrow keys. MySQL would otherwise carry every JSON tag array and
-        # source URL through filesort, even though the user sees only one page.
-        keys = query.with_entities(CrawledJob.id).order_by(CrawledJob.crawl_time.desc(), CrawledJob.id)
-        page_ids = [job_id for job_id, in keys.offset((page - 1) * size).limit(size)]
+        # Count and page a filtered selection in a single scan. Sorting only
+        # keys keeps JSON tags, links and long descriptions out of filesort.
+        keys = query.with_entities(CrawledJob.id, func.count().over().label('matched'))
+        page_rows = keys.order_by(CrawledJob.crawl_time.desc(), CrawledJob.id).offset(offset).limit(size).all()
+        page_ids = [row.id for row in page_rows]
+        total = page_rows[0].matched if page_rows else 0
+        if not page_rows and offset:
+            total = query.order_by(None).with_entities(func.count(CrawledJob.id)).scalar()
         jobs = {}
         if page_ids:
             jobs = {job.id: job for job in session.query(CrawledJob).options(_SUMMARY).filter(
