@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 
-export async function hiringApi<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch('/api/enterprise/' + path, {
+export const hiringApi = <T>(path:string, options?:RequestInit) => requestData<T>('enterprise/'+path, options)
+export const useHiringList = <T>(path:string) => useList<T>('enterprise/'+path)
+
+export async function requestData<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch('/api/' + path, {
     ...options,
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
   })
@@ -9,27 +12,27 @@ export async function hiringApi<T>(path: string, options: RequestInit = {}): Pro
   if (!response.ok || !result?.success) {
     const detail = Array.isArray(result?.detail) ? result.detail[0]?.msg?.replace(/^Value error, /, '') : result?.detail
     const hint = result?.error?.message || detail
-    throw new HiringError(typeof hint === 'string' && /[\u4e00-\u9fa5]/.test(hint) && hint.length <= 120
+    throw new RequestError(typeof hint === 'string' && /[\u4e00-\u9fa5]/.test(hint) && hint.length <= 120
       ? hint : response.status === 422 ? '请检查输入格式和长度' : '请求未完成，请稍后重试')
   }
   return result.data
 }
 
-class HiringError extends Error {}
-export const errorText = (e: unknown) => e instanceof HiringError ? e.message : '连接中断，请检查网络后重试'
+class RequestError extends Error {}
+export const errorText = (e: unknown) => e instanceof RequestError ? e.message : '连接中断，请检查网络后重试'
 
 /** Keep the last layout during refresh, but never enable actions for stale filters. */
-export function useHiringList<T>(path: string) {
+export function useList<T>(path: string) {
   const [generation, setGeneration] = useState(0)
   const [result, setResult] = useState<{data?: T; key: string; scope?:string; error?: string}>({ key: '' })
   const key = generation + ':' + path
   useEffect(() => {
     const controller = new AbortController()
     const {signal} = controller
-    hiringApi<T>(path, {signal}).then(data => {
+    requestData<T>(path, {signal}).then(data => {
       if (!signal.aborted) setResult({key, data, scope:path})
     }).catch(e => {
-      if (!signal.aborted) setResult(previous => ({key, data: previous.data, error: errorText(e)}))
+      if (!signal.aborted) setResult(previous => ({key, data: previous.data, scope:previous.scope, error: errorText(e)}))
     })
     return () => controller.abort()
   }, [path, key])

@@ -17,7 +17,7 @@ import re
 import bcrypt
 
 from fastapi import APIRouter, Query, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator, ConfigDict
 
 from database import (
     get_session, verify_token,
@@ -27,7 +27,7 @@ from sqlalchemy import inspect, text
 from database import EnterpriseVerification, Resume
 from services.candidate_pool import removal_block
 from services.posting_evidence import recruitment_filter
-from services.learning_path import invalidate_cache as _invalidate_resource_cache
+from services.learning_path import invalidate_cache as _invalidate_resource_cache, public_resource_link
 from services.llm import (
     CONFIG_KEYS, LLMTier, get_config, is_mock_mode, is_global_enabled,
     invalidate_config_cache, test_connection,
@@ -36,7 +36,7 @@ from services.llm import (
 
 # ─── 管理员鉴权依赖 — 所有 admin 接口强制校验 token + role=admin ──────────────
 from auth_guard import require_admin
-from services.enterprise_verification import VerificationDecision, current_verification, review, verification_data
+from services.enterprise_verification import VerificationDecision, review, verification_data
 
 
 
@@ -57,6 +57,8 @@ def _like_escape(s: str) -> str:
 # ─── 密码强度校验 — 与 auth.py 注册接口保持一致 ─────────────────────────────
 def _validate_password(password: str):
     """密码至少 8 位，且包含大小写字母 + 数字"""
+    if len(password.encode('utf-8')) > 72:
+        raise HTTPException(400, '密码不能超过72字节')
     if len(password) < 8:
         raise HTTPException(400, '密码至少8位')
     if not re.search(r'[a-z]', password):
@@ -100,8 +102,8 @@ def admin_stats():
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询统计失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询统计失败，请稍后重试')
     finally:
         session.close()
 
@@ -166,8 +168,8 @@ def list_jobseekers(
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询求职者列表失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询求职者列表失败，请稍后重试')
     finally:
         session.close()
 
@@ -192,9 +194,9 @@ def create_jobseeker(req: JobseekerCreateReq):
             'data': _jobseeker_to_dict(js),
             'message': f'求职者「{js.username}」创建成功',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('CREATE_ERROR', f'创建求职者失败: {e}')
+        return _err('CREATE_ERROR', '创建求职者失败，请稍后重试')
     finally:
         session.close()
 
@@ -221,7 +223,7 @@ def delete_jobseeker(js_id: int):
             return _err('ACCOUNT_IN_USE', '账号有关联记录，无法直接删除')
         session.delete(js); session.commit()
         return {'success': True, 'data': {'id': js_id}, 'message': f'求职者「{name}」已删除'}
-    except Exception as e:
+    except Exception:
         session.rollback()
         return _err('DELETE_ERROR', '删除求职者失败，请稍后重试')
     finally:
@@ -240,9 +242,9 @@ def reset_jobseeker_password(js_id: int, req: ResetPasswordReq):
         js.password = _hash_password(req.password)
         session.commit()
         return {'success': True, 'message': '密码已重置'}
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('RESET_ERROR', f'重置密码失败: {e}')
+        return _err('RESET_ERROR', '重置密码失败，请稍后重试')
     finally:
         session.close()
 
@@ -293,17 +295,20 @@ def list_enterprises(
                 (Enterprise.phone.like(kw))
             )
         total = q.count()
-        rows = q.order_by(Enterprise.id.desc()).offset((page - 1) * size).limit(size).all()
+        rows = (q.add_entity(EnterpriseVerification)
+                .outerjoin(EnterpriseVerification, EnterpriseVerification.enterprise_id == Enterprise.id)
+                .order_by(Enterprise.id.desc()).offset((page - 1) * size).limit(size).all())
         return {
             'success': True,
             'data': {
-                'list': [_enterprise_to_dict(ent, current_verification(session, ent)) for ent in rows],
+                'list': [_enterprise_to_dict(ent, record if record and record.company_name == ent.company_name else None)
+                         for ent, record in rows],
                 'total': total, 'page': page, 'size': size,
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询企业列表失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询企业列表失败，请稍后重试')
     finally:
         session.close()
 
@@ -334,9 +339,9 @@ def create_enterprise(req: EnterpriseCreateReq):
             'data': _enterprise_to_dict(ent),
             'message': f'企业「{ent.company_name or ent.username}」创建成功',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('CREATE_ERROR', f'创建企业失败: {e}')
+        return _err('CREATE_ERROR', '创建企业失败，请稍后重试')
     finally:
         session.close()
 
@@ -354,7 +359,7 @@ def delete_enterprise(ent_id: int):
             return _err('ACCOUNT_IN_USE', '企业已关联岗位、沟通或核验记录，无法直接删除')
         session.delete(ent); session.commit()
         return {'success': True, 'data': {'id': ent_id}, 'message': f'企业「{name}」已删除'}
-    except Exception as e:
+    except Exception:
         session.rollback()
         return _err('DELETE_ERROR', '删除企业失败，请稍后重试')
     finally:
@@ -373,9 +378,9 @@ def reset_enterprise_password(ent_id: int, req: ResetPasswordReq):
         ent.password = _hash_password(req.password)
         session.commit()
         return {'success': True, 'message': '密码已重置'}
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('RESET_ERROR', f'重置密码失败: {e}')
+        return _err('RESET_ERROR', '重置密码失败，请稍后重试')
     finally:
         session.close()
 
@@ -435,7 +440,7 @@ def list_jobs(
                         .group_by(MatchRecord.job_id).all())
             cnt_map = {jid: c for jid, c in cnt_rows}
 
-        jobs = [_job_to_dict(j, ent.company_name or '', cnt_map.get(j.id, 0)) for j, ent in rows]
+        jobs = [_job_to_dict(j, (ent.company_name or '') if ent else '', cnt_map.get(j.id, 0)) for j, ent in rows]
         return {
             'success': True,
             'data': {
@@ -444,8 +449,8 @@ def list_jobs(
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询职位列表失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询职位列表失败，请稍后重试')
     finally:
         session.close()
 
@@ -464,7 +469,7 @@ def delete_job(job_id: int):
             return _err('JOB_IN_USE', issue)
         session.delete(job); session.commit()
         return {'success': True, 'data': {'id': job_id}, 'message': f'职位「{title}」已删除'}
-    except Exception as e:
+    except Exception:
         session.rollback()
         return _err('DELETE_ERROR', '删除职位失败，请稍后重试')
     finally:
@@ -492,8 +497,8 @@ def list_admins():
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询管理员列表失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询管理员列表失败，请稍后重试')
     finally:
         session.close()
 
@@ -503,15 +508,17 @@ def list_admins():
 # ════════════════════════════════════════════════════════════════════════
 class ResourceCreateReq(BaseModel):
     """创建/更新学习资源的请求体"""
-    skill_name: str = Field(..., description='技能名称，如 Python')
-    resource_type: str = Field('文档', description='类型：文档/教程/视频/课程/搜索')
-    title: str = Field(..., description='资源标题')
-    url: str = Field(..., description='资源链接（必须 http/https 开头）')
-    sort_order: int = Field(0, description='排序权重（越小越靠前）')
+    model_config = ConfigDict(str_strip_whitespace=True)
+    skill_name: str = Field(..., min_length=1, max_length=100, description='技能名称，如 Python')
+    resource_type: str = Field('文档', min_length=1, max_length=20, description='类型：文档/教程/视频/课程/搜索')
+    title: str = Field(..., min_length=1, max_length=300, description='资源标题')
+    url: str = Field(..., max_length=500, description='资源链接（必须 http/https 开头）')
+    sort_order: int = Field(0, ge=-2147483648, le=2147483647, description='排序权重（越小越靠前）')
 
+    @model_validator(mode='after')
     def validate_url(self):
-        if not self.url.startswith(('http://', 'https://')):
-            raise ValueError('URL 必须以 http:// 或 https:// 开头')
+        if not public_resource_link(self.url):
+            raise ValueError('请填写完整的 http 或 https 链接，不包含登录信息')
         return self
 
 
@@ -547,7 +554,7 @@ def list_resources(
                 (SkillResource.title.like(kw)) | (SkillResource.url.like(kw))
             )
         total = q.count()
-        rows = q.order_by(SkillResource.skill_name, SkillResource.sort_order).offset((page - 1) * size).limit(size).all()
+        rows = q.order_by(SkillResource.skill_name, SkillResource.sort_order, SkillResource.id).offset((page - 1) * size).limit(size).all()
         return {
             'success': True,
             'data': {
@@ -556,8 +563,8 @@ def list_resources(
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询资源列表失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询资源列表失败，请稍后重试')
     finally:
         session.close()
 
@@ -573,8 +580,8 @@ def list_resource_skills():
             'data': [r[0] for r in rows],
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询技能列表失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '查询技能列表失败，请稍后重试')
     finally:
         session.close()
 
@@ -599,9 +606,9 @@ def create_resource(req: ResourceCreateReq):
             'data': _resource_to_dict(r),
             'message': f'资源「{r.title}」创建成功',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('CREATE_ERROR', f'创建资源失败: {e}')
+        return _err('CREATE_ERROR', '创建资源失败，请稍后重试')
     finally:
         session.close()
 
@@ -627,9 +634,9 @@ def update_resource(res_id: int, req: ResourceCreateReq):
             'data': _resource_to_dict(r),
             'message': f'资源「{r.title}」更新成功',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('UPDATE_ERROR', f'更新资源失败: {e}')
+        return _err('UPDATE_ERROR', '更新资源失败，请稍后重试')
     finally:
         session.close()
 
@@ -646,9 +653,9 @@ def delete_resource(res_id: int):
         session.delete(r); session.commit()
         _invalidate_resource_cache()
         return {'success': True, 'data': {'id': res_id}, 'message': f'资源「{title}」已删除'}
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('DELETE_ERROR', f'删除资源失败: {e}')
+        return _err('DELETE_ERROR', '删除资源失败，请稍后重试')
     finally:
         session.close()
 
@@ -679,9 +686,9 @@ def batch_import_resources(items: list[ResourceCreateReq]):
             'data': {'count': created},
             'message': f'成功导入 {created} 条资源',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('BATCH_ERROR', f'批量导入失败: {e}')
+        return _err('BATCH_ERROR', '批量导入失败，请稍后重试')
     finally:
         session.close()
 
@@ -752,8 +759,8 @@ def get_llm_config():
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'读取模型配置失败: {e}')
+    except Exception:
+        return _err('INTERNAL_ERROR', '读取模型配置失败，请稍后重试')
     finally:
         session.close()
 
@@ -787,9 +794,9 @@ def save_llm_config(req: LlmConfigReq):
             'success': True,
             'message': '模型配置已保存（约 30 秒内全站生效）',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('SAVE_ERROR', f'保存模型配置失败: {e}')
+        return _err('SAVE_ERROR', '保存模型配置失败，请稍后重试')
     finally:
         session.close()
 
@@ -806,5 +813,5 @@ def test_llm_config(req: LlmTestReq):
         if result.get('success'):
             return {'success': True, 'data': result, 'message': '连接测试成功'}
         return _err('TEST_FAILED', result.get('message', '连接失败'), {'detail': result})
-    except Exception as e:
-        return _err('TEST_ERROR', f'测试连接异常: {e}')
+    except Exception:
+        return _err('TEST_ERROR', '测试连接异常，请稍后重试')

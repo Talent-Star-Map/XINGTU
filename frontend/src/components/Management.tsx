@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
-import ActionDialog from '../../components/ActionDialog'
-import './hiring.css'
+import ActionDialog from './ActionDialog'
+import './management.css'
 
 export function Panel({title, onClose, children, busy, wide}: {
   title: string; onClose: () => void; children: ReactNode; busy?: boolean; wide?: boolean

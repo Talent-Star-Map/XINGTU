@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, Edit3, X, Trash2, Users } from 'lucide-react'
-import { errorText, hiringApi, useHiringList, useUnsavedChanges } from './hiring'
-import { LoadIssue, Pager, Panel } from './HiringControls'
+import { errorText, hiringApi, useHiringList, useUnsavedChanges } from '../../lib/management'
+import { LoadIssue, Pager, Panel } from '../../components/Management'
 import { EPNav } from '../../lib/NavContext'
 
 // 岗位类型 — 字段来自后端 /api/enterprise/jobs

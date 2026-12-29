@@ -19,7 +19,7 @@ export default function ActionDialog({ label, children, className = '', onClose,
   }, [])
 
   return <dialog ref={ref} className={`xt-dialog ${className}`} aria-label={label}
-    onCancel={e => { e.preventDefault(); if (dismissible) onClose() }}
+    onCancel={e => { e.stopPropagation(); e.preventDefault(); if (dismissible) onClose() }}
     onPointerDown={e => { outside.current = e.target === e.currentTarget }}
     onPointerCancel={() => { outside.current = false }}
     onClick={e => {

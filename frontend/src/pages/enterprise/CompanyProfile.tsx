@@ -3,8 +3,8 @@ import { Edit3, ExternalLink, ShieldCheck, ShieldOff } from 'lucide-react'
 import { EPNav } from '../../lib/NavContext'
 import { profileRequest, website } from '../../lib/profile'
 import ProfilePhoto from '../../components/ProfilePhoto'
-import { Panel, LoadIssue } from './HiringControls'
-import { errorText, hiringApi, useHiringList, useUnsavedChanges } from './hiring'
+import { Panel, LoadIssue } from '../../components/Management'
+import { errorText, hiringApi, useHiringList, useUnsavedChanges } from '../../lib/management'
 
 const industries = ['人工智能','互联网/电商','企业服务/SaaS','金融科技','教育培训','医疗健康','硬件/芯片','游戏','汽车/出行','其他']
 const sizes = ['少于15人','15-50人','50-150人','150-500人','500-2000人','2000人以上']

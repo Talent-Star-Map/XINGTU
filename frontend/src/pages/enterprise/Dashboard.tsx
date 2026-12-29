@@ -1,5 +1,5 @@
-import { useHiringList } from './hiring'
-import { LoadIssue } from './HiringControls'
+import { useHiringList } from '../../lib/management'
+import { LoadIssue } from '../../components/Management'
 import { ArrowRight, Loader2, Briefcase, Users, TrendingUp, MessageSquare, BarChart3, Rocket, Search } from 'lucide-react'
 import { EPNav } from '../../lib/NavContext'
 

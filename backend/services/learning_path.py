@@ -5,13 +5,25 @@
 """
 
 from database import get_session, SkillResource
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 import time
 
 # ── 简单内存缓存（TTL 5 分钟）──
 _cache: dict[str, list[dict]] = {}
 _cache_ts: float = 0
 _CACHE_TTL = 300  # 秒
+
+
+def public_resource_link(value: str) -> bool:
+    """Reject relative, credential-bearing and non-web links, including older rows."""
+    if not value or '\\' in value or any(c.isspace() or ord(c) < 32 for c in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        return (parsed.scheme in ('http', 'https') and bool(parsed.hostname)
+                and parsed.username is None and parsed.port != 0)
+    except ValueError:
+        return False
 
 
 def _fetch_all_resources() -> dict[str, list[dict]]:
@@ -24,10 +36,12 @@ def _fetch_all_resources() -> dict[str, list[dict]]:
     session = get_session()
     try:
         rows = session.query(SkillResource).order_by(
-            SkillResource.skill_name, SkillResource.sort_order
+            SkillResource.skill_name, SkillResource.sort_order, SkillResource.id
         ).all()
         result: dict[str, list[dict]] = {}
         for r in rows:
+            if not public_resource_link(r.url):
+                continue
             result.setdefault(r.skill_name, []).append({
                 "name": r.title,
                 "url": r.url,

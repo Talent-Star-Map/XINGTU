@@ -3,8 +3,8 @@ import { Check, ChevronDown, Mail, RefreshCw, Search, X } from 'lucide-react'
 import ChatDialog from '../../components/ChatDialog'
 import CompareStudio, { type CompareCandidate } from '../../components/enterprise/CompareStudio'
 import { EPNav } from '../../lib/NavContext'
-import { errorText, hiringApi, useHiringList } from './hiring'
-import { LoadIssue, Pager, Panel } from './HiringControls'
+import { errorText, hiringApi, useHiringList } from '../../lib/management'
+import { LoadIssue, Pager, Panel } from '../../components/Management'
 
 type Job = {id: number; title: string; count: number; configured: boolean}
 interface Candidate extends CompareCandidate {
