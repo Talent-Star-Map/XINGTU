@@ -22,7 +22,10 @@ export default function CompanionGeneralChat({ active, authenticated }: { active
   useEffect(() => {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight
   }, [messages, sending, active])
-  useEffect(() => { if (active && authenticated) input.current?.focus() }, [active, authenticated])
+  useEffect(() => {
+    if (active && authenticated && !document.activeElement?.matches('[role=tab]') &&
+      matchMedia('(pointer:fine)').matches) input.current?.focus({ preventScroll: true })
+  }, [active, authenticated])
 
   const send = async (text: string, retryId?: number) => {
     text = text.trim()

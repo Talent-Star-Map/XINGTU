@@ -80,14 +80,17 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   const [bubble, setBubble] = useState('')
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [pageVisible, setPageVisible] = useState(!document.hidden)
-  const drag = useRef<{ pointer: number; x: number; y: number; origin: Point; moved: boolean } | null>(null)
+  const drag = useRef<{ pointer: number; x: number; y: number; origin: Point; last: Point } | null>(null)
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const root = useRef<HTMLDivElement>(null)
+  const dock = useRef<HTMLButtonElement>(null)
+  const moved = useRef(false)
+  const focusTab = useRef(false)
   const size = PET_SIZES[preferences.size]
   const effectiveSize = docked ? 36 : preferences.collapsed ? 52 : size
   const [view, setView] = useState(petViewport)
   const panelBase = Math.max(1, Math.min(360, view.width - 24))
-  const panelScale = docked || panelBase < 360 ? 1 : Math.min(PET_PANEL_SCALES[preferences.size], (view.width - 24) / panelBase)
+  const panelScale = docked || panelBase < 360 ? 1 : Math.max(1, Math.min(PET_PANEL_SCALES[preferences.size], (view.width - 24) / panelBase))
   const enabled = (inHeader || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
   const chatActive = enabled && open && (docked || !preferences.collapsed) && panelMode === 'chat'
   const [chatVisited, setChatVisited] = useState(false)
@@ -115,8 +118,8 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     setQueued(state.queued !== null)
   }, [])
   const travel = useCallback((delta: number) => {
-    if (!docked && animated && !dragging) setPosition(p => clampToViewport({ x: p.x + delta, y: p.y }, size))
-  }, [size, docked, animated, dragging])
+    if (!docked && animated && !drag.current) setPosition(p => clampPetPosition({ x: p.x + delta, y: p.y }, view.width, view.height, size))
+  }, [size, docked, animated, view])
 
   useEffect(() => () => { clearTimeout(bubbleTimer.current) }, [])
 
@@ -169,19 +172,39 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     return () => { document.removeEventListener('visibilitychange', visibility); media.removeEventListener('change', motion) }
   }, [])
 
+  const closePanel = useCallback(() => {
+    setOpen(false)
+    const trigger = dock.current || root.current?.querySelector<HTMLButtonElement>('.xiaogui-character')
+    trigger?.focus({ preventScroll: true })
+  }, [])
+
   useEffect(() => {
     if (!open) return
-    const outside = (event: globalThis.PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); root.current?.querySelector<HTMLButtonElement>('.xiaogui-character, .xiaogui-dock')?.focus() } }
+    const outside = (event: Event) => {
+      const target = event.target as Node
+      if (!root.current?.contains(target) && !dock.current?.contains(target)) setOpen(false)
+    }
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) closePanel()
+    }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [open])
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open, closePanel])
 
   useLayoutEffect(() => {
     if (!open) return
     const panel = root.current?.querySelector<HTMLElement>('#xiaogui-panel-content')
     if (!panel) return
+    if (focusTab.current) {
+      panel.querySelector<HTMLButtonElement>('[role=tab][aria-selected=true]')?.focus({ preventScroll: true })
+      focusTab.current = false
+    }
     const measure = () => setPanelHeight(panel.getBoundingClientRect().height / petViewport().scale)
     measure()
     const observer = new ResizeObserver(measure)
@@ -197,34 +220,60 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     return () => clearTimeout(timer)
   }, [docked, motion.ready, preferences.wander, preferences.collapsed, animated, dragging, open, action, queued, enabled, perform])
 
+  useLayoutEffect(() => {
+    if (docked || !enabled) {
+      drag.current = null
+      setDragging(false)
+    }
+    if ((!dragging || docked || !enabled) && root.current) root.current.style.translate = ''
+  }, [dragging, docked, enabled, position])
+
   const pointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || !event.isPrimary || drag.current) return
+    moved.current = false
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, origin: position, moved: false }
+    drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, origin: position, last: position }
   }
   const pointerMove = (event: PointerEvent<HTMLButtonElement>) => {
     const start = drag.current
-    if (!start || start.pointer !== event.pointerId) return
-    const scale = petViewport().scale
-    const dx = (event.clientX - start.x) / scale, dy = (event.clientY - start.y) / scale
-    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) start.moved = true
-    if (!start.moved) return
-    setDragging(true)
-    setOpen(false)
-    setBubble('')
-    setPosition(clampToViewport({ x: start.origin.x + dx, y: start.origin.y + dy }, effectiveSize))
+    if (!start || start.pointer !== event.pointerId || !root.current) return
+    if (!moved.current) {
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 5) return
+      moved.current = true
+      setDragging(true)
+      setOpen(false)
+      setBubble('')
+    }
+    const dx = (event.clientX - start.x) / view.scale, dy = (event.clientY - start.y) / view.scale
+    const next = clampPetPosition({ x: start.origin.x + dx, y: start.origin.y + dy }, view.width, view.height, effectiveSize)
+    start.last = next
+    // During capture the panel is closed. Only composite the moving pet;
+    // commit its fixed position once, after the pointer is released.
+    root.current.style.translate = `${next.x - position.x}px ${next.y - position.y}px`
   }
   const pointerUp = (event: PointerEvent<HTMLButtonElement>) => {
-    if (drag.current?.pointer !== event.pointerId) return
-    // Keep the drag flag until the synthetic click has been handled.
-    setDragging(false)
+    const start = drag.current
+    if (start?.pointer !== event.pointerId) return
+    drag.current = null
+    if (moved.current) {
+      setPosition(start.last)
+      setDragging(false)
+    }
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
-  const toggle = () => {
-    if (drag.current?.moved) { drag.current = null; return }
-    drag.current = null
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (event.detail > 0 && moved.current) { moved.current = false; return }
     if (preferences.collapsed) { setPreferences(p => ({ ...p, collapsed: false })); speak('小星回来啦！'); return }
+    focusTab.current = event.detail === 0 && !open
     setOpen(v => !v)
+  }
+  const switchTab = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const chat = event.key === 'Home' || (event.key !== 'End' && panelMode === 'actions')
+    setPanelMode(chat ? 'chat' : 'actions')
+    const id = chat ? '#xiaogui-chat-tab' : '#xiaogui-actions-tab'
+    event.currentTarget.querySelector<HTMLButtonElement>(id)?.focus({ preventScroll: true })
   }
   const keyboardMove = (event: KeyboardEvent<HTMLButtonElement>) => {
     const offsets: Record<string, Point> = { ArrowLeft: { x: -20, y: 0 }, ArrowRight: { x: 20, y: 0 }, ArrowUp: { x: 0, y: -20 }, ArrowDown: { x: 0, y: 20 } }
@@ -238,7 +287,7 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     if (!docked) setOpen(false)
   }
 
-  if (!enabled) return null
+  if (!enabled && !chatVisited) return null
   const panelWidth = panelBase * panelScale
   const panelLeft = Math.max(12, Math.min(position.x + effectiveSize / 2 - panelWidth / 2, view.width - panelWidth - 12)) - position.x
   const actualPanelHeight = Math.min(panelHeight, view.height - 24)
@@ -255,21 +304,20 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     panelX = Math.max(12, view.width - panelWidth - 12)
     panelTop = fitTop(74)
   }
-  const pet = <div ref={root} className={`xiaogui-pet${docked ? ' is-docked' : ''}${dragging ? ' is-dragging' : ''}${animated ? '' : ' is-paused'}`} style={docked ? undefined : { left: position.x, top: position.y, width: effectiveSize, height: effectiveSize, '--pet-size': `${size}px` } as CSSProperties}>
+  const pet = <div ref={root} hidden={!enabled} className={`xiaogui-pet${docked ? ' is-panel-host' : ''}${dragging ? ' is-dragging' : ''}${animated ? '' : ' is-paused'}`} style={docked ? undefined : { left: position.x, top: position.y, width: effectiveSize, height: effectiveSize, '--pet-size': `${size}px` } as CSSProperties}>
     <div className="xiaogui-live" role="status" aria-live="polite">{bubble}</div>
-    {docked && <button className="xiaogui-dock" aria-controls={open ? 'xiaogui-panel-content' : undefined} aria-label="小星互动" aria-expanded={open} onClick={() => setOpen(v => !v)}><PetPortrait /></button>}
     {!docked && bubble && !open && !preferences.collapsed && <div className={`xiaogui-bubble ${position.y < 100 ? 'below' : ''}`} aria-hidden="true" style={{ left: panelLeft, width: panelWidth }}>{bubble}</div>}
     <section id="xiaogui-panel-content" hidden={!open || (!docked && preferences.collapsed)} data-short={view.height < 480 || undefined} className={`xiaogui-panel${panelMode === 'chat' ? ' xiaogui-panel--chat' : ''}`} aria-label="小星互动面板" style={{ position: 'fixed', left: panelX, top: panelTop + view.top, width: panelBase, maxHeight: (view.height - 24) / panelScale, transform: `scale(${panelScale})`, transformOrigin: 'top left' }}>
-      <header><span className="xiaogui-avatar"><PetPortrait /></span><div><strong>小星</strong><span>{queued ? '等这个动作做完就来' : PET_LABELS[action]} · 你的星图伙伴</span></div><button aria-label="关闭互动面板" onClick={() => setOpen(false)}><X size={16} /></button></header>
-      <div className="xiaogui-tabs" role="tablist" aria-label="小星功能">
-        <button id="xiaogui-chat-tab" role="tab" aria-selected={panelMode === 'chat'} aria-controls="xiaogui-chat-content" onClick={() => setPanelMode('chat')}>和小星聊天</button>
-        <button id="xiaogui-actions-tab" role="tab" aria-selected={panelMode === 'actions'} aria-controls="xiaogui-actions-content" onClick={() => setPanelMode('actions')}>日常互动</button>
+      <header><span className="xiaogui-avatar"><PetPortrait /></span><div><strong>小星</strong><span>{queued ? '等这个动作做完就来' : PET_LABELS[action]} · 你的星图伙伴</span></div><button aria-label="关闭互动面板" onClick={closePanel}><X size={16} /></button></header>
+      <div className="xiaogui-tabs" role="tablist" aria-label="小星功能" onKeyDown={switchTab}>
+        <button id="xiaogui-chat-tab" role="tab" tabIndex={panelMode === 'chat' ? 0 : -1} aria-selected={panelMode === 'chat'} aria-controls="xiaogui-chat-content" onClick={() => setPanelMode('chat')}>和小星聊天</button>
+        <button id="xiaogui-actions-tab" role="tab" tabIndex={panelMode === 'actions' ? 0 : -1} aria-selected={panelMode === 'actions'} aria-controls="xiaogui-actions-content" onClick={() => setPanelMode('actions')}>日常互动</button>
       </div>
       <div id="xiaogui-chat-content" role="tabpanel" aria-labelledby="xiaogui-chat-tab" hidden={panelMode !== 'chat'}>
         {(chatActive || chatVisited) && <PageBoundary workspace><CompanionChat active={chatActive} signedIn={inHeader} /></PageBoundary>}
       </div>
       <div id="xiaogui-actions-content" role="tabpanel" aria-labelledby="xiaogui-actions-tab" hidden={panelMode !== 'actions'}>
-      {docked && open && <div className="xiaogui-sample"><PetMotionSurface key={retry} command={command} paused={!animated} onState={motionState} onTravel={travel} onAvailability={setMotion} /></div>}
+      {docked && enabled && open && panelMode === 'actions' && <div className="xiaogui-sample"><PetMotionSurface key={retry} command={command} paused={!animated} onState={motionState} onTravel={travel} onAvailability={setMotion} /></div>}
       <div className="xiaogui-actions">
         {ACTIONS.map(item => <button key={item.action} disabled={paused || !motion.ready} onClick={() => doAction(item.action, item.message)} aria-pressed={action === item.action}><item.icon size={19} /><span>{item.label}</span></button>)}
       </div>
@@ -286,9 +334,18 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
       <p>拖动换位置，也可聚焦后按方向键移动</p></>}
       </div>
     </section>
-    {!docked && <button className={`xiaogui-character${preferences.collapsed ? ' is-collapsed' : ''}`} aria-label={preferences.collapsed ? '展开小星桌宠' : `小星：${PET_LABELS[action]}，点击互动，拖动可移动`} aria-expanded={open} aria-controls={open ? 'xiaogui-panel-content' : undefined} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={() => { drag.current = null; setDragging(false) }} onLostPointerCapture={() => setDragging(false)} onClick={toggle} onKeyDown={keyboardMove}>
+    {!docked && enabled && <button className={`xiaogui-character${preferences.collapsed ? ' is-collapsed' : ''}`} aria-label={preferences.collapsed ? '展开小星桌宠' : `小星：${PET_LABELS[action]}，点击互动，拖动可移动`} aria-expanded={open} aria-controls={open ? 'xiaogui-panel-content' : undefined} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onLostPointerCapture={pointerUp} onClick={toggle} onKeyDown={keyboardMove}>
       {preferences.collapsed ? <><PetPortrait /><span>小星</span></> : <PetMotionSurface key={retry} command={command} paused={!animated || dragging} onState={motionState} onTravel={travel} onAvailability={setMotion} />}
     </button>}
   </div>
-  return docked ? pet : createPortal(pet, document.body)
+  return <>
+    {docked && enabled && <div className="xiaogui-pet is-docked">
+      <button ref={dock} className="xiaogui-dock" aria-controls={open ? 'xiaogui-panel-content' : undefined}
+        aria-label="小星互动" aria-expanded={open} onClick={event => {
+          focusTab.current = event.detail === 0 && !open
+          setOpen(value => !value)
+        }}><PetPortrait /></button>
+    </div>}
+    {createPortal(pet, document.body)}
+  </>
 }

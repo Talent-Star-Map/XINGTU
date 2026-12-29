@@ -24,8 +24,20 @@ export default function PetMotionSurface(props: PetMotionProps) {
   const latest = useRef(props)
   latest.current = props
   const [portrait, setPortrait] = useState(true)
+  const [started, startMotion] = useState(() => !props.paused && !document.hidden)
+
+  // A session that starts in quiet mode needs only the still portrait.
+  // Later pauses keep the current frame and the pending action.
+  useEffect(() => {
+    if (started || props.paused) return
+    const begin = () => { if (!document.hidden) startMotion(true) }
+    begin()
+    document.addEventListener('visibilitychange', begin)
+    return () => document.removeEventListener('visibilitychange', begin)
+  }, [started, props.paused])
 
   useEffect(() => {
+    if (!started) return
     const controller = new AbortController()
     let deck: PetVideoDeck | null = null
     let current: PetMotionMachine | null = null
@@ -73,7 +85,7 @@ export default function PetMotionSurface(props: PetMotionProps) {
           lastTravel = next
           if (delta) latest.current.onTravel?.(delta)
         },
-      }, 1, 'progressive')
+      }, 1, 'progressive', pack.motion.clips[pack.motion.actions.idle[0]].src)
       machine.current = current
       pause()
       current.start()
@@ -91,7 +103,7 @@ export default function PetMotionSurface(props: PetMotionProps) {
       deck?.dispose()
       machine.current = null
     }
-  }, [])
+  }, [started])
 
   useEffect(() => { machine.current?.request(props.command.action) }, [props.command.action, props.command.sequence])
   useEffect(() => { machine.current?.setPaused(!!props.paused || document.hidden) }, [props.paused])

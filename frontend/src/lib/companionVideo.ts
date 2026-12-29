@@ -22,12 +22,15 @@ export class PetVideoDeck {
   private base: URL
   private rateMultiplier: number
   private delivery: 'buffered' | 'progressive'
+  private readonly repeatSource?: string
+  private repeatURL: string | null = null
 
-  constructor(container: HTMLElement, base: string | URL, callbacks: VideoDeckCallbacks, rateMultiplier = 1, delivery: 'buffered' | 'progressive' = 'buffered') {
+  constructor(container: HTMLElement, base: string | URL, callbacks: VideoDeckCallbacks, rateMultiplier = 1, delivery: 'buffered' | 'progressive' = 'buffered', repeatSource?: string) {
     this.callbacks = callbacks
     this.base = new URL(base)
     this.rateMultiplier = rateMultiplier
     this.delivery = delivery
+    this.repeatSource = repeatSource
     this.videos = [document.createElement('video'), document.createElement('video')]
     if (getComputedStyle(container).position === 'static') container.style.position = 'relative'
     for (const video of this.videos) {
@@ -57,7 +60,12 @@ export class PetVideoDeck {
     try {
       const url = new URL(clip.src, this.base)
       if (url.protocol !== this.base.protocol || url.host !== this.base.host || url.username || url.password) throw new Error('动作素材必须来自桌宠自己的素材目录')
-      if (this.delivery === 'progressive') {
+      // The web idle schedule alternates two players every second. Keep only
+      // this short base clip, never a playlist of large user-triggered actions.
+      const repeat = clip.src === this.repeatSource
+      if (repeat && this.repeatURL) {
+        video.src = this.repeatURL
+      } else if (!repeat && this.delivery === 'progressive') {
         // The website starts from decoded media while HTTP range loading continues.
         video.src = url.href
       } else {
@@ -65,8 +73,10 @@ export class PetVideoDeck {
         if (!response.ok) throw new Error(`动作素材请求失败：${response.status}`)
         const blob = await response.blob()
         if (!current()) return
-        this.urls[index] = URL.createObjectURL(blob)
-        video.src = this.urls[index]!
+        const objectURL = URL.createObjectURL(blob)
+        if (repeat) this.repeatURL = objectURL
+        else this.urls[index] = objectURL
+        video.src = objectURL
       }
       await this.firstFrame(video, request.controller.signal)
       if (!current()) return
@@ -131,6 +141,8 @@ export class PetVideoDeck {
       video.remove()
       if (this.urls[index]) URL.revokeObjectURL(this.urls[index]!)
     })
+    if (this.repeatURL) URL.revokeObjectURL(this.repeatURL)
+    this.repeatURL = null
   }
 
   private isActive(index: number, token: number): boolean { return !this.disposed && this.active === index && this.token === token }

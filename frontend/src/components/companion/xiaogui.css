@@ -81,7 +81,7 @@
 .xiaogui-chat-message.failed { background: #f7ecf0; color: #86596b; }
 .xiaogui-chat-message button { border: 0; background: transparent; color: inherit; display: flex; align-items: center; gap: 4px; padding: 4px 0 0; font-size: 12px; }
 .xiaogui-chat-thinking { font-size: 13px; padding: 4px 10px; color: var(--pet-muted); }
-.xiaogui-chat-form { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid #eee6f5; padding-top: 12px; flex-shrink: 0; }
+.xiaogui-chat-form { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--pet-border); padding-top: 12px; flex-shrink: 0; }
 .xiaogui-chat-form textarea { background: var(--pet-surface); border: 1px solid var(--pet-border); border-radius: 12px; color: var(--pet-ink); font: inherit; font-size: 16px; line-height: 1.5; padding: 9px 11px; width: 100%; min-width: 0; resize: none; }
 .xiaogui-chat-form textarea:focus { outline: 2px solid #c6b0e0; outline-offset: 1px; }
 .xiaogui-chat-form textarea::placeholder { color: var(--pet-muted); }
@@ -116,6 +116,7 @@
 .companion-gallery-grid .xiaogui-sprite { height: auto; aspect-ratio: 1; margin-bottom: 12px; }
 @media (max-width: 640px) { .companion-room-hero { grid-template-columns: 1fr; padding: 32px 24px 24px; gap: 24px; } .companion-stage { width: min(100%, 340px); margin: 0 auto; } .companion-gallery-grid { grid-template-columns: repeat(2, 1fr); } .companion-room-gallery { padding: 24px 24px 80px; } }
 
+.xiaogui-pet.is-panel-host {width:0;height:0;top:0;left:0;}
 .xiaogui-pet.is-docked {position:static;width:2.5rem;height:2.5rem;display:grid;place-items:center;}
 .xt-shell > header .xiaogui-pet.is-docked .xiaogui-dock {padding:.12rem;display:grid;place-items:center;border-radius:50%;width:100%;height:100%;}
 .xiaogui-dock .xiaogui-portrait {width:2.05rem;height:2.05rem;}
