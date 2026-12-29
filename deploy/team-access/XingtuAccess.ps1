@@ -36,12 +36,18 @@ function Write-State($state, $sshPid = 0) {
     [IO.File]::WriteAllText($temporary,$json,(New-Object Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $temporary -Destination $StatusFile -Force
 }
-function Port-Open([int]$port) {
-    $tcp = New-Object System.Net.Sockets.TcpClient
-    try {
-        $task = $tcp.ConnectAsync('127.0.0.1', $port)
-        return ($task.Wait(500) -and $tcp.Connected)
-    } catch { return $false } finally { $tcp.Dispose() }
+# Inspect listeners without completing a TCP handshake on a database port.
+# Ready separately checks the real HTTP service before returning to the caller.
+function Get-XingtuBoundPort([int[]]$Ports) {
+    $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    $bound = [Collections.Generic.HashSet[int]]::new()
+    foreach ($endpoint in $network.GetActiveTcpListeners()) {
+        if ($endpoint.Address.Equals([Net.IPAddress]::Loopback) -or
+            $endpoint.Address.Equals([Net.IPAddress]::Any)) {
+            [void]$bound.Add($endpoint.Port)
+        }
+    }
+    foreach ($port in $Ports) { if ($bound.Contains($port)) { $port } }
 }
 function Ready {
     if (-not (Test-Path -LiteralPath $StatusFile)) { return $false }
@@ -154,16 +160,23 @@ switch ($Action) {
             try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
             if (-not $owned) { return }
             $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+            [int[]]$ports = @($cfg.forwards.PSObject.Properties | ForEach-Object { [int]$_.Name })
+            if (-not $ports.Count) { throw 'Missing local forward definitions.' }
             while (-not (Test-Path -LiteralPath $StopFile)) {
-                $busy = @($cfg.forwards.PSObject.Properties | Where-Object { Port-Open ([int]$_.Name) })
+                $busy = @(Get-XingtuBoundPort $ports)
                 if ($busy.Count -gt 0) { Write-State 'port-conflict'; return }
                 Write-State 'connecting'
                 $err = Join-Path $StateRoot 'ssh-error.log'
                 $child = Start-Process -FilePath $Ssh -ArgumentList ('-F '+(Quote-Arg $SshConfig)+' -N xingtu-data') -WindowStyle Hidden -RedirectStandardError $err -PassThru
+                $connected = $false
                 while (-not $child.WaitForExit(1000)) {
                     if (Test-Path -LiteralPath $StopFile) { $child.Kill(); $child.WaitForExit(); break }
-                    $allOpen = @($cfg.forwards.PSObject.Properties | Where-Object { -not (Port-Open ([int]$_.Name)) }).Count -eq 0
-                    if ($allOpen) { Write-State 'connected' $child.Id }
+                    $allOpen = @(Get-XingtuBoundPort $ports).Count -eq $ports.Count
+                    if ($allOpen -ne $connected) {
+                        $connected = $allOpen
+                        if ($connected) { Write-State 'connected' $child.Id }
+                        else { Write-State 'connecting' $child.Id }
+                    }
                 }
                 if (-not (Test-Path -LiteralPath $StopFile)) {
                     Write-State 'reconnecting'

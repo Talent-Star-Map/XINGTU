@@ -59,6 +59,10 @@ sudo python3 /usr/local/sbin/xingtu-team-access.py revoke <设备名>
 
 私钥、连接密码、日志、状态均在 `%USERPROFILE%\.xingtu-access`，不放仓库。服务器指纹固定在 `server-public.json`；主机重装换钥必须由管理员核验后更新，不能关闭指纹校验绕过。状态诊断运行 `-Action Status`，详细 SSH 错误见该目录 `ssh-error.log`。
 
+后台进程通过系统的监听端口列表判断转发是否就绪。状态文件中的时间记录最近一次状态变化。`Connect` 与 `Status` 另行通过隧道请求星图健康接口。检查过程不主动连接数据库端口，数据库的实际可用性由对应业务请求验证。可以用 `.\Test-ForwardListeners.ps1` 在六个临时回环端口上复核，测试不启动 SSH，也不读取个人配置。
+
+已安装的客户端独立于仓库。升级时应先结束使用隧道的开发会话，停止本机旧 Worker，备份并更新本机目录中的 `XingtuAccess.ps1`，然后重新连接。保留该目录的权限、密钥和设备登记信息。
+
 验证：Linux 上 `python3 deploy/team-access/test_access.py` 检查恶意输入拒绝；真实验收还需六端口只读访问、错误目标/会话/远端转发拒绝、重复启动、端口冲突、停止和自动重连。协议连通不代表已测试所有 GUI 客户端。公网网页发布仍受业务权限整改与外部凭据轮换约束。
 
 依据：[OpenSSH 转发与权限设置](https://man.openbsd.org/sshd_config)、[Microsoft SSH 密钥管理](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)。
