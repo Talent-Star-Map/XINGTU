@@ -3,18 +3,7 @@ import { useParams } from 'react-router-dom'
 import { PRINT_CSS } from '../components/resume/printCss'
 import { ResumePreview } from '../components/resume/ResumePreview'
 
-/**
- * 公开打印路由 — /print/:token
- *
- * Playwright 加载这个路由来渲染 PDF/HTML。
- * - 无登录壳(不渲染 RoleSelect/Login/Shell)
- * - A4 锁定 + 打印 CSS(覆盖 ResumePreview 的 shadow/scale)
- * - 调公开端点 GET /api/resume-center/print/{token} 拿简历数据
- *
- * 注意:token 是 print_token(单次消费、5 分钟过期),不是用户 JWT —
- * 这条路由无登录可用,服务端用 token 验证打印权限。
- */
-
+// 后端驱动的浏览器拦截这一页的数据请求，打印时不重新读取正在编辑的简历。
 export default function ResumePrint() {
   const { token } = useParams<{ token: string }>()
   // Strict Mode may run the effect twice. Share just this page's single-use request.

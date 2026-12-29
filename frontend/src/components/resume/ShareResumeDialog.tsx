@@ -13,12 +13,13 @@ interface ShareInfo {
 interface Props {
   resumeId: number
   resumeTitle: string
+  revision?: string
   onClose: () => void
 }
 
 const days = [7, 30, 0]
 
-export default function ShareResumeDialog({ resumeId, resumeTitle, onClose }: Props) {
+export default function ShareResumeDialog({ resumeId, resumeTitle, revision, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const linkField = useRef<HTMLInputElement>(null)
   const [info, setInfo] = useState<ShareInfo>()
@@ -66,10 +67,14 @@ export default function ShareResumeDialog({ resumeId, resumeTitle, onClose }: Pr
         method, signal: request.signal,
         ...(method === 'POST' ? {
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ expire_days: expireDays }),
+          body: JSON.stringify({ expire_days: expireDays, expected_revision: revision }),
         } : {}),
       })
       const d = await r.json()
+      if (r.status === 409) {
+        setMessage('简历已在其他窗口更新，请关闭并重新打开简历，确认后再分享。')
+        return
+      }
       if (!d.success) throw new Error()
       if (method === 'POST') {
         setInfo({ ...d.data, exists: true })

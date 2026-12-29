@@ -92,11 +92,12 @@ export function EditorToolbar({
         <button onClick={onBack} disabled={waiting} title="返回" aria-label="返回简历中心">
           <ArrowLeft size={18} />
         </button>
-        <input value={title} aria-label="简历标题" maxLength={180} onChange={e => onTitleChange(e.target.value)}
+        <input value={title} aria-label="简历标题" aria-invalid={!title.trim()} maxLength={180} onChange={e => onTitleChange(e.target.value)}
           placeholder="简历标题" className="text-sm font-medium bg-transparent" />
         <div className="save-state" data-state={autoSaveState} role="status" aria-live="polite">
           {autoSaveState === 'failed'
-            ? <button onClick={onRetry}>未保存 · 重试</button>
+            ? title.trim() ? <button onClick={onRetry}>未保存 · 重试</button> : <span>请填写标题</span>
+            : autoSaveState === 'conflict' ? <span>版本有变</span>
             : <span key={autoSaveState} className="xt-change">
                 {autoSaveState === 'saving' ? <><Loader2 size={14} className="animate-spin"/>保存中</>
                  : autoSaveState === 'saved' ? <><Check size={15}/>已保存</> : '待保存'}

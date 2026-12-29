@@ -66,6 +66,8 @@ export function EditorPreviewPanel({ resume, zoom, onZoomChange, templates, onTe
           style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}
           title="切换模板"
         >
+          {!templates.some(t => t.template_key === resume.template_key) &&
+            <option value={resume.template_key}>{templateName(resume.template_key)}</option>}
           {templates.map(t => <option key={t.id} value={t.template_key}>{templateName(t.template_key)}</option>)}
         </select>
         <div className="flex items-center gap-1 shrink-0">

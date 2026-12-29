@@ -21,6 +21,7 @@ import asyncio
 import os
 import platform
 from pathlib import Path
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 
 from playwright.async_api import async_playwright, Page
@@ -93,7 +94,7 @@ async def _print_slot(timeout_ms: int):
 
 
 @asynccontextmanager
-async def _print_page(url: str, timeout_ms: int):
+async def _print_page(url: str, timeout_ms: int, snapshot: dict):
     """Keep the renderer, driver and single-use print request in one lifetime."""
     async with _print_slot(timeout_ms), async_playwright() as pw:
         paths = [path for path in _candidate_paths() if path and Path(path).is_file()]
@@ -106,7 +107,22 @@ async def _print_page(url: str, timeout_ms: int):
                     raise RuntimeError('No Chrome/Chromium found') from None
         try:
             page = await browser.new_page(viewport={'width': A4_WIDTH_PX, 'height': A4_HEIGHT_PX},
-                                          device_scale_factor=2, reduced_motion='reduce')
+                                          device_scale_factor=2, reduced_motion='reduce', service_workers='block')
+            origin = urlsplit(url)
+            print_path = '/api/resume-center/print/' + origin.path.rsplit('/', 1)[-1]
+
+            async def local_only(route):
+                target = urlsplit(route.request.url)
+                if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
+                    return await route.abort()
+                if target.path == print_path and route.request.method == 'GET':
+                    return await route.fulfill(json={'success': True, 'data': snapshot},
+                                               headers={'Cache-Control':'no-store'})
+                if target.path.startswith('/api/'):
+                    return await route.abort()
+                await route.continue_()
+
+            await page.route('**/*', local_only)
             page.set_default_timeout(timeout_ms)
             await page.goto(url, wait_until='domcontentloaded')
             await page.wait_for_selector('.resume-export, .resume-load-error')
@@ -123,8 +139,8 @@ async def _print_page(url: str, timeout_ms: int):
             await browser.close()
 
 
-async def render_pdf(url: str, fit_one_page: bool = False, timeout_ms: int = 30_000) -> bytes:
-    async with _print_page(url, timeout_ms) as page:
+async def render_pdf(url: str, *, snapshot: dict, fit_one_page: bool = False, timeout_ms: int = 30_000) -> bytes:
+    async with _print_page(url, timeout_ms, snapshot) as page:
         await page.emulate_media(media='print')
         if fit_one_page:
             await fit_content_to_one_page(page)
@@ -134,9 +150,9 @@ async def render_pdf(url: str, fit_one_page: bool = False, timeout_ms: int = 30_
                               margin={'top': '0', 'right': '0', 'bottom': '0', 'left': '0'})
 
 
-async def render_html(url: str, timeout_ms: int = 30_000) -> bytes:
+async def render_html(url: str, *, snapshot: dict, timeout_ms: int = 30_000) -> bytes:
     """A standalone document, with no application scripts or expired print link."""
-    async with _print_page(url, timeout_ms) as page:
+    async with _print_page(url, timeout_ms, snapshot) as page:
         content = await page.evaluate(r"""() => {
             const doc = document.implementation.createHTMLDocument('个人简历')
             doc.documentElement.lang = document.documentElement.lang || 'zh-CN'

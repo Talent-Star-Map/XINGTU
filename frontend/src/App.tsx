@@ -73,9 +73,7 @@ export default function App() {
       <div className="star-field" />
       <div className="relative z-10 h-full w-full">
         <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>加载中...</div>}>
-          {/* /print/:token — 公开路由,供 Playwright 渲染 PDF/HTML
-              鉴权在服务端通过 print_token(单次消费、5 分钟过期)完成,详见
-              backend/services/print_token.py + backend/routers/resume_center.py */}
+          {/* 排版页只在浏览器本地接收已授权的导出快照。 */}
           <Routes>
             <Route path="/companion" element={<CompanionRoom />} />
             <Route path="/print/:token" element={<ResumePrint />} />

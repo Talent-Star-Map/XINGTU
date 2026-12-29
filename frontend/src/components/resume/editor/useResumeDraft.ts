@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { EditorResume } from './types'
 
-export type SaveState = 'pending' | 'saving' | 'saved' | 'failed'
+export type SaveState = 'pending' | 'saving' | 'saved' | 'failed' | 'conflict'
+export class DraftConflict extends Error {}
 type Change = (previous: EditorResume) => EditorResume
 
 // Snapshots share unchanged sections. Only one PUT may be in flight per editor.
@@ -9,6 +10,7 @@ export function useResumeDraft(initial: EditorResume, onSave: (draft: EditorResu
   const [resume, show] = useState(initial)
   const [state, status] = useState<SaveState>('saved')
   const [actor] = useState(() => localStorage.getItem('xingtu_token'))
+  const conflict = useRef(false)
   const latest = useRef(initial)
   const persisted = useRef(initial)
   const undo = useRef<EditorResume[]>([])
@@ -21,7 +23,7 @@ export function useResumeDraft(initial: EditorResume, onSave: (draft: EditorResu
   const flush = useCallback((): Promise<boolean> => {
     clearTimeout(timer.current)
     // 切换账号也会触发卸载，旧草稿不能借用新账号的凭据发送。
-    if (!actor || actor !== localStorage.getItem('xingtu_token')) return Promise.resolve(false)
+    if (conflict.current || !actor || actor !== localStorage.getItem('xingtu_token')) return Promise.resolve(false)
     if (flight.current) return flight.current
     if (persisted.current === latest.current) return Promise.resolve(true)
     const write = async () => {
@@ -35,8 +37,9 @@ export function useResumeDraft(initial: EditorResume, onSave: (draft: EditorResu
         }
         status('saved')
         return true
-      } catch {
-        status('failed')
+      } catch (error) {
+        conflict.current = error instanceof DraftConflict
+        status(conflict.current ? 'conflict' : 'failed')
         return false
       } finally {
         flight.current = null
@@ -50,7 +53,7 @@ export function useResumeDraft(initial: EditorResume, onSave: (draft: EditorResu
     latest.current = next
     show(next)
     clearTimeout(timer.current)
-    if (flight.current) return
+    if (flight.current || conflict.current) return
     if (next === persisted.current) { status('saved'); return }
     status('pending')
     timer.current = setTimeout(() => { void flush() }, 650)
@@ -89,7 +92,7 @@ export function useResumeDraft(initial: EditorResume, onSave: (draft: EditorResu
   }, [flush])
 
   return {
-    resume, latest, state, edit, flush,
+    resume, latest, state, edit, flush, actor,
     undoCount: undo.current.length, redoCount: redo.current.length,
     undo: () => travel(undo.current, redo.current), redo: () => travel(redo.current, undo.current),
   }

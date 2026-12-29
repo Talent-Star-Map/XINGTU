@@ -9,14 +9,13 @@
     /api/resume-center/share          — 生成分享 token
     /api/resume-center/share/{token}  — 公开分享页数据（免登录）
     /api/resume-center/{id}/export    — 导出简历 (pdf/html/docx/txt/json)
-    /api/resume-center/print/{token}  — Playwright 打印用的公开数据端点
 
 鉴权:
-    resume_id 相关操作需求职者 token（?token= 注入）
-    分享/打印公开接口免登录
+    简历读写与导出需要求职者身份，已授权的分享链接可免登录查看。
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import time
@@ -29,7 +28,8 @@ from urllib.parse import quote
 
 from auth_guard import request_token
 from fastapi import APIRouter, Query, HTTPException, UploadFile, File, Depends
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from database import (
@@ -40,7 +40,6 @@ from sqlalchemy import func
 from services.resume_gen import build_resume_from_profile, optimize_section
 from services.resume_profile import ORIGIN_KEY, collect_profile, profile_preview, public_content
 from services.resume_import import build_sections, build_title
-from services import print_token
 from time_util import fmt as _fmt_time
 
 router = APIRouter(prefix='/api/resume-center', tags=['resume-center'])
@@ -63,20 +62,34 @@ def _err(code: str, message: str):
     return {'success': False, 'error': {'code': code, 'message': message}}
 
 
-def _resume_to_dict(session, r: Resume, *, visible_only=False) -> dict:
-    """简历 ORM → 前端字典（含区块）"""
-    sections = session.query(ResumeSection).filter(ResumeSection.resume_id == r.id).order_by(ResumeSection.sort_order).all()
+def _sections(session, resume_id):
+    return session.query(ResumeSection).filter(ResumeSection.resume_id == resume_id).order_by(
+        ResumeSection.sort_order, ResumeSection.id,
+    )
+
+
+def _revision(title, template, language, sections):
+    # 保存会重建区块，时间戳精度仅到秒。按可编辑内容比较，含隐藏区块，不含自增主键。
+    state = [title, template, language, [
+        [s['section_type'], s['title'], s['sort_order'], int(s['visible']), s['content']]
+        for s in sections
+    ]]
+    return hashlib.sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _resume_to_dict(session, r: Resume, *, visible_only=False, rows=None) -> dict:
+    sections = _sections(session, r.id).all() if rows is None else rows
     # updated_at 优先(SQLAlchemy onupdate=func.now() 自动维护),缺失/为空时回退 created_at,
     # 给前端的默认名派生做"最近一次填写保存日期"依据(2026-09-05 简历工作台重命名功能)
     ts = r.updated_at or r.created_at
-    return {
+    data = {
         'id': r.id,
         'title': r.title,
         'template_key': r.template_key,
         'language': r.language,
         # 库里 created_at 是 UTC（MySQL 服务器时区），必须转北京时间再给前端
         'created_at': _fmt_time(r.created_at),
-        'updated_at': _fmt_time(ts),
+        'updated_at': _fmt_time(ts, '%Y-%m-%d %H:%M:%S'),
         'sections': [{
             'id': s.id,
             'section_type': s.section_type,
@@ -86,6 +99,9 @@ def _resume_to_dict(session, r: Resume, *, visible_only=False) -> dict:
             'visible': s.visible,
         } for s in sections if not visible_only or s.visible],
     }
+    if not visible_only:
+        data['revision'] = _revision(r.title, r.template_key, r.language, data['sections'])
+    return data
 
 
 def _commit_resume(session, resume: Resume) -> dict:
@@ -230,7 +246,7 @@ def resume_optimize(req: OptimizeReq, token: str = Depends(request_token)):
 # ════════════════════════════════════════════════════════════════════
 @router.get('/list')
 def resume_list(brief: int = Query(0, description='1=只返回 id/标题/时间，不带区块明细'),
-                token: str = Depends(request_token)):
+                token: str = Depends(request_token), cards: bool = False):
     """我的简历列表
 
     brief=1 给「只想拿最新一份 id / 显示份数」的调用方（如个人主页）用：
@@ -240,20 +256,35 @@ def resume_list(brief: int = Query(0, description='1=只返回 id/标题/时间�
     session = get_session()
     try:
         rows = session.query(Resume).filter(Resume.user_id == user_id).order_by(Resume.id.desc()).all()
-        if brief:
+        if brief or cards:
+            titles = {}
+            if cards and rows:
+                # 仅提取用于展示和查找的岗位，列表不下载照片、联系方式和其他区块。
+                info = session.query(ResumeSection.resume_id, ResumeSection.content['jobTitle'].as_string()).filter(
+                    ResumeSection.resume_id.in_([r.id for r in rows]), ResumeSection.section_type == 'personal_info',
+                ).order_by(ResumeSection.sort_order, ResumeSection.id)
+                for rid, job in info:
+                    titles.setdefault(rid, job if isinstance(job, str) else '')
             data = [{
                 'id': r.id,
                 'title': r.title,
                 'template_key': r.template_key,
                 'language': r.language,
                 'created_at': _fmt_time(r.created_at),
-                'updated_at': _fmt_time(r.updated_at or r.created_at),
+                'updated_at': _fmt_time(r.updated_at or r.created_at, '%Y-%m-%d %H:%M:%S'),
+                **({'job_title': titles.get(r.id, '')} if cards else {}),
             } for r in rows]
         else:
-            data = [_resume_to_dict(session, r) for r in rows]
+            grouped = {r.id: [] for r in rows}
+            if rows:
+                for section in session.query(ResumeSection).filter(
+                    ResumeSection.resume_id.in_(grouped.keys())
+                ).order_by(ResumeSection.sort_order, ResumeSection.id):
+                    grouped[section.resume_id].append(section)
+            data = [_resume_to_dict(session, r, rows=grouped[r.id]) for r in rows]
         return {'success': True, 'data': data, 'message': 'ok'}
-    except Exception as e:
-        return _err('QUERY_ERROR', f'查询简历失败: {e}')
+    except Exception:
+        return _err('QUERY_ERROR', '暂时无法读取简历，请重试。')
     finally:
         session.close()
 
@@ -425,8 +456,37 @@ def resume_import(
 # ════════════════════════════════════════════════════════════════════
 # 复制简历
 # ════════════════════════════════════════════════════════════════════
+class SaveSectionsReq(BaseModel):
+    sections: list[dict] | None = Field(None, description='仅修改标题时省略，避免覆盖正文')
+    template_key: str = Field('', max_length=50)
+    title: str = Field('', max_length=200)
+    language: Literal['zh', 'en'] | None = None
+    expected_revision: str | None = None
+    expected_title: str | None = None
+
+
+def _draft_sections(sections):
+    return sorted([{
+        'section_type': sec.get('section_type', ''), 'title': sec.get('title', ''),
+        'content': public_content(sec.get('content')), 'sort_order': sec.get('sort_order', i),
+        'visible': sec.get('visible', 1),
+    } for i, sec in enumerate(sections)], key=lambda sec: sec['sort_order'])
+
+
+def _write_sections(session, resume_id, sections, *, generated):
+    for sec in sections:
+        if generated and isinstance(sec['content'], dict):
+            sec = {**sec, 'content': {**sec['content'], ORIGIN_KEY: True}}
+            generated = False
+        session.add(ResumeSection(resume_id=resume_id, **sec))
+
+
+def _generated(sections):
+    return any(isinstance(s.content, dict) and s.content.get(ORIGIN_KEY) for s in sections)
+
+
 @router.post('/{resume_id}/duplicate')
-def resume_duplicate(resume_id: int, token: str = Depends(request_token)):
+def resume_duplicate(resume_id: int, token: str = Depends(request_token), draft: SaveSectionsReq | None = None):
     """复制一份简历（含全部区块），标题加「副本」后缀"""
     user_id = _get_user_id(token)
     session = get_session()
@@ -434,10 +494,19 @@ def resume_duplicate(resume_id: int, token: str = Depends(request_token)):
         src = session.query(Resume).filter(
             Resume.id == resume_id, Resume.user_id == user_id,
         ).first()
+        if draft and draft.sections is not None:
+            # 另存始终以当前窗口为准。原件已删除时保守处理，避免把无来源的草稿当作履历事实。
+            generated = not src or _generated(_sections(session, resume_id))
+            copy = Resume(user_id=user_id, title=(draft.title.strip() or '未命名简历')[:195] + ' - 副本',
+                          template_key=draft.template_key or 'classic', language=draft.language or 'zh')
+            session.add(copy)
+            session.flush()
+            _write_sections(session, copy.id, _draft_sections(draft.sections), generated=generated)
+            return {'success': True, 'data': _commit_resume(session, copy), 'message': '已另存为副本'}
         if not src:
             return _err('NOT_FOUND', f'简历不存在: id={resume_id}')
 
-        title = f'{src.title or "未命名简历"} - 副本'
+        title = (src.title or '未命名简历')[:195] + ' - 副本'
         copy = Resume(
             user_id=user_id, title=title[:200],
             template_key=src.template_key, language=src.language,
@@ -588,17 +657,10 @@ def resume_detail(resume_id: int, token: str = Depends(request_token)):
         if not r:
             return _err('NOT_FOUND', f'简历不存在: id={resume_id}')
         return {'success': True, 'data': _resume_to_dict(session, r), 'message': 'ok'}
-    except Exception as e:
-        return _err('QUERY_ERROR', f'查询简历失败: {e}')
+    except Exception:
+        return _err('QUERY_ERROR', '暂时无法读取简历，请重试。')
     finally:
         session.close()
-
-
-class SaveSectionsReq(BaseModel):
-    sections: list[dict] | None = Field(None, description='仅修改标题时省略，避免覆盖正文')
-    template_key: str = Field('', description='可选，更新模板')
-    title: str = Field('', description='可选，更新标题')
-    language: Literal['zh', 'en'] | None = None
 
 
 @router.put('/{resume_id}')
@@ -607,59 +669,68 @@ def resume_save(resume_id: int, req: SaveSectionsReq, token: str = Depends(reque
     user_id = _get_user_id(token)
     session = get_session()
     try:
-        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
+        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).with_for_update().first()
         if not r:
             return _err('NOT_FOUND', f'简历不存在: id={resume_id}')
+        rows = _sections(session, r.id).all() if req.sections is not None or req.expected_revision is not None else []
+        sections = _draft_sections(req.sections) if req.sections is not None else None
+        if req.expected_revision is not None or req.expected_title is not None:
+            current = _resume_to_dict(session, r, rows=rows) if req.expected_revision is not None else None
+            if ((current and current['revision'] != req.expected_revision)
+                    or (req.expected_title is not None and req.expected_title != r.title)):
+                # 对响应丢失的原样重试返回已存版本，不重复覆盖其后的修改。
+                if current is None:
+                    current = _resume_to_dict(session, r)
+                desired = _revision(req.title or r.title, req.template_key or r.template_key,
+                                    req.language or r.language, sections if sections is not None else current['sections'])
+                if current['revision'] == desired:
+                    return {'success': True, 'data': current, 'message': '简历已保存'}
+                return JSONResponse(status_code=409, content=_err('STALE_DRAFT', '这份简历已在其他窗口修改。'))
         if req.template_key:
             r.template_key = req.template_key
         if req.title:
             r.title = req.title
         if req.language:
             r.language = req.language
-        # 仅修改区块内容时也要更新工作台上的最近编辑时间。
         r.updated_at = func.now()
-        if req.sections is not None:
-            # A rename must not write back a stale copy of another tab's edits.
-            old = session.query(ResumeSection).filter(ResumeSection.resume_id == resume_id)
-            generated = any(isinstance(row.content, dict) and row.content.get(ORIGIN_KEY) for row in old)
-            old.delete(synchronize_session=False)
-            for i, sec in enumerate(req.sections):
-                content = public_content(sec.get('content'))
-                if generated and isinstance(content, dict):
-                    content = {**content, ORIGIN_KEY: True}
-                    generated = False
-                session.add(ResumeSection(
-                    resume_id=resume_id,
-                    section_type=sec.get('section_type', ''),
-                    title=sec.get('title', ''),
-                    content=content,
-                    sort_order=sec.get('sort_order', i),
-                    visible=sec.get('visible', 1),
-                ))
+        if sections is not None:
+            generated = _generated(rows)
+            session.query(ResumeSection).filter(ResumeSection.resume_id == resume_id).delete(synchronize_session='fetch')
+            _write_sections(session, resume_id, sections, generated=generated)
         return {'success': True, 'data': _commit_resume(session, r), 'message': '简历已保存'}
-    except Exception as e:
+    except Exception:
         session.rollback()
         return _err('SAVE_ERROR', '保存失败，请检查连接后重试。')
     finally:
         session.close()
 
 
+class DeleteCheck(BaseModel):
+    title: str
+    updated_at: str
+    revision: str | None = None
+
+
 @router.delete('/{resume_id}')
-def resume_delete(resume_id: int, token: str = Depends(request_token)):
+def resume_delete(resume_id: int, token: str = Depends(request_token), req: DeleteCheck | None = None):
     """删除简历"""
     user_id = _get_user_id(token)
     session = get_session()
     try:
-        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
+        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).with_for_update().first()
         if not r:
             return _err('NOT_FOUND', f'简历不存在: id={resume_id}')
+        if req and (req.title != r.title or
+                    req.updated_at != _fmt_time(r.updated_at or r.created_at, '%Y-%m-%d %H:%M:%S') or
+                    (req.revision is not None and req.revision != _resume_to_dict(session, r)['revision'])):
+            return JSONResponse(status_code=409, content=_err('STALE_DRAFT', '这份简历刚刚更新，请重新确认。'))
         session.query(ResumeSection).filter(ResumeSection.resume_id == resume_id).delete()
         session.query(ResumeShare).filter(ResumeShare.resume_id == resume_id).delete()
         session.delete(r); session.commit()
         return {'success': True, 'data': {'id': resume_id}, 'message': '简历已删除'}
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('DELETE_ERROR', f'删除简历失败: {e}')
+        return _err('DELETE_ERROR', '删除简历失败，请重试。')
     finally:
         session.close()
 
@@ -681,8 +752,8 @@ def template_list():
             } for t in rows],
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('QUERY_ERROR', f'查询模板失败: {e}')
+    except Exception:
+        return _err('QUERY_ERROR', '查询模板失败，请重试。')
     finally:
         session.close()
 
@@ -690,7 +761,11 @@ def template_list():
 # ════════════════════════════════════════════════════════════════════
 # 分享
 # ════════════════════════════════════════════════════════════════════
-class ShareReq(BaseModel):
+class RevisionRef(BaseModel):
+    expected_revision: str | None = None
+
+
+class ShareReq(RevisionRef):
     expire_days: int = Field(0, ge=0, le=365, description='有效期天数，0=永久')
 
 
@@ -704,10 +779,12 @@ def resume_share(resume_id: int, token: str = Depends(request_token), req: Share
     user_id = _get_user_id(token)
     session = get_session()
     try:
-        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
+        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).with_for_update().first()
         if not r:
             return _err('NOT_FOUND', f'简历不存在: id={resume_id}')
 
+        if req and req.expected_revision is not None and req.expected_revision != _resume_to_dict(session, r)['revision']:
+            return JSONResponse(status_code=409, content=_err('STALE_DRAFT', '简历已更新，请重新打开确认后再分享。'))
         now = datetime.utcnow()
         existing = (
             session.query(ResumeShare)
@@ -747,9 +824,9 @@ def resume_share(resume_id: int, token: str = Depends(request_token), req: Share
             },
             'message': '分享链接已生成',
         }
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('SHARE_ERROR', f'生成分享链接失败: {e}')
+        return _err('SHARE_ERROR', '生成分享链接失败，请重试。')
     finally:
         session.close()
 
@@ -794,21 +871,21 @@ def resume_share_revoke(resume_id: int, token: str = Depends(request_token)):
     user_id = _get_user_id(token)
     session = get_session()
     try:
-        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
+        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).with_for_update().first()
         if not r:
             return _err('NOT_FOUND', f'简历不存在: id={resume_id}')
         n = session.query(ResumeShare).filter(ResumeShare.resume_id == resume_id).delete()
         session.commit()
         return {'success': True, 'data': {'revoked': n}, 'message': '分享已撤销'}
-    except Exception as e:
+    except Exception:
         session.rollback()
-        return _err('SHARE_ERROR', f'撤销失败: {e}')
+        return _err('SHARE_ERROR', '撤销失败，请重试。')
     finally:
         session.close()
 
 
 @router.get('/share/{share_token}')
-def resume_share_page(share_token: str):
+def resume_share_page(share_token: str, response: Response = None):
     """公开分享页数据（免登录）"""
     session = get_session()
     try:
@@ -820,11 +897,20 @@ def resume_share_page(share_token: str):
         r = session.query(Resume).filter(Resume.id == share.resume_id).first()
         if not r:
             return _err('NOT_FOUND', '简历不存在')
-        share.visit_count = (share.visit_count or 0) + 1
+        data = _resume_to_dict(session, r, visible_only=True)
+        # 仅更新仍然有效的链接，避免并发访问覆盖计数或撤销后仍返回正文。
+        updated = session.query(ResumeShare).filter(
+            ResumeShare.id == share.id, ResumeShare.token == share_token,
+            (ResumeShare.expire_at.is_(None)) | (ResumeShare.expire_at > datetime.utcnow()),
+        ).update({ResumeShare.visit_count: func.coalesce(ResumeShare.visit_count, 0) + 1}, synchronize_session=False)
+        if not updated:
+            return _err('NOT_FOUND', '分享链接已失效')
         session.commit()
-        return {'success': True, 'data': _resume_to_dict(session, r, visible_only=True), 'message': 'ok'}
-    except Exception as e:
-        return _err('QUERY_ERROR', f'读取分享失败: {e}')
+        if response is not None:
+            response.headers['Cache-Control'] = 'private, no-store'
+        return {'success': True, 'data': data, 'message': 'ok'}
+    except Exception:
+        return _err('QUERY_ERROR', '暂时无法读取分享，请重试。')
     finally:
         session.close()
 
@@ -833,21 +919,17 @@ def resume_share_page(share_token: str):
 # 导出 (PDF / HTML / DOCX / TXT / JSON)
 # ════════════════════════════════════════════════════════════════════
 
-# 公开端点供 Playwright 抓取简历数据 — 路径在 /export/{id} 之前注册,避免被 :resume_id 吞掉
-@router.get('/print/{token}', include_in_schema=False)
-def resume_print_data(token: str):
-    """Playwright 渲染 PDF/HTML 时调用的公开端点,一次性 token"""
-    entry = print_token.consume(token)
-    if not entry:
-        raise HTTPException(404, '打印链接无效或已过期')
-    session = get_session()
-    try:
-        r = session.query(Resume).filter(Resume.id == entry['resume_id']).first()
+def _export_snapshot(resume_id: int, user_id: int, expected: str | None) -> dict:
+    with get_session() as session:
+        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
         if not r:
-            raise HTTPException(404, '简历不存在或已被删除')
-        return {'success': True, 'data': _resume_to_dict(session, r, visible_only=True), 'message': 'ok'}
-    finally:
-        session.close()
+            raise HTTPException(404, '简历不存在或无权访问')
+        data = _resume_to_dict(session, r)
+        revision = data.pop('revision')
+        if expected is not None and revision != expected:
+            raise HTTPException(409, '简历已在其他窗口更新，请重新打开确认后再导出。')
+        data['sections'] = [s for s in data['sections'] if s['visible']]
+        return data
 
 
 def _download_header(filename: str) -> str:
@@ -862,22 +944,19 @@ async def resume_export(
     format: Literal['pdf', 'html', 'docx', 'txt', 'json'] = Query(...),
     fit_one_page: bool = Query(False, description='PDF 强制一页装下'),
     token: str = Depends(request_token),
+    req: RevisionRef | None = None,
 ):
     """导出简历为 5 种格式之一
 
-    - pdf/html: 通过 Playwright 渲染前端 /print/{token} 路由
+    - pdf/html: Playwright 使用同一份可见内容快照排版
     - docx/txt/json: 服务端直接生成,无需浏览器
     """
     user_id = _get_user_id(token)
-    session = get_session()
     try:
-        r = session.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
-        if not r:
-            raise HTTPException(404, '简历不存在或无权访问')
-        resume_data = _resume_to_dict(session, r, visible_only=True)
-
+        resume_data = await run_in_threadpool(_export_snapshot, resume_id, user_id,
+                                              req.expected_revision if req else None)
         ts = int(time.time())
-        safe_title = (r.title or 'resume').replace('/', '_').replace('\\', '_').strip() or 'resume'
+        safe_title = (resume_data['title'] or 'resume').replace('/', '_').replace('\\', '_').strip() or 'resume'
         filename_base = f"{safe_title}-{ts}"
 
         # ── JSON / TXT / DOCX: 服务端直接生成,无需 Playwright ──────
@@ -900,7 +979,7 @@ async def resume_export(
 
         if format == 'docx':
             from services.docx_export import build_docx
-            payload = build_docx(resume_data)
+            payload = await run_in_threadpool(build_docx, resume_data)
             return Response(
                 content=payload,
                 media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -908,17 +987,15 @@ async def resume_export(
             )
 
         # ── PDF / HTML: Playwright 渲染 ──────────────────────────────
-        # 生成一次性 print_token,Playwright 用它抓取公开 /print/{token}
-        # Release the DB connection before Chromium opens the print route.
-        session.close()
-        ptok = print_token.create(resume_id=resume_id, user_id=user_id, ttl_seconds=300)
+        # 路由标识仅用于同一个无头页内匹配，无对外读取权限。
+        ptok = uuid4().hex
         frontend_base = os.environ.get('FRONTEND_BASE_URL', 'http://127.0.0.1:5173').rstrip('/')
         print_url = f"{frontend_base}/print/{ptok}"
 
         from services.resume_export import render_pdf, render_html
 
         if format == 'html':
-            html_bytes = await render_html(print_url)
+            html_bytes = await render_html(print_url, snapshot=resume_data)
             return Response(
                 content=html_bytes,
                 media_type='text/html; charset=utf-8',
@@ -926,7 +1003,7 @@ async def resume_export(
             )
 
         # pdf
-        pdf_bytes = await render_pdf(print_url, fit_one_page=fit_one_page)
+        pdf_bytes = await render_pdf(print_url, snapshot=resume_data, fit_one_page=fit_one_page)
         return Response(
             content=pdf_bytes,
             media_type='application/pdf',
@@ -941,5 +1018,3 @@ async def resume_export(
         if isinstance(e, asyncio.TimeoutError) or 'timeout' in msg.lower() or 'TimeoutError' in msg:
             raise HTTPException(504, '排版时间过长，请重试或先导出 Word。') from None
         raise HTTPException(500, '简历已保留，请稍后重试或换一种格式。') from None
-    finally:
-        session.close()

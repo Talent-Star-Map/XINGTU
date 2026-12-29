@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import ActionDialog from '../../ActionDialog'
 import { JSNav } from '../../../lib/NavContext'
 import { useResumeDraft } from './useResumeDraft'
 import './editor.css'
@@ -20,7 +21,8 @@ interface Props {
   onDismiss?: () => void
   templates: { id: number; name: string; template_key: string; category: string; thumbnail: string }[]
   onBack: () => void
-  onSave: (r: ResumeItem) => Promise<void>  // 父组件传,触发后端 PUT
+  onSave: (r: ResumeItem) => Promise<void>
+  onSaveCopy: (r: ResumeItem) => Promise<void>
   onShare: (draft: ResumeItem) => void
   onPlaceholder: (key: string) => void
   onExport?: (format: 'pdf' | 'html' | 'docx' | 'txt' | 'json', fitOnePage: boolean) => void
@@ -28,13 +30,28 @@ interface Props {
 }
 
 
-export default function ResumeEditor({ resume: initial, notice, onDismiss, templates, onBack, onSave, onShare, onPlaceholder, onExport, exporting }: Props) {
-  const { resume, latest, state, edit, flush, undo, redo, undoCount, redoCount } = useResumeDraft(initial, onSave)
+export default function ResumeEditor({ resume: initial, notice, onDismiss, templates, onBack, onSave, onSaveCopy, onShare, onPlaceholder, onExport, exporting }: Props) {
+  const { resume, latest, state, edit, flush, actor, undo, redo, undoCount, redoCount } = useResumeDraft(initial, onSave)
   const { beforeLeave } = JSNav.use()
   const [panel, setPanel] = useState<'modules' | 'edit' | 'preview'>('edit')
   const root = useRef<HTMLDivElement>(null)
   const acting = useRef(false)
   const [waiting, setWaiting] = useState(false)
+  const [discard, setDiscard] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const saveCopy = async () => {
+    if (acting.current || !actor || actor !== localStorage.getItem('xingtu_token')) return
+    acting.current = true
+    setCopying(true)
+    try {
+      await onSaveCopy(latest.current)
+    } catch {
+      onPlaceholder('副本未确认保存。当前修改还在，请检查网络后重试。')
+    } finally {
+      setCopying(false)
+      acting.current = false
+    }
+  }
   const [proposal, propose] = useState<{ section: ResumeSection; content: any } | null>(null)
 
   useEffect(() => {
@@ -44,7 +61,7 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
   }, [beforeLeave, flush])
 
   const afterSave = async (action: () => void) => {
-    if (acting.current) return
+    if (acting.current || state === 'conflict') return
     acting.current = true
     setWaiting(true)
     try {
@@ -194,7 +211,7 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
         onShare={() => void afterSave(() => onShare(latest.current))}
         autoSaveState={state}
         onRetry={() => void flush()}
-        waiting={waiting}
+        waiting={waiting || state === 'conflict'}
         undoCount={undoCount}
         redoCount={redoCount}
         onUndo={undo}
@@ -213,7 +230,27 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
         onAnalyze={() => void afterSave(() => setAnalyzeOpen(true))}
       />
 
-      {notice && <div role="status" className="editor-notice">
+      {state === 'conflict' ? (
+        <div className="editor-notice editor-conflict" role="alert">
+          <span>原简历已在别处修改或删除。此处的改动还在，另存后可继续编辑。</span>
+          <div className="flex gap-3 items-center">
+            <button onClick={() => setDiscard(true)}>放弃本次修改</button>
+            <button onClick={saveCopy}>另存为副本</button>
+          </div>
+          {copying && <ActionDialog label="正在另存" onClose={() => {}} dismissible={false}>
+            <div className="p-5" role="status">正在保存副本…</div>
+          </ActionDialog>}
+          {discard && <ActionDialog label="放弃本次修改" onClose={() => setDiscard(false)}>
+            <div className="p-5">
+              <p>放弃这个窗口未保存的修改并返回？此操作无法撤销。</p>
+              <div className="flex mt-4 gap-4 justify-end">
+                <button onClick={() => setDiscard(false)}>继续编辑</button>
+                <button style={{color:'var(--color-error)'}} onClick={onBack}>放弃并返回</button>
+              </div>
+            </div>
+          </ActionDialog>}
+        </div>
+      ) : notice && <div role="status" className="editor-notice">
         <span>{notice}</span><button onClick={onDismiss}>知道了</button>
       </div>}
       <nav className="editor-tabs" aria-label="切换简历视图">

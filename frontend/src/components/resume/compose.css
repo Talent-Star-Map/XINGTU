@@ -93,11 +93,57 @@
   .compose-skills button {min-height:2.6rem;}
 }
 
-.resume-card-actions {margin-top:.65rem;}
-.resume-card-actions button {width:2.4rem;height:2.4rem;display:grid;place-items:center;margin:0;background:var(--color-surface-container-lowest);color:var(--color-on-surface-variant);}
-.resume-card-actions button:first-child {color:var(--color-primary);}
-.resume-card-actions button:last-child {color:var(--color-error); margin-left:.35rem;}
-.resume-workbench .resume-card-actions button:hover {background:var(--color-surface);}
+.cv-library {display:grid;gap:.9rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr));}
+.cv-card {min-width:0;overflow:hidden;border-radius:1rem;border:1px solid var(--color-outline-variant);background:var(--color-surface-container-lowest);}
+.cv-open {display:block;width:100%;min-width:0;cursor:pointer;text-align:left;}
+.cv-thumb {display:grid;place-items:center;padding:1rem;background:var(--color-surface-container-low);}
+.cv-meta {padding:.8rem .95rem .55rem;min-width:0;}
+.cv-meta strong {display:block;font-size:.97rem;font-weight:600;color:var(--color-on-surface);}
+.cv-meta > span {margin-top:.3rem;display:flex;gap:.5rem;align-items:center;font-size:.8rem;color:var(--color-on-surface-variant);}
+.cv-meta time {white-space:nowrap;}
+.cv-card[aria-busy=true] {border-color:var(--color-primary);}
+.cv-card[aria-busy=true] .cv-meta > span {color:var(--color-primary);}
+.resume-card-actions {display:flex;align-items:center;gap:.4rem;margin:0 .6rem .4rem;}
+.resume-card-actions button {flex:none;width:2.5rem;height:2.5rem;border-radius:.7rem;display:grid;place-items:center;color:var(--color-on-surface-variant);}
+.resume-card-actions button:first-child {display:none;}
+.resume-card-actions button:nth-child(2) {display:flex;align-items:center;justify-content:center;width:3.9rem;gap:.3rem;font-size:.8rem;}
+.resume-card-actions button:last-child {margin-left:auto;}
+.cv-menu {width:min(19rem,92vw);padding:.75rem;}
+.cv-menu h2 {padding:.4rem .8rem .9rem;font-weight:600;}
+.cv-menu button {display:flex;align-items:center;gap:.8rem;height:3rem;padding-inline:.8rem;width:100%;border-radius:.7rem;}
+.cv-menu button:hover {background:var(--color-surface-container-low);}
+.cv-menu button:nth-last-child(2) {color:var(--color-error);}
+.cv-menu button:last-child {justify-content:center;border-top:1px solid var(--color-outline-variant);border-radius:0;margin-top:.3rem;}
+@media (hover:hover) {
+  .cv-open:hover .cv-meta strong, .resume-card-actions button:hover {color:var(--color-primary);}
+  .resume-card-actions button:hover {background:var(--color-surface-container-low);}
+  .resume-card-actions button:last-child:hover {color:var(--color-error);}
+}
+.cv-library-list {grid-template-columns:100%;gap:.5rem;}
+.cv-library-list .cv-card {display:flex;align-items:center;}
+.cv-library-list .resume-card-actions {margin-bottom:0;}
+.cv-library-list .cv-meta {padding-bottom:.8rem;}
+@media(max-width:540px) {
+  .cv-card {display:flex;align-items:center;}
+  .cv-open {flex:1;display:flex;align-items:center;}
+  .resume-card-actions {margin:0 .35rem 0 0;}
+  .resume-card-actions button:first-child {display:grid;width:2.8rem;height:2.8rem;}
+  .resume-card-actions button:not(:first-child) {display:none;}
+  .cv-meta {padding-block:.8rem;}
+  .cv-thumb {flex:none;padding:.55rem;}
+  .cv-thumb > div {width:4rem;height:5.6rem;}
+  .cv-meta {padding-inline:.7rem;}
+  .cv-meta > span {flex-wrap:wrap;gap:.2rem .5rem;}
+}
+.cv-confirm {width:min(24rem,90vw);padding:1.2rem;display:grid;gap:1rem;}
+.cv-confirm h2 {font-size:1.08rem;font-weight:600;}
+.cv-confirm input {color:var(--color-on-surface);background:var(--color-surface-container-low);width:100%;min-width:0;border:1px solid var(--color-outline-variant);border-radius:.6rem;padding:.6rem;}
+.cv-confirm [role=alert], .cv-create [role=alert] {color:var(--color-error);}
+.cv-confirm button {padding:.6rem .9rem;border-radius:.6rem;}
+.cv-confirm button[type=submit] {background:var(--color-primary);color:var(--color-on-primary);}
+.cv-confirm button[data-action=delete] {background:var(--color-error);color:var(--color-on-error,#fff);}
+.cv-confirm button:disabled {opacity:.55;}
+.cv-create {width:42rem;}
 .resume-filters > div:first-child {min-width:0;flex-shrink:1;}
 .resume-filters > div:last-child {flex-shrink:0;}
 @media (max-width:600px) {
