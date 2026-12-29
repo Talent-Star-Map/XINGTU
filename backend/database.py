@@ -14,8 +14,10 @@ _IS_SQLITE = DATABASE_URL.startswith('sqlite')
 if _IS_SQLITE:
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 else:
-    engine = create_engine(DATABASE_URL, pool_size=5, pool_recycle=1800,
-                           pool_pre_ping=True, pool_timeout=10,
+    # Reuse burst connections instead of opening and discarding one per
+    # request under sustained load. This cap applies to each process.
+    engine = create_engine(DATABASE_URL, pool_size=10, max_overflow=0, pool_use_lifo=True,
+                           pool_recycle=1800, pool_pre_ping=True, pool_timeout=10,
                            connect_args={"charset": "utf8mb4", "connect_timeout": 10})
 SessionLocal = sessionmaker(bind=engine)
 Base = declarative_base()
