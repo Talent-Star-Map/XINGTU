@@ -5,7 +5,7 @@ import { errorText, requestData, useList, useUnsavedChanges } from '../../lib/ma
 import './directory.css'
 
 interface Page<T> {list: T[]; total: number; page: number}
-type Filter = {key: string; label: string; values: [string,string][]}
+type Filter = {key: string; label: string; initial?: string; values: [string,string][]}
 type Props<T> = {
   route:string; title:string; placeholder:string; size?:number
   columns:[string,(row:T)=>ReactNode][]; filter?:Filter
@@ -15,7 +15,7 @@ type Props<T> = {
 export function useDirectory<T extends {id:number}>({route,title,placeholder,size=10,columns,filter,create,updated}:Props<T>) {
   const [term,setTerm] = useState('')
   const [search,setSearch] = useState('')
-  const [value,setValue] = useState('')
+  const [value,setValue] = useState(filter?.initial||'')
   const [composing,setComposing] = useState(false)
   const [page,setPage] = useState(1)
   const [notice,setNotice] = useState('')

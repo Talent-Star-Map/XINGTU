@@ -21,7 +21,7 @@ const AdminDataBoard = lazy(() => import('../pages/admin/AdminDataBoard'))
 
 // 用包装组件给 AdminUserManage 传 role prop（懒组件放在 Suspense 内）
 const JobseekerManagePage = () => <Suspense fallback={null}><AdminUserManage role="jobseeker" /></Suspense>
-const EnterpriseManagePage = () => <Suspense fallback={null}><AdminUserManage role="enterprise" /></Suspense>
+const EnterpriseManagePage = ({startReview}:{startReview?:boolean}) => <Suspense fallback={null}><AdminUserManage role="enterprise" startReview={startReview}/></Suspense>
 // 工作台接 onNav 回调,卡片点击跳到对应管理页(不引入 NavContext,跟 AdminUserManage 的 role prop 模式一致)
 const AdminDashboardPage = ({ onNav }: { onNav: (p: Page) => void }) => (
   <Suspense fallback={null}><AdminDashboard onNav={onNav} /></Suspense>
@@ -30,7 +30,7 @@ const AdminDataBoardPage = ({ onNav }: { onNav?: (p: Page) => void }) => (
   <Suspense fallback={null}><AdminDataBoard onNav={onNav} /></Suspense>
 )
 
-const pages: Record<Page, ComponentType<{ onNav?: (p: Page) => void; beforeLeave?: LeaveGuard }>> = {
+const pages: Record<Page, ComponentType<{ onNav?: (p: Page,queue?:boolean) => void; beforeLeave?: LeaveGuard; startReview?: boolean }>> = {
   dashboard: AdminDashboardPage as ComponentType<{ onNav?: (p: Page) => void }>,
   databoard: AdminDataBoardPage as ComponentType<{ onNav?: (p: Page) => void }>,
   jobseekers: JobseekerManagePage,
@@ -48,13 +48,14 @@ interface Props { onLogout: () => void }
 export default function AdminShell({ onLogout }: Props) {
   // 默认进入"工作台",管理员登录后第一眼看到平台总览
   const [page, setPage] = useState<Page>(() => readAdminPage(window.location.hash))
+  const [startReview,setStartReview] = useState(false)
   const [lastPages, setLastPages] = useState<Partial<Record<AdminGroup, Page>>>({})
   const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   const { theme, toggle } = useTheme()
   const beforeLeave = useRef<LeaveGuard['current']>(null)
   const currentPage = useRef(page)
   const attempt = useRef(0)
-  const navigate = useCallback(async (next: Page) => {
+  const navigate = useCallback(async (next: Page,queue=false) => {
     const id = ++attempt.current
     const check = beforeLeave.current
     if (next !== currentPage.current && check && !(await check())) {
@@ -62,6 +63,7 @@ export default function AdminShell({ onLogout }: Props) {
       return
     }
     if (id !== attempt.current) return
+    if (next!==currentPage.current) setStartReview(queue)
     currentPage.current = next
     setPage(next); setMobileMenu(false); setProfileOpen(false)
     setLastPages(current => ({ ...current, [groupForPage(next).key]: next }))
@@ -170,7 +172,7 @@ export default function AdminShell({ onLogout }: Props) {
       <main ref={content} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div key={page} className="xt-screen max-w-[1440px] mx-auto">
           <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
-            <PageComp onNav={navigate} beforeLeave={beforeLeave} />
+            <PageComp onNav={navigate} beforeLeave={beforeLeave} startReview={startReview}/>
           </Suspense>
         </div>
       </main>

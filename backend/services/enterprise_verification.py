@@ -53,6 +53,15 @@ def verification_data(record, *, reviewer=False):
     return data
 
 
+def current_company_matches(session):
+    """Use the exact same name test as the single-account approval check."""
+    left, right = Enterprise.company_name, EnterpriseVerification.company_name
+    if session.get_bind().dialect.name in ('mysql', 'mariadb'):
+        from sqlalchemy import cast, BINARY
+        return cast(left, BINARY) == cast(right, BINARY)
+    return left == right
+
+
 def approved(session, enterprise_id):
     """Read-only scope follows both the account and its verified company name."""
     names = (session.query(Enterprise.company_name, EnterpriseVerification.company_name)

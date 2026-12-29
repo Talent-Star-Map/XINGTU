@@ -18,7 +18,8 @@ export interface NameValue {
 const AXIS = { fontSize: 10, fill: 'var(--color-on-surface-variant)' }
 const GRID = 'var(--color-outline-variant)'
 
-export function ChartCard({ title, subtitle, action, children, height = 200 }: {
+export function ChartCard({ title, subtitle, action, children, state, height = 200 }: {
+  state?: { loading: boolean; error?: string; reload: () => void; data?: unknown }
   title: string
   subtitle?: string
   action?: ReactNode
@@ -35,7 +36,12 @@ export function ChartCard({ title, subtitle, action, children, height = 200 }: {
         </div>
         {action}
       </div>
-      <div style={{ height }}>{children}</div>
+      <div style={{ height }} aria-busy={state?.loading}>
+        {state?.error ? <div className="h-full flex flex-col items-center justify-center gap-2 text-sm">
+          <p>{state.error}</p><button onClick={state.reload} className="px-3 py-2 underline">重试</button>
+        </div> : state?.loading ? <div className="h-full flex items-center justify-center text-sm" style={{color:'var(--color-on-surface-variant)'}}>正在读取…</div>
+          : children}
+      </div>
     </div>
   )
 }
@@ -60,7 +66,7 @@ export function TrendChart({ data, series }: {
   if (empty) return <ChartEmpty text="这段时间没有新增数据" />
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <AreaChart data={data} margin={{ top: 4, right: 8, left: -22, bottom: 0 }}>
+      <AreaChart data={data} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
         <defs>
           {series.map(s => (
             <linearGradient key={s.key} id={`grad-${s.key}`} x1="0" y1="0" x2="0" y2="1">
@@ -72,8 +78,8 @@ export function TrendChart({ data, series }: {
         <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
         <XAxis dataKey="date" tick={AXIS} tickLine={false} axisLine={false}
           tickFormatter={(v: string) => String(v).slice(5)} minTickGap={16} />
-        <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={34} />
-        <Tooltip
+        <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={42} />
+        <Tooltip isAnimationActive={false}
           contentStyle={{
             fontSize: 11, borderRadius: 10,
             background: 'var(--color-surface-container-lowest)',
@@ -83,7 +89,7 @@ export function TrendChart({ data, series }: {
           labelStyle={{ color: 'var(--color-on-surface-variant)', fontSize: 10 }}
         />
         {series.map(s => (
-          <Area key={s.key} type="monotone" dataKey={s.key} name={s.name}
+          <Area isAnimationActive={false} key={s.key} type="monotone" dataKey={s.key} name={s.name}
             stroke={s.color} strokeWidth={1.8} fill={`url(#grad-${s.key})`} dot={false} />
         ))}
       </AreaChart>
@@ -123,11 +129,11 @@ export function ColumnChart({ data, color = '#8b5cf6' }: { data: NameValue[]; co
   if (!data.length || data.every(d => !d.value)) return <ChartEmpty />
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 6, right: 6, left: -24, bottom: 0 }}>
+      <BarChart data={data} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-        <XAxis dataKey="name" tick={{ ...AXIS, fontSize: 9 }} tickLine={false} axisLine={false} interval={0} />
-        <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={34} />
-        <Tooltip
+        <XAxis dataKey="name" tick={{ ...AXIS, fontSize: 9 }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={4} />
+        <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={42} />
+        <Tooltip isAnimationActive={false}
           cursor={{ fill: 'var(--color-surface-container)' }}
           contentStyle={{
             fontSize: 11, borderRadius: 10,
@@ -136,7 +142,7 @@ export function ColumnChart({ data, color = '#8b5cf6' }: { data: NameValue[]; co
             color: 'var(--color-on-surface)',
           }}
         />
-        <Bar dataKey="value" name="岗位数" fill={color} radius={[4, 4, 0, 0]} maxBarSize={38} />
+        <Bar isAnimationActive={false} dataKey="value" name="岗位数" fill={color} radius={[4, 4, 0, 0]} maxBarSize={38} />
       </BarChart>
     </ResponsiveContainer>
   )
@@ -153,11 +159,11 @@ export function DonutChart({ data, unit = '' }: { data: NameValue[]; unit?: stri
       <div className="h-full" style={{ width: '55%' }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="85%"
+            <Pie isAnimationActive={false} data={data} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="85%"
               paddingAngle={2} stroke="none">
               {data.map((_, i) => <Cell key={i} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />)}
             </Pie>
-            <Tooltip
+            <Tooltip isAnimationActive={false}
               contentStyle={{
                 fontSize: 11, borderRadius: 10,
                 background: 'var(--color-surface-container-lowest)',
@@ -169,10 +175,10 @@ export function DonutChart({ data, unit = '' }: { data: NameValue[]; unit?: stri
         </ResponsiveContainer>
       </div>
       <ul className="flex-1 space-y-1 min-w-0">
-        {data.slice(0, 6).map((d, i) => (
+        {data.map((d, i) => (
           <li key={d.name} className="flex items-center gap-1.5 text-[10px]">
             <span className="h-2 w-2 rounded-sm shrink-0" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
-            <span className="truncate flex-1" style={{ color: 'var(--color-on-surface)' }}>{d.name}</span>
+            <span title={d.name} className="truncate flex-1" style={{ color: 'var(--color-on-surface)' }}>{d.name}</span>
             <span className="tabular-nums shrink-0" style={{ color: 'var(--color-on-surface-variant)' }}>
               {Math.round((d.value / total) * 100)}%{unit}
             </span>
@@ -188,21 +194,20 @@ export function FunnelBars({ steps }: {
   steps: { label: string; value: number; ratio?: number; hint?: string }[]
 }) {
   if (!steps.length || steps.every(s => !s.value)) return <ChartEmpty text="还没有用户行为数据" />
-  const max = Math.max(...steps.map(s => s.value), 1)
   return (
     <div className="h-full flex flex-col justify-center gap-2.5">
       {steps.map((s, i) => (
         <div key={s.label}>
           <div className="flex items-center justify-between text-[11px] mb-1">
-            <span style={{ color: 'var(--color-on-surface)' }}>{i + 1}. {s.label}</span>
+            <span style={{ color: 'var(--color-on-surface)' }}>{s.label}</span>
             <span className="tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>
               {s.value}{s.ratio !== undefined ? ` · ${s.ratio}%` : ''}
             </span>
           </div>
           <div className="h-2.5 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-            <div className="h-full rounded-full transition-all"
+            <div className="h-full rounded-full"
               style={{
-                width: `${Math.max((s.value / max) * 100, s.value ? 3 : 0)}%`,
+                width: `${Math.min(s.ratio||0,100)}%`,
                 background: DONUT_COLORS[i % DONUT_COLORS.length],
               }} />
           </div>

@@ -40,12 +40,13 @@ const EMPTY_FORM: CreateForm = { email: '', username: '', password: '', company_
 
 interface Props {
   role: 'jobseeker' | 'enterprise'
+  startReview?: boolean
 }
 
 // 密码强度提示文本（与后端 _validate_password 一致）
 const PWD_HINT = '至少 8 位，需含大小写字母 + 数字'
 
-export default function AdminUserManage({ role }: Props) {
+export default function AdminUserManage({ role,startReview }: Props) {
   const seeker = role === 'jobseeker'
   const title = seeker ? '求职者' : '企业'
   const route = seeker ? 'admin/jobseekers' : 'admin/enterprises'
@@ -66,6 +67,8 @@ export default function AdminUserManage({ role }: Props) {
     return status==='rejected'?'未通过':'未核验'
   }
   const {view,complete} = useDirectory<Account>({
+    filter:seeker?undefined:{key:'verification',label:'核验状态',initial:startReview?'pending':'',
+      values:[['pending','待核验'],['approved','已核验'],['rejected','未通过'],['unsubmitted','未核验']]},
     title:title+'管理',route,placeholder:seeker?'搜索姓名、账号、邮箱或手机':'搜索企业、账号、邮箱或手机',
     create:<button className="hire-btn solid" onClick={()=>open({kind:'create'})}><Plus size={17}/>{'创建'+title}</button>,
     columns:[

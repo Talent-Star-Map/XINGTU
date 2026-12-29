@@ -15,8 +15,8 @@ type Report = {
 const tabs = {sample:'招聘样本',review:'图谱审核',bench:'标注集测评'}
 const percent = (part:number) => (100*part).toFixed(1)+'%'
 
-export default function QualityDashboard({beforeLeave}: {beforeLeave?:LeaveGuard}) {
-  const [tab,setTab] = useState<keyof typeof tabs>('sample')
+export default function QualityDashboard({beforeLeave,startReview}: {beforeLeave?:LeaveGuard;startReview?:boolean}) {
+  const [tab,setTab] = useState<keyof typeof tabs>(startReview?'review':'sample')
   const [visited,setVisited] = useState(false)
   const publish = useRef(false)
   return <div className="hire-page">

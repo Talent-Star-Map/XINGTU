@@ -25,7 +25,7 @@ from database import (
     get_session, verify_token,
     Jobseeker, Enterprise, Admin, Job, MatchRecord, SkillResource, LlmConfig,
 )
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, text, func, select
 from database import EnterpriseVerification, Resume
 from services.candidate_pool import removal_block
 from services.posting_evidence import recruitment_filter
@@ -38,7 +38,7 @@ from services.llm import (
 
 # ─── 管理员鉴权依赖 — 所有 admin 接口强制校验 token + role=admin ──────────────
 from auth_guard import require_admin
-from services.enterprise_verification import VerificationDecision, review, verification_data
+from services.enterprise_verification import VerificationDecision, review, verification_data, current_company_matches
 
 
 
@@ -79,31 +79,53 @@ def _hash_password(password: str) -> str:
 # ════════════════════════════════════════════════════════════════════════
 # 概览统计
 # ════════════════════════════════════════════════════════════════════════
-@router.get('/stats')
-def admin_stats():
-    """管理员首页统计卡片
+def _recent_activity(session):
+    """Only show timestamps and public labels. Account details stay on their management page."""
+    from time_util import to_local
+    latest = []
+    for source, query, model in (
+        ('jobseekers', session.query(Jobseeker.created_at, Jobseeker.target_position), Jobseeker),
+        ('enterprises', session.query(Enterprise.created_at, Enterprise.company_name), Enterprise),
+        ('jobs', session.query(Job.created_at, Job.title).filter(Job.managed()), Job),
+    ):
+        for ts, label in query.order_by(model.created_at.desc(), model.id.desc()).limit(10):
+            if ts:
+                latest.append({'page': source, 'at': to_local(ts).isoformat(), 'label': label or ''})
+    return sorted(latest, key=lambda item: item['at'], reverse=True)[:10]
 
-    注意口径：`job_count` 只算 enterprise_jobs（企业自己发布的），求职者端浏览的
-    jobs 表是爬虫采集的另一份数据，必须单独返回 `crawled_job_count`，
-    否则「平台岗位总数」会把 600 多条采集岗位漏掉。
-    """
+
+@router.get('/stats')
+def admin_stats(home: bool = False):
+    from database import CrawledJob, ReviewTask
     session = get_session()
     try:
-        from database import CrawledJob, Resume
-        return {
-            'success': True,
-            'data': {
-                'jobseeker_count': session.query(Jobseeker).count(),
-                'enterprise_count': session.query(Enterprise).count(),
-                'job_count': session.query(Job).filter(Job.managed()).count(),
-                'crawled_job_count': session.query(CrawledJob).filter(recruitment_filter()).count(),
-                'article_count': session.query(CrawledJob).filter(CrawledJob.data_type == 2).count(),
-                'resume_count': session.query(Resume).count(),
-                'match_count': session.query(MatchRecord).join(Job, MatchRecord.job_id == Job.id).filter(Job.managed()).count(),
-                'admin_count': session.query(Admin).count(),
-            },
-            'message': 'ok',
+        def count(model, *filters):
+            return select(func.count()).select_from(model).where(*filters).scalar_subquery()
+
+        metrics = {
+            'jobseeker_count': count(Jobseeker),
+            'enterprise_count': count(Enterprise),
+            'job_count': count(Job, Job.managed()),
+            'crawled_job_count': count(CrawledJob, recruitment_filter()),
+            'article_count': count(CrawledJob, CrawledJob.data_type == 2),
+            'resume_count': count(Resume),
+            'match_count': (select(func.count()).select_from(MatchRecord)
+                            .join(Job, MatchRecord.job_id == Job.id).where(Job.managed()).scalar_subquery()),
+            'admin_count': count(Admin),
         }
+        if home:
+            metrics.update({
+                'resources': count(SkillResource),
+                'reviews': count(ReviewTask, ReviewTask.status == 'pending'),
+                'pending_enterprises': (select(func.count()).select_from(EnterpriseVerification)
+                        .join(Enterprise).where(EnterpriseVerification.status == 'pending',
+                                                current_company_matches(session)).scalar_subquery()),
+            })
+        row = session.execute(select(*(expr.label(k) for k, expr in metrics.items()))).mappings().one()
+        data = dict(row)
+        if home:
+            data['recent'] = _recent_activity(session)
+        return {'success': True, 'data': data, 'message': 'ok'}
     except Exception:
         return _err('INTERNAL_ERROR', '查询统计失败，请稍后重试')
     finally:
@@ -280,6 +302,7 @@ def _enterprise_to_dict(ent: Enterprise, verification=None) -> dict:
 
 @router.get('/enterprises')
 def list_enterprises(
+    verification: str = '',
     keyword: str = Query('', description='按邮箱/用户名/公司名/手机号模糊搜索'),
     page: int = Query(1, ge=1),
     size: int = Query(10, ge=1, le=100),
@@ -287,7 +310,12 @@ def list_enterprises(
     """企业列表（分页 + 关键字搜索）"""
     session = get_session()
     try:
-        q = session.query(Enterprise)
+        q = (session.query(Enterprise).outerjoin(EnterpriseVerification,
+             (EnterpriseVerification.enterprise_id == Enterprise.id) & current_company_matches(session)))
+        if verification == 'unsubmitted':
+            q = q.filter(EnterpriseVerification.enterprise_id.is_(None))
+        elif verification:
+            q = q.filter(EnterpriseVerification.status == verification)
         if keyword:
             kw = f'%{_like_escape(keyword)}%'
             q = q.filter(
@@ -298,7 +326,6 @@ def list_enterprises(
             )
         total = q.count()
         rows = (q.add_entity(EnterpriseVerification)
-                .outerjoin(EnterpriseVerification, EnterpriseVerification.enterprise_id == Enterprise.id)
                 .order_by(Enterprise.id.desc()).offset((page - 1) * size).limit(size).all())
         return {
             'success': True,

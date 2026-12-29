@@ -4,7 +4,7 @@
  * 数据全部取自真实库（/api/admin/analytics/*），没有数据时显示空态，不造假。
  */
 import { useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
+import { useList } from '../../lib/management'
 import {
   ArrowLeft, RefreshCw, Loader2, Users, Building2, Briefcase, Database,
   FileText, Target, Eye, Activity,
@@ -41,6 +41,7 @@ interface Overview {
 
 interface JobsProfile {
   total: number
+  salary_sample: number
   city: { name: string; value: number }[]
   field: { name: string; value: number }[]
   education: { name: string; value: number }[]
@@ -70,40 +71,17 @@ interface Props { onNav?: (p: 'dashboard') => void }
 
 export default function AdminDataBoard({ onNav }: Props) {
   const [days, setDays] = useState(30)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [updatedAt, setUpdatedAt] = useState(new Date())
-  const [overview, setOverview] = useState<Overview | null>(null)
-  const [trend, setTrend] = useState<any[]>([])
-  const [jobs, setJobs] = useState<JobsProfile | null>(null)
-  const [resumes, setResumes] = useState<ResumesData | null>(null)
-  const [funnel, setFunnel] = useState<FunnelData | null>(null)
-
-  const load = async () => {
-    setLoading(true); setError('')
-    try {
-      const [o, t, j, r, f] = await Promise.all([
-        fetch('/api/admin/analytics/overview').then(x => x.json()),
-        fetch(`/api/admin/analytics/trend?days=${days}`).then(x => x.json()),
-        fetch('/api/admin/analytics/jobs?top=10').then(x => x.json()),
-        fetch('/api/admin/analytics/resumes').then(x => x.json()),
-        fetch('/api/admin/analytics/funnel').then(x => x.json()),
-      ])
-      if (!o.success) throw new Error(o.error?.message || '概览数据加载失败')
-      setOverview(o.data)
-      if (t.success) setTrend(t.data.items || [])
-      if (j.success) setJobs(j.data)
-      if (r.success) setResumes(r.data)
-      if (f.success) setFunnel(f.data)
-      setUpdatedAt(new Date())
-    } catch (e: any) {
-      setError(e?.message || '网络错误')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => { load() }, [days])
+  const [updatedAt,setUpdatedAt] = useState<Date>()
+  const summary = useList<Overview>('admin/analytics/overview')
+  const growth = useList<{items:Record<string,number|string>[];days:number}>('admin/analytics/trend?days='+days)
+  const postings = useList<JobsProfile>('admin/analytics/jobs?top=10')
+  const versions = useList<ResumesData>('admin/analytics/resumes')
+  const journeys = useList<FunnelData>('admin/analytics/funnel')
+  const overview = summary.data, jobs = postings.data, resumes = versions.data, funnel = journeys.data
+  const loading = [summary,growth,postings,versions,journeys].some(item=>item.loading)
+  const load = () => [summary,growth,postings,versions,journeys].forEach(item=>item.reload())
+  const error = summary.error
+  useEffect(()=>{ if (summary.data) setUpdatedAt(new Date()) },[summary.data])
 
   const kpis = overview ? [
     { label: '求职者', value: overview.jobseekers.total, sub: `近 30 天 +${overview.jobseekers.month}`, icon: Users, color: '#3b82f6' },
@@ -126,12 +104,12 @@ export default function AdminDataBoard({ onNav }: Props) {
       style={{
         background: 'radial-gradient(1100px 420px at 12% -12%, rgba(16,185,129,0.10), transparent), var(--color-background)',
       }}>
-      <div className="max-w-[1500px] mx-auto px-6 py-6 space-y-4">
+      <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-6 space-y-4">
         {/* 头部 */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {onNav && (
-              <button onClick={() => onNav('dashboard')}
+              <button aria-label="返回工作台" onClick={() => onNav('dashboard')}
                 className="h-9 w-9 inline-flex items-center justify-center rounded-xl border"
                 style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}
                 title="返回工作台">
@@ -143,7 +121,7 @@ export default function AdminDataBoard({ onNav }: Props) {
                 平台数据大屏
               </h1>
               <p className="text-[11px] mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                数据更新于 {updatedAt.toLocaleTimeString('zh-CN')} · 时间口径为北京时间
+                {updatedAt?`概览更新于 ${updatedAt.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai'})}`:error?'概览未加载':'正在读取概览'} · 北京时间
               </p>
             </div>
           </div>
@@ -152,7 +130,7 @@ export default function AdminDataBoard({ onNav }: Props) {
             <div className="flex items-center rounded-lg border overflow-hidden"
               style={{ borderColor: 'var(--color-outline-variant)' }}>
               {[30, 90].map(d => (
-                <button key={d} onClick={() => setDays(d)}
+                <button key={d} aria-pressed={days===d} onClick={() => setDays(d)}
                   className="h-9 px-3 text-xs"
                   style={{
                     background: days === d ? 'var(--accent-green-dim)' : 'transparent',
@@ -179,23 +157,22 @@ export default function AdminDataBoard({ onNav }: Props) {
         )}
 
         {/* KPI 条 */}
-        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5">
-          {kpis.map((k, i) => {
+        <div aria-busy={summary.loading} className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5">
+          {!overview && Array.from({length:8},(_,i)=><div key={i} aria-hidden="true" className="h-[94px] rounded-xl" style={{background:'var(--color-surface-container)'}}/>)}
+          {kpis.map(k => {
             const Icon = k.icon
             return (
-              <motion.div key={k.label}
-                initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
-                className="rounded-xl border px-3 py-3"
+              <div key={k.label} className="min-h-[94px] rounded-xl border p-3"
                 style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>{k.label}</span>
+                  <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>{k.label}</span>
                   <Icon className="h-3.5 w-3.5" style={{ color: k.color }} />
                 </div>
-                <p className="text-xl font-bold tabular-nums mt-1" style={{ color: k.color }}>
+                <p className="text-xl font-bold tabular-nums mt-1" style={{ color: 'var(--color-on-surface)' }}>
                   {k.value.toLocaleString()}
                 </p>
-                <p className="text-[10px] truncate" style={{ color: 'var(--color-on-surface-variant)' }}>{k.sub}</p>
-              </motion.div>
+                <p className="text-[11px] truncate" style={{ color: 'var(--color-on-surface-variant)' }}>{k.sub}</p>
+              </div>
             )
           })}
         </div>
@@ -203,47 +180,47 @@ export default function AdminDataBoard({ onNav }: Props) {
         {/* 主图区 */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
           <div className="xl:col-span-2">
-            <ChartCard title={`近 ${days} 天新增`} subtitle="求职者 / 企业 / 企业岗位 / 简历" height={230}>
-              <TrendChart data={trend} series={SERIES} />
+            <ChartCard state={growth} title={`近 ${days} 天新增`} subtitle="求职者 / 企业 / 企业岗位 / 简历" height={230}>
+              <TrendChart data={growth.data?.days===days?growth.data.items:[]} series={SERIES} />
             </ChartCard>
           </div>
-          <ChartCard title="匹配记录状态" subtitle="企业端处理的进展" height={230}>
+          <ChartCard state={journeys} title="匹配记录状态" subtitle="企业端处理的进展" height={230}>
             {statusData.length ? <DonutChart data={statusData} /> : <FunnelBars steps={[]} />}
           </ChartCard>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          <ChartCard title="城市分布 Top 10" subtitle={`采集岗位共 ${jobs?.total ?? 0} 条`} height={230}>
+          <ChartCard state={postings} title="城市分布 Top 10" subtitle={`采集岗位共 ${jobs?.total ?? '—'} 条`} height={230}>
             <RankBars data={(jobs?.city || []).slice(0, 10)} unit=" 个" />
           </ChartCard>
-          <ChartCard title="薪资区间" subtitle="按岗位月薪中位数分桶" height={230}>
+          <ChartCard state={postings} title="薪资区间" subtitle={jobs?`按薪资区间中点，${jobs.salary_sample} 条可比样本`:'按薪资区间中点'} height={230}>
             <ColumnChart data={jobs?.salary || []} />
           </ChartCard>
-          <ChartCard title="技能热度 Top 12" subtitle="岗位技能标签出现次数" height={230}>
+          <ChartCard state={postings} title="技能热度 Top 12" subtitle="岗位技能标签出现次数" height={230}>
             <RankBars data={(jobs?.skills || []).slice(0, 12)} color="#8b5cf6" unit=" 次" />
           </ChartCard>
 
-          <ChartCard title="学历要求" subtitle="采集岗位口径" height={200}>
+          <ChartCard state={postings} title="学历要求" subtitle="采集岗位口径" height={200}>
             <DonutChart data={jobs?.education || []} />
           </ChartCard>
-          <ChartCard title="数据来源" subtitle="爬虫采集渠道" height={200}>
+          <ChartCard state={postings} title="数据来源" subtitle="爬虫采集渠道" height={200}>
             <DonutChart data={jobs?.source || []} />
           </ChartCard>
-          <ChartCard title="经验要求" subtitle="采集岗位口径" height={200}>
+          <ChartCard state={postings} title="经验要求" subtitle="采集岗位口径" height={200}>
             <DonutChart data={jobs?.experience || []} />
           </ChartCard>
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-          <ChartCard title="用户行为漏斗" subtitle="各环节规模，基准为在线简历数" height={230}>
+          <ChartCard state={journeys} title="各项功能覆盖人数" subtitle={`共 ${funnel?.base??'—'} 个求职者账号，各项独立去重`} height={230}>
             <FunnelBars steps={funnel?.steps || []} />
           </ChartCard>
-          <ChartCard title="模板使用排行" subtitle={`共 ${resumes?.total ?? 0} 份简历`} height={230}>
+          <ChartCard state={versions} title="模板使用排行" subtitle={`共 ${resumes?.total ?? '—'} 份简历`} height={230}>
             <RankBars
               data={(resumes?.templates || []).map(t => ({ name: templateName(t.key || t.name), value: t.value }))}
               color="#10b981" unit=" 份" />
           </ChartCard>
-          <ChartCard title="区块填写率" subtitle="简历各模块的填充比例" height={230}>
+          <ChartCard state={versions} title="区块填写率" subtitle="简历各模块的填充比例" height={230}>
             <div className="h-full flex flex-col justify-center gap-2">
               {(resumes?.sections || []).map(s => (
                 <div key={s.key} className="flex items-center gap-2">
@@ -259,10 +236,10 @@ export default function AdminDataBoard({ onNav }: Props) {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <ChartCard title="领域分布" subtitle="技术领域 Top 10" height={230}>
+          <ChartCard state={postings} title="领域分布" subtitle="技术领域 Top 10" height={230}>
             <RankBars data={(jobs?.field || []).slice(0, 10)} color="#f59e0b" unit=" 个" />
           </ChartCard>
-          <ChartCard title="分享访问 Top 5" subtitle={`累计 ${resumes?.shares.visits ?? 0} 次访问`} height={230}>
+          <ChartCard state={versions} title="分享访问 Top 5" subtitle={`累计 ${resumes?.shares.visits ?? '—'} 次访问`} height={230}>
             {(resumes?.shares.top.length ?? 0) ? (
               <div className="h-full overflow-auto space-y-2">
                 {resumes!.shares.top.map((s, i) => (
@@ -282,8 +259,8 @@ export default function AdminDataBoard({ onNav }: Props) {
         </div>
 
         <p className="text-[10px] leading-relaxed pt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-          口径说明：采集岗位来自 jobs 表（爬虫写入，求职者端浏览），企业岗位来自 enterprise_jobs 表（企业发布），两者不合并统计；
-          所有按天聚合均已从 UTC 转为北京时间。
+          采集岗位与企业自行发布的岗位分别统计。岗位分布最多延迟 30 秒，薪资只计入上下限完整、单位可比较的记录。
+          岗位诊断允许重复操作，覆盖人数按当前求职者账号去重。消息统计包含企业岗位和外部岗位咨询。
         </p>
       </div>
     </div>
