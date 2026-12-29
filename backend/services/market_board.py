@@ -6,14 +6,14 @@
 - 有效薪资：2000 ≤ min ≤ max ≤ 100000（元/月）
 - 技能：skill_tags JSON → 同义词归一 → 单岗位去重
 
-数据规模小（约 3k 岗位），一次读入内存聚合；结果缓存 5 分钟，
-避免每个图表请求都跨公网拉全表。
+岗位快照与技能索引共用 5 分钟有效期。企业私有岗位及其对标结果只在请求内处理。
 """
 from __future__ import annotations
 
 import json
 import math
 import re
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime
 from typing import Any, Iterable
@@ -22,6 +22,7 @@ from sqlalchemy import text
 
 from database import Job, get_session
 from services.public_snapshot import PublicSnapshot
+from time_util import CST, fmt
 
 CACHE_TTL = 300
 
@@ -263,7 +264,7 @@ def _salary_mid(lo: Any, hi: Any) -> float | None:
         lo_f, hi_f = float(lo), float(hi)
     except (TypeError, ValueError):
         return None
-    if lo_f < 2000 or hi_f > 100000 or hi_f < lo_f:
+    if not 2000 <= lo_f <= hi_f <= 100000:
         return None
     return (lo_f + hi_f) / 2
 
@@ -283,6 +284,7 @@ def _month_of(value: Any) -> str | None:
 def clean_jobs(raw_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     seen: set[tuple] = set()
+    labels: dict[str, str] = {}
     ordered = sorted(
         raw_rows,
         key=lambda r: (_source_priority(r.get('source')), -(r.get('id') or 0)),
@@ -301,7 +303,7 @@ def clean_jobs(raw_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         seen.add(key)
         months = r.get('salary_months')
-        skills = parse_skills(r.get('skill_tags'))
+        skills = [labels.setdefault(tag.casefold(), tag) for tag in parse_skills(r.get('skill_tags'))]
         rows.append({
             'id': r.get('id'),
             'title': title,
@@ -348,16 +350,17 @@ def _load_clusters(session) -> list[dict[str, Any]]:
 
 def _load_skill_changes(session) -> list[dict[str, Any]]:
     rows = session.execute(text("""
-        SELECT added_skills, removed_skills, created_at
+        SELECT job_id, added_skills, removed_skills, created_at
         FROM job_skill_changes
         ORDER BY created_at
     """)).mappings().all()
     out = []
     for r in rows:
         out.append({
+            'job_id': r['job_id'],
             'added': parse_skills(r['added_skills']),
             'removed': parse_skills(r['removed_skills']),
-            'at': r['created_at'].strftime('%Y-%m-%d') if hasattr(r['created_at'], 'strftime') else None,
+            'at': fmt(r['created_at'], '%Y-%m-%d') if isinstance(r['created_at'], datetime) else None,
         })
     return out
 
@@ -388,7 +391,8 @@ def _load_dataset() -> dict[str, Any]:
         'clusters': clusters,
         'changes': changes,
         'raw_count': len(raw_rows),
-        'loaded_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'benchmark_index': _BenchmarkIndex(rows),
+        'loaded_at': datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S'),
     }
     return dataset
 
@@ -599,7 +603,7 @@ def build_overview(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[
     salary_months = [{'label': k, 'count': v} for k, v in month_buckets.most_common()]
 
     # 发布时间覆盖（只统计有发布时间的样本，明确不是全市场规模；未来日期不进入覆盖图）
-    current_month = datetime.now().strftime('%Y-%m')
+    current_month = datetime.now(CST).strftime('%Y-%m')
     publish_counter = Counter(
         r['publish_month'] for r in rows
         if r['publish_month'] and r['publish_month'] <= current_month
@@ -610,17 +614,17 @@ def build_overview(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[
 
     # 自动结论
     insights = []
-    if cities:
+    if len(cities) > 1:
         top = cities[0]
         insight = f"{top['city']} 岗位量最高（{top['jobs']} 个，占 {top['share']}%）"
         if top['salary']['p50'] is not None:
             insight += f"，薪资中位数 {top['salary']['p50']}K"
         insights.append(insight)
     high_fields = [f for f in fields if f['salary']['sample'] >= 20]
-    if high_fields:
+    if len(high_fields) > 1:
         best = max(high_fields, key=lambda f: f['salary']['p50'] or 0)
         insights.append(
-            f"{best['field']} 薪资中位数最高（{best['salary']['p50']}K，样本 {best['salary']['sample']} 个）"
+            f"在薪资样本不少于 20 条的领域中，{best['field']} 的中位数最高（{best['salary']['p50']}K，样本 {best['salary']['sample']} 条）"
         )
     exp_known = [e for e in salary_by_experience if e['label'] in EXPERIENCE_LEVEL and e['sample'] >= 10]
     if len(exp_known) >= 2:
@@ -628,7 +632,7 @@ def build_overview(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[
         hi = max(exp_known, key=lambda e: EXPERIENCE_LEVEL[e['label']])
         if lo['p50'] and hi['p50'] and hi['p50'] > lo['p50']:
             insights.append(f"{hi['label']} 岗位薪资中位数比 {lo['label']} 高 {round((hi['p50'] / lo['p50'] - 1) * 100)}%")
-    if kpis['salary_coverage'] < 50:
+    if total and kpis['salary_coverage'] < 50:
         insights.append(f"仅 {kpis['salary_coverage']}% 的岗位带有效薪资，薪资结论按样本量解读")
     if source_mix:
         insights.append(f"样本主要来自 {source_mix[0]['source']}（{source_mix[0]['share']}%），来源结构会影响结论外推")
@@ -687,7 +691,7 @@ def build_skills(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
     skill_salary: dict[str, list[float]] = defaultdict(list)
     skill_field: dict[str, Counter[str]] = defaultdict(Counter)
     for r in rows:
-        for skill in {s for s in r['skills']}:
+        for skill in r['skills']:
             demand[skill] += 1
             if r['salary_mid'] is not None:
                 skill_salary[skill].append(r['salary_mid'])
@@ -700,14 +704,14 @@ def build_skills(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
     for name, count in ranked:
         vals = skill_salary[name]
         median = quantile(vals, 0.5)
-        premium = round((median / overall_median - 1) * 100, 1) if median and overall_median else None
+        premium = round((median / overall_median - 1) * 100, 1) if len(vals) >= 3 and median and overall_median else None
         if premium is None:
             quadrant = '样本不足'
-        elif count >= demand_mid and premium >= 0:
+        elif count >= demand_mid and premium > 0:
             quadrant = '高需求高溢价'
         elif count >= demand_mid:
             quadrant = '市场标配'
-        elif premium >= 0:
+        elif premium > 0:
             quadrant = '小众溢价'
         else:
             quadrant = '长尾技能'
@@ -755,16 +759,15 @@ def build_skills(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
     } for s in top_skills if s['name'] in network_set and s['name'] in linked_names]
 
     # 岗位簇景观（跟随筛选条件，只统计当前样本内的成员）
-    row_by_id = {r['id']: r for r in dataset['rows']}
-    filtered_ids = {r['id'] for r in rows}
+    row_by_id = {r['id']: r for r in rows}
     clusters = []
     for c in dataset['clusters']:
-        members = [row_by_id[jid] for jid in c['job_ids'] if jid in filtered_ids]
+        members = [row_by_id[jid] for jid in dict.fromkeys(c['job_ids']) if jid in row_by_id]
         if not members:
             continue
         skill_counter: Counter[str] = Counter()
         for r in members:
-            skill_counter.update({s for s in r['skills']})
+            skill_counter.update(r['skills'])
         cities = Counter(r['city'] for r in members if r['city'] != '未知')
         clusters.append({
             'id': c['id'],
@@ -780,21 +783,23 @@ def build_skills(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
     clusters.sort(key=lambda x: -x['member_count'])
     clusters = clusters[:20]
 
-    # 能力变更监测（原始记录，窗口很短，明确标注）
+    # 只统计能对应到当前筛选结果的变更。被去重的副本不再重复计数。
+    changes = [c for c in dataset['changes'] if c['job_id'] in row_by_id]
+    labels = {s.casefold(): s for s in demand}
     added: Counter[str] = Counter()
     removed: Counter[str] = Counter()
-    for change in dataset['changes']:
-        added.update(set(change['added']))
-        removed.update(set(change['removed']))
+    for change in changes:
+        added.update(labels.setdefault(s.casefold(), s) for s in change['added'])
+        removed.update(labels.setdefault(s.casefold(), s) for s in change['removed'])
     change_monitor = {
-        'records': len(dataset['changes']),
+        'records': len(changes),
         'window': {
-            'start': min((c['at'] for c in dataset['changes'] if c['at']), default=None),
-            'end': max((c['at'] for c in dataset['changes'] if c['at']), default=None),
+            'start': min((c['at'] for c in changes if c['at']), default=None),
+            'end': max((c['at'] for c in changes if c['at']), default=None),
         },
         'added': [{'name': k, 'count': v} for k, v in added.most_common(8)],
         'removed': [{'name': k, 'count': v} for k, v in removed.most_common(8)],
-        'note': '按岗位能力 diff 原始记录统计，仅覆盖最近几天，不能当作长期趋势',
+        'note': '统计所选岗位的技能标签变动次数，可能受描述修订或标签提取方式影响。',
     }
 
     return {
@@ -813,103 +818,140 @@ def build_skills(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
 
 # ── 招聘对标 ────────────────────────────────────────────────
 
-def _peer_rows(
-    rows: list[dict[str, Any]], own_skills: list[str], field: str,
-) -> tuple[list[dict[str, Any]], str]:
-    own_set = {s.casefold() for s in own_skills}
-    scored = []
-    for r in rows:
-        overlap = len(own_set & {s.casefold() for s in r['skills']})
-        if overlap:
-            scored.append((overlap, r))
-    strong = [r for overlap, r in scored if overlap >= 2]
-    if len(strong) >= 8:
-        return strong, 'same_skill'
-    same_field = [r for r in rows if r['field'] == field]
-    if len(same_field) >= 8:
-        return same_field, 'same_field'
-    if scored:
-        return [r for _, r in scored], 'same_skill'
-    return rows, 'market'
+class _Peers:
+    """一个参照群体只聚合一次。顺序沿用原始行，保证并列技能排名稳定。"""
+
+    def __init__(self, rows: list[dict[str, Any]]):
+        self.size = len(rows)
+        self.salaries: list[float] = []
+        self.levels: list[int] = []
+        demand: Counter[str] = Counter()
+        by_skill: dict[str, list[float]] = defaultdict(list)
+        for row in rows:
+            salary = row['salary_mid']
+            demand.update(row['skills'])
+            if salary is not None:
+                self.salaries.append(salary)
+                for skill in row['skills']:
+                    by_skill[skill].append(salary)
+            level = EXPERIENCE_LEVEL.get(row['experience'])
+            if level is not None:
+                self.levels.append(level)
+
+        self.salaries.sort()
+        self.stats = salary_stats(self.salaries)
+        self.levels.sort()
+        self.top = {}
+        for skill, count in demand.most_common(30):
+            median = quantile(by_skill[skill], 0.5)
+            self.top[skill.casefold()] = {
+                'name': skill,
+                'demand': count,
+                'share': _share(count, self.size),
+                'median_salary_k': round(median / 1000, 1) if median else None,
+            }
+
+
+class _BenchmarkIndex:
+    """公开岗位的快照索引。单个岗位已在 clean_jobs 中按技能去重。"""
+
+    def __init__(self, rows: list[dict[str, Any]]):
+        self.rows = rows
+        self.market = _Peers(rows)
+        self.skill_rows: dict[str, set[int]] = defaultdict(set)
+        self.by_field: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for pos, row in enumerate(rows):
+            self.by_field[row['field']].append(row)
+            for skill in row['skills']:
+                self.skill_rows[skill.casefold()].add(pos)
+
+    def matches(self, skills: frozenset[str], field: str) -> tuple[_Peers | None, str]:
+        seen: set[int] = set()
+        strong: set[int] = set()
+        for key in skills:
+            postings = self.skill_rows.get(key)
+            if postings:
+                # 在两个不同技能的岗位集合里出现，才算强匹配。
+                strong.update(seen.intersection(postings))
+                seen.update(postings)
+        if len(strong) >= 8:
+            positions = strong
+        elif len(self.by_field.get(field, ())) >= 8:
+            return None, 'same_field'
+        elif seen:
+            positions = seen
+        else:
+            return self.market, 'market'
+        return _Peers([self.rows[i] for i in sorted(positions)]), 'same_skill'
 
 
 def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: str = '') -> dict[str, Any]:
     rows = dataset['rows']
-    market_salary = [r['salary_mid'] for r in rows if r['salary_mid'] is not None]
-    market_median = quantile(market_salary, 0.5)
+    index = dataset.get('benchmark_index') or _BenchmarkIndex(rows)
+    market = index.market
+    market_median = quantile(market.salaries, 0.5)
+    max_demand = max(map(len, index.skill_rows.values()), default=1)
+    fields: dict[str, _Peers] = {}
+    matches: dict[tuple[frozenset[str], str], tuple[_Peers | None, str]] = {}
 
-    all_skill_demand: Counter[str] = Counter()
-    for r in rows:
-        all_skill_demand.update({s.casefold() for s in r['skills']})
-    max_demand = max(all_skill_demand.values(), default=1)
+    def field_group(name: str) -> _Peers:
+        if name not in fields:
+            fields[name] = _Peers(index.by_field.get(name, []))
+        return fields[name]
 
-    jobs_out = []
+    prepared = []
     for job in own_jobs:
         own_skills = parse_skills(job.skills_required)
-        own_set = {s.casefold() for s in own_skills}
+        own_set = frozenset(s.casefold() for s in own_skills)
         field = normalize_field(job.title or '', own_skills)
-        peers, peer_basis = _peer_rows(rows, own_skills, field)
-        peer_salaries = [r['salary_mid'] for r in peers if r['salary_mid'] is not None]
-        salary_basis = peer_basis if peer_basis in ('same_skill', 'same_field') else 'market'
+        prepared.append((job, own_skills, (own_set, field)))
 
-        # 同技能薪资样本不足时，逐级降级到同领域 / 全市场，避免用 6 条样本下结论
-        if len(peer_salaries) < 10:
-            field_salaries = [
-                r['salary_mid'] for r in rows
-                if r['field'] == field and r['salary_mid'] is not None
-            ]
-            if len(field_salaries) > len(peer_salaries):
-                peer_salaries = field_salaries
-                salary_basis = 'same_field'
-            if len(peer_salaries) < 10:
-                peer_salaries = market_salary
-                salary_basis = 'market'
+    jobs_out = []
+    remaining = Counter(signature for _, _, signature in prepared)
+    for job, own_skills, signature in prepared:
+        own_set, field = signature
+        remaining[signature] -= 1
+        match = matches.get(signature)
+        if match is None:
+            match = index.matches(own_set, field)
+            # 企业岗位组合只在本次调用中复用，限制不同组合的额外内存。
+            if remaining[signature] and len(matches) < 64:
+                matches[signature] = match
+        elif not remaining[signature]:
+            del matches[signature]
+        peers, peer_basis = match
+        if peers is None:
+            peers = field_group(field)
+
+        salary_group, salary_basis = peers, peer_basis
+        if len(peers.salaries) < 10:
+            group = field_group(field)
+            if len(group.salaries) >= 10:
+                salary_group, salary_basis = group, 'same_field'
+            else:
+                salary_group, salary_basis = market, 'market'
+        peer_salaries = salary_group.salaries
 
         lo, hi = job.salary_min, job.salary_max
         own_mid_k = ((lo + hi) / 2) if lo and hi else None
         salary_pct = None
         if peer_salaries and own_mid_k:
-            below = sum(1 for v in peer_salaries if v <= own_mid_k * 1000)
+            below = bisect_right(peer_salaries, own_mid_k * 1000)
             salary_pct = _share(below, len(peer_salaries))
 
-        peer_demand: Counter[str] = Counter()
-        display_name: dict[str, str] = {}
-        for r in peers:
-            for skill in r['skills']:
-                key = skill.casefold()
-                peer_demand[key] += 1
-                display_name.setdefault(key, skill)
-
-        top10 = [k for k, _ in peer_demand.most_common(10)]
+        top10 = list(peers.top)[:10]
         coverage = _share(sum(1 for k in top10 if k in own_set), len(top10)) if top10 else None
-
-        missing = []
-        for key, count in peer_demand.most_common(30):
-            if key in own_set:
-                continue
-            vals = [r['salary_mid'] for r in peers if any(s.casefold() == key for s in r['skills']) and r['salary_mid']]
-            median = quantile(vals, 0.5)
-            missing.append({
-                'name': display_name.get(key, key),
-                'demand': count,
-                'share': _share(count, len(peers)),
-                'median_salary_k': round(median / 1000, 1) if median else None,
-            })
-            if len(missing) >= 5:
-                break
+        missing = [item.copy() for key, item in peers.top.items() if key not in own_set][:5]
 
         heat = None
         if own_skills:
-            heat = round(sum(all_skill_demand.get(s.casefold(), 0) / max_demand for s in own_skills) / len(own_skills) * 100, 1)
+            heat = round(sum(len(index.skill_rows.get(s.casefold(), ())) / max_demand for s in own_skills) / len(own_skills) * 100, 1)
 
         own_level = EXPERIENCE_LEVEL.get(norm_experience(job.experience))
         friendly = None
-        if own_level is not None:
-            peer_levels = [EXPERIENCE_LEVEL.get(r['experience']) for r in peers]
-            peer_levels = [x for x in peer_levels if x is not None]
-            if peer_levels:
-                stricter_share = sum(1 for x in peer_levels if x <= own_level) / len(peer_levels) * 100
-                friendly = round(100 - stricter_share, 1)
+        if own_level is not None and peers.levels:
+            stricter_share = bisect_right(peers.levels, own_level) / len(peers.levels) * 100
+            friendly = round(100 - stricter_share, 1)
 
         radar = [
             {'axis': '薪资竞争力', 'value': salary_pct},
@@ -928,8 +970,8 @@ def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: 
             'salary_max_k': hi,
             'own_mid_k': own_mid_k,
             'salary_percentile': salary_pct,
-            'market_salary': salary_stats(peer_salaries),
-            'peer_count': len(peers),
+            'market_salary': salary_group.stats.copy(),
+            'peer_count': peers.size,
             'peer_basis': peer_basis,
             'salary_basis': salary_basis,
             'salary_sample': len(peer_salaries),
@@ -941,7 +983,7 @@ def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: 
             'radar': radar,
             'competitiveness': score,
             'missing_skills': missing,
-            'peer_top_skills': [{'name': display_name.get(k, k), 'count': c} for k, c in peer_demand.most_common(8)],
+            'peer_top_skills': [{'name': s['name'], 'count': s['demand']} for s in list(peers.top.values())[:8]],
         })
 
     jobs_out.sort(key=lambda x: (x['competitiveness'] is None, -(x['competitiveness'] or 0)))
@@ -972,28 +1014,14 @@ def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: 
         'missing_skills': overall_missing,
     }
 
-    market_counter: Counter[str] = Counter()
-    for r in rows:
-        market_counter.update({s for s in r['skills']})
-    market_top_skills = []
-    for name, count in market_counter.most_common(10):
-        vals = [r['salary_mid'] for r in rows if name in r['skills'] and r['salary_mid']]
-        median = quantile(vals, 0.5)
-        market_top_skills.append({
-            'name': name,
-            'demand': count,
-            'share': _share(count, len(rows)),
-            'median_salary_k': round(median / 1000, 1) if median else None,
-        })
-
     return {
         'has_jobs': bool(jobs_out),
         'summary': summary,
         'jobs': jobs_out,
         'market': {
             'median_salary_k': round(market_median / 1000, 1) if market_median else None,
-            'salary_sample': len(market_salary),
-            'top_skills': market_top_skills,
+            'salary_sample': len(market.salaries),
+            'top_skills': [skill.copy() for skill in list(market.top.values())[:10]],
         },
         'meta': {
             'loaded_at': dataset['loaded_at'],
