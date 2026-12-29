@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, ReactNode } from 'react'
-import { resolveUserSkills, skillKey, type SkillMark, type UserSkillCategory } from './userSkills'
+import { effectiveMarks, type ResolvedSkillCategory, resolveUserSkills, skillKey, type SkillMark, type UserSkillCategory } from './userSkills'
 
 import { useMatchSession, type MatchSession } from './matchSession'
 
@@ -84,12 +84,13 @@ interface Change { name: string; mastered: boolean }
 interface LearningCtx {
   recentResumeId?: number
   masteredSkills: Set<string>
-  skillCategories: UserSkillCategory[]
+  skillCategories: ResolvedSkillCategory[]
+  learningMarks: Map<string, SkillMark>
   skillsLoading: boolean
   skillsError: string
   refreshSkills: () => Promise<void>
   pendingMarks: Map<string, Change>
-  failedMark: Change | null
+  failedMarks: Map<string, Change>
   setMastery: (skill: string, mastered: boolean) => Promise<void>
   historyCount: number | null
   historyError: string
@@ -99,13 +100,23 @@ interface LearningCtx {
 
 const Ctx = createContext<LearningCtx>({
   masteredSkills: new Set(),
-  skillCategories: [], skillsLoading: true, skillsError: '', refreshSkills: async () => {},
-  pendingMarks: new Map(), failedMark: null, setMastery: async () => {},
+  skillCategories: [], learningMarks: new Map(), skillsLoading: true, skillsError: '', refreshSkills: async () => {},
+  pendingMarks: new Map(), failedMarks: new Map(), setMastery: async () => {},
   historyCount: null, historyError: '', diagnosisHistory: [],
   refreshHistory: async () => {},
 })
 
 export const useLearning = () => useContext(Ctx)
+
+export function SkillSaveErrors() {
+  const { failedMarks, setMastery } = useLearning()
+  return <>{[...failedMarks].map(([key, { name, mastered }]) => (
+    <p key={key} role="alert" className="text-sm [overflow-wrap:anywhere]">
+      「{name}」的学习标记未能确认。
+      <button className="ml-2 underline min-h-10" onClick={() => void setMastery(name, mastered)}>重试保存</button>
+    </p>
+  ))}</>
+}
 
 export function LearningProvider({ children, refreshKey }: { children: ReactNode; refreshKey?: string }) {
   const session = useMatchSession()
@@ -115,10 +126,11 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
   const historyChain = useRef(Promise.resolve())
   const changes = useRef(new Map<string, Change>())
   const [pendingMarks, setPending] = useState(new Map<string, Change>())
-  const [failedMark, setFailed] = useState<Change | null>(null)
+  const [failedMarks, setFailed] = useState(new Map<string, Change>())
   const [source, setSource] = useState<SkillSource>({ marks: [] })
+  const learningMarks = useMemo(() => effectiveMarks(source.marks), [source.marks])
   const skillCategories = useMemo(() => resolveUserSkills(source.skills,
-    [{ section_type: 'skills', content: { categories: source.categories } }], source.marks), [source])
+    [{ section_type: 'skills', content: { categories: source.categories } }], learningMarks), [source, learningMarks])
   const masteredSkills = useMemo(() => new Set(skillCategories.flatMap(c => c.skills)), [skillCategories])
   const [skillsLoading, setSkillsLoading] = useState(true)
   const [skillsError, setSkillsError] = useState('')
@@ -147,6 +159,17 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
       if (!response.ok || !success || !profile || !Array.isArray(data)) throw new Error()
       if (request !== skillsRequest.current || !session.current()) return
       hasLoadedSkills.current = true
+      // A timed-out write may have committed. Reconcile only matching global choices.
+      setFailed(prev => {
+        if (!prev.size) return prev
+        const confirmed = effectiveMarks(data)
+        const next = new Map(prev)
+        for (const [key, intent] of prev) {
+          const mark = confirmed.get(key)
+          if (mark && mark.job_id == null && !!mark.mastered === intent.mastered) next.delete(key)
+        }
+        return next
+      })
       setSource({ skills: profile.skills, categories: profile.categories, marks: data,
         recentResumeId: Number.isSafeInteger(profile.recent_resume_id) && profile.recent_resume_id > 0
           ? profile.recent_resume_id : undefined })
@@ -170,7 +193,12 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
     const busy = queue.has(key)
     queue.set(key, { name, mastered })
     setPending(new Map(queue))
-    setFailed(prev => prev && skillKey(prev.name) === key ? null : prev)
+    setFailed(prev => {
+      if (!prev.has(key)) return prev
+      const next = new Map(prev)
+      next.delete(key)
+      return next
+    })
     if (busy) return
     ++skillsRequest.current
     skillsController.current?.abort()
@@ -193,7 +221,7 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
           mark.job_id != null || skillKey(mark.skill_name) !== skillKey(data.skill_name))] }))
       } catch {
         if (!session.current()) return
-        if (queue.get(key)?.mastered === intent.mastered) setFailed(intent)
+        if (queue.get(key)?.mastered === intent.mastered) setFailed(prev => new Map(prev).set(key, intent))
       } finally { window.clearTimeout(timer) }
       if (queue.get(key)?.mastered === intent.mastered) queue.delete(key)
     }
@@ -256,8 +284,8 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
 
   return (
     <Ctx.Provider value={{
-      masteredSkills, pendingMarks, failedMark, setMastery,
-      recentResumeId: source.recentResumeId, skillCategories, skillsLoading, skillsError, refreshSkills: fetchSkills,
+      masteredSkills, pendingMarks, failedMarks, setMastery,
+      recentResumeId: source.recentResumeId, skillCategories, learningMarks, skillsLoading, skillsError, refreshSkills: fetchSkills,
       diagnosisHistory, historyCount, historyError, refreshHistory,
     }}>
       {children}

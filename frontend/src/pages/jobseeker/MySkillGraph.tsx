@@ -36,9 +36,9 @@ export default function MySkillGraph() {
   const { setPage } = JSNav.use()
   const session = useMatchSession()
   const [openError, setOpenError] = useState(false)
-  const { masteredSkills, diagnosisHistory, historyCount, historyError, refreshHistory, skillsLoading: loading, skillsError, refreshSkills } = useLearning()
-  const allSkills = Array.from(masteredSkills).sort()
-  const skillCount = loading || skillsError ? '—' : allSkills.length
+  const { masteredSkills, skillCategories, recentResumeId, diagnosisHistory, historyCount, historyError, refreshHistory, skillsLoading: loading, skillsError, refreshSkills } = useLearning()
+  const skillCount = loading || skillsError ? '—' : masteredSkills.size
+  const linkedResume = recentResumeId && skillCategories.some(c => c.source === 'resume') ? recentResumeId : null
   const latest = diagnosisHistory[0]
   const missing = latest?.skills?.miss ?? []
   const missingSorted = remainingSkills(missing, masteredSkills)
@@ -66,28 +66,23 @@ export default function MySkillGraph() {
         <div className="flex-1 min-w-0 space-y-6">
           {/* ── 3D 能力星系 ── */}
           <PersonalExperienceGraph onOpenResume={() => setPage('resume-center')} />
-          {/* ── 已掌握技能 ── */}
           <section className="rounded-2xl border p-4 sm:p-8" style={sectionStyle}>
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
-                已掌握技能 · {skillCount}
-              </h3>
-              <button onClick={() => setPage('profile-home')} className="text-xs font-medium flex items-center gap-1"
-                style={{ color: 'var(--color-primary)' }}>
-                去个人主页补全 <ArrowRight className="h-3 w-3" />
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 mb-3">
+              <h3 className="text-lg font-black">我的技能 · {skillCount}</h3>
+              {!loading && !skillsError && <button
+                onClick={() => {
+                  if (linkedResume) location.hash = '/resume-center?resumeId=' + linkedResume
+                  else setPage('profile-home')
+                }}
+                className="min-h-11 text-sm font-medium flex items-center gap-1 text-[var(--color-primary)]">
+                {linkedResume ? '编辑简历' : '编辑个人资料'} <ArrowRight className="h-4 w-4" />
+              </button>}
             </div>
             {loading ? (
-              <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>加载中...</p>
+              <p role="status" className="text-sm">正在读取技能…</p>
             ) : skillsError ? (
               <p role="status" className="text-sm">{skillsError}<button onClick={() => void refreshSkills()} className="ml-3 underline">重试</button></p>
-            ) : allSkills.length === 0 ? (
-              <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>
-                还没有技能记录。去「岗位」页先做一次诊断,或到个人主页补全技能。
-              </p>
-            ) : (
-              <SkillCardGrid skills={allSkills} />
-            )}
+            ) : <SkillCardGrid />}
           </section>
 
           {/* ── 最近诊断 ── */}
@@ -139,7 +134,7 @@ export default function MySkillGraph() {
               <div className="flex items-start gap-2">
                 <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" style={{ color: 'var(--color-outline)' }} />
                 <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  {missing.length ? '本次诊断的待补项已全部标记为掌握。' : latest ? '最近一次诊断没有发现技能缺口。' : '完成岗位诊断后，可在这里查看待补技能。'}
+                  {missing.length ? '本次诊断的待补项都已出现在你的技能记录里。' : latest ? '最近一次诊断没有发现技能缺口。' : '完成岗位诊断后，可在这里查看待补技能。'}
                 </p>
               </div>
             ) : (

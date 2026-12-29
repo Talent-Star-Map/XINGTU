@@ -4,7 +4,7 @@ import { BookOpen, Check, CheckCircle, Plus, ArrowRight, Compass, Rocket, Brain,
 import LearningChat from '../../components/match/LearningChat'
 import { skillKey } from '../../lib/userSkills'
 import { JSNav } from '../../lib/NavContext'
-import { useLearning } from '../../lib/LearningContext'
+import { SkillSaveErrors, useLearning } from '../../lib/LearningContext'
 import { groupMissingSkills, activePhases, estimateWeeks, PHASE_TITLES, targetFromHistory } from '../../lib/learningPhases'
 
 interface Phase { phase: string; title: string; duration: string; icon: any; skills: string[]; color: string; tip: string }
@@ -119,7 +119,7 @@ function StudyLinks({ skills }: { skills: string[] }) {
 export default function LearningPath() {
   const session = useMatchSession()
   const { setPage } = JSNav.use()
-  const { masteredSkills, pendingMarks, failedMark, setMastery, skillsError, skillsLoading, refreshSkills,
+  const { masteredSkills, pendingMarks, setMastery, skillsError, skillsLoading, refreshSkills,
     diagnosisHistory, historyCount, historyError, refreshHistory } = useLearning()
   // A background refresh must not change a goal in progress.
   const [saved] = useState(() => selectedTarget(session))
@@ -190,8 +190,7 @@ export default function LearningPath() {
         <p className="mt-1 text-sm" style={mutedStyle}>{targetJob.company}</p>
       </section>
       {skillsError && <p role="alert">{skillsError} <button className="underline" onClick={() => void refreshSkills()}>重新加载</button></p>}
-      {failedMark && <p role="alert">未能确认「{failedMark.name}」的保存结果。<button className="underline"
-        onClick={() => void setMastery(failedMark.name, failedMark.mastered)}>重试保存</button></p>}
+      <SkillSaveErrors />
       {!phases.length && <section className="rounded-2xl border p-6" style={panelStyle}><CheckCircle className="h-6 w-6 mb-3 text-emerald-500" /><h2 className="font-semibold">当前没有待补齐的学习阶段</h2><p className="mt-2 text-sm leading-6" style={mutedStyle}>可继续向小星提问，安排项目实践，或更换岗位重新诊断。技能记录反映自评情况，实际能力仍需通过实践验证。</p></section>}
       {phases.length > 1 && <section aria-label="选择学习阶段" className="rounded-2xl border p-4 sm:p-5" style={panelStyle}>
         <div className="mb-4 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold">你的学习路径</h2><span className="text-xs" style={mutedStyle}>选择阶段，专注当前任务</span></div>

@@ -1,5 +1,8 @@
 /** 三个个人页面共用的技能口径，不按岗位分别统计同一个技能。 */
 export interface UserSkillCategory { name: string; skills: string[] }
+export interface ResolvedSkillCategory extends UserSkillCategory {
+  source: 'resume' | 'account' | 'learning'
+}
 export interface SkillMark { skill_name: string; mastered: boolean | number; job_id?: number | null }
 export const skillKey = (skill: string) => skill.trim().toLocaleLowerCase()
 
@@ -8,33 +11,49 @@ export function latestResume<T extends { id: number | string; updated_at?: strin
     (b.updated_at || b.created_at || '').localeCompare(a.updated_at || a.created_at || '') || Number(b.id) - Number(a.id))[0]
 }
 
-export function resolveUserSkills(profileSkills: string | string[] | undefined, sections: any[], marks: SkillMark[]): UserSkillCategory[] {
+/** Entries arrive newest first. The latest global choice overrides all older job-specific marks. */
+export function effectiveMarks(marks: SkillMark[]): Map<string, SkillMark> {
+  const result = new Map<string, SkillMark>()
+  for (const mark of marks) {
+    if (typeof mark?.skill_name !== 'string' || !mark.skill_name.trim()) continue
+    const key = skillKey(mark.skill_name)
+    const prior = result.get(key)
+    if (!prior || (prior.job_id != null && (mark.job_id == null || (!prior.mastered && mark.mastered)))) {
+      result.set(key, mark)
+    }
+  }
+  return result
+}
+
+export function resolveUserSkills(profileSkills: string | string[] | undefined, sections: any[], marks: SkillMark[] | Map<string, SkillMark>): ResolvedSkillCategory[] {
   const content = sections.find(s => (s.section_type || s.type) === 'skills' && s.visible !== 0 && s.visible !== false)?.content
   const categories: UserSkillCategory[] = (content?.categories || []).map((c: any) => ({
     name: String(c.name || '其他技能'), skills: Array.isArray(c.skills) ? c.skills.filter((s: unknown) => typeof s === 'string') : [],
   }))
-  const source = categories.some(c => c.skills.some(s => s.trim())) ? categories : [{
+  const fromResume = categories.some(c => c.skills.some(s => s.trim()))
+  const source = fromResume ? categories : [{
     name: '技能特长', skills: Array.isArray(profileSkills) ? profileSkills : (profileSkills || '').split(/[,，、;；\n]+/),
   }]
-  const skills = new Map<string, { name: string; category: string }>()
+  const selected = Array.isArray(marks) ? effectiveMarks(marks) : marks
+  const groups = new Map<string, ResolvedSkillCategory>()
+  const seen = new Set<string>()
   for (const category of source) for (const raw of category.skills) {
-    const name = raw.trim()
-    if (name && !skills.has(skillKey(name))) skills.set(skillKey(name), { name, category: category.name })
+    const name = typeof raw === 'string' ? raw.trim() : ''
+    const key = skillKey(name)
+    const mark = selected.get(key)
+    if (!name || seen.has(key) || (mark && mark.job_id == null && !mark.mastered)) continue
+    seen.add(key)
+    const group: ResolvedSkillCategory = groups.get(category.name) || {
+      name: category.name, source: fromResume ? 'resume' : 'account', skills: [],
+    }
+    group.skills.push(name)
+    groups.set(category.name, group)
   }
-  const bySkill = new Map<string, SkillMark[]>()
-  for (const mark of marks) {
-    if (!mark.skill_name?.trim()) continue
-    const key = skillKey(mark.skill_name)
-    bySkill.set(key, [...(bySkill.get(key) || []), mark])
+  const learned: string[] = []
+  for (const [key, mark] of selected) {
+    if (mark.mastered && !seen.has(key)) learned.push(mark.skill_name.trim())
   }
-  for (const [key, records] of bySkill) {
-    // 全局手动标记优先；旧的按岗位记录只作为没有全局标记时的补充。
-    const global = records.find(r => r.job_id == null)
-    const mastered = global ? Boolean(global.mastered) : records.some(r => Boolean(r.mastered))
-    if (global && !mastered) skills.delete(key)
-    else if (mastered && !skills.has(key)) skills.set(key, { name: records[0].skill_name.trim(), category: '学习已掌握' })
-  }
-  const groups = new Map<string, string[]>()
-  for (const skill of skills.values()) groups.set(skill.category, [...(groups.get(skill.category) || []), skill.name])
-  return Array.from(groups, ([name, skills]) => ({ name, skills }))
+  const result = Array.from(groups.values())
+  if (learned.length) result.push({ name: '学习标记', skills: learned, source: 'learning' })
+  return result
 }

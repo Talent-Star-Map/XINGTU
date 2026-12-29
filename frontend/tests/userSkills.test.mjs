@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/lib/userSkills.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { resolveUserSkills, latestResume } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { resolveUserSkills, latestResume, effectiveMarks } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 const section = categories => [{ section_type: 'skills', content: { categories } }]
 const names = groups => groups.flatMap(g => g.skills)
 
@@ -37,6 +37,17 @@ test('学习新增技能合并，全局取消掌握覆盖简历和旧岗位记�
 test('没有有效简历技能才回退账号技能，空白不计数', () => {
   assert.deepEqual(names(resolveUserSkills('Python，SQL; Python\nDocker', section([{ name: '空分类', skills: [' '] }]), [])), ['Python', 'SQL', 'Docker'])
   assert.deepEqual(resolveUserSkills('', [], []), [])
+})
+
+test('区分简历自定义分类和学习记录，即使名称相同，不显示未确认的标记', () => {
+  const marks = effectiveMarks([
+    { skill_name: 'Java', mastered: false }, { skill_name: 'java', mastered: true },
+    { skill_name: 'Docker', mastered: true, job_id: 11 }, { skill_name: 'docker', mastered: true },
+    { skill_name: 'R', mastered: false, job_id: 15 }, { skill_name: 'r', mastered: true, job_id: 2 },
+  ])
+  const groups = resolveUserSkills('', section([{name:'学习标记', skills:['Python','Java']}]), marks)
+  assert.deepEqual(groups.map(g => [g.source, g.skills]), [['resume',['Python']],['learning',['docker','r']]])
+  assert.equal(resolveUserSkills('Python', [{...section([{skills:['SQL']}])[0],visible:false}], [])[0].source, 'account')
 })
 
 test('同时间的简历以ID确定最新一份，不改变原列表', () => {
