@@ -1,9 +1,12 @@
 """原始简历附件：归属校验、历史元数据及本机 Word/PDF 预览。"""
+from collections import OrderedDict
+from concurrent.futures import Future
 import json
 import mimetypes
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Lock, Timer
 
 from fastapi import HTTPException
 
@@ -42,20 +45,46 @@ def remember_filename(path: Path, original_filename: str) -> None:
     temporary.replace(record)
 
 
-def metadata(path: Path) -> dict:
+def save_extraction(path: Path, original: str, result: dict) -> dict:
+    """Publish only complete, successful parses. A late response cannot restore a deleted attachment."""
     from datetime import datetime
-    data = cached_data(path)
+    if not path.is_file():
+        raise HTTPException(404, '附件已删除')
+    data = result.get('data') or {}
+    if result.get('success') and data:
+        cache = Path(str(path) + '.json')
+        from uuid import uuid4
+        tmp = path.with_name(f'.{uuid4().hex}.tmp')
+        try:
+            tmp.write_text(json.dumps({**data, 'filename': original, 'parsed_at': datetime.now().isoformat()},
+                                      ensure_ascii=False), encoding='utf-8')
+            tmp.replace(cache)
+            if not path.is_file():
+                cache.unlink(missing_ok=True)
+                raise HTTPException(404, '附件已删除')
+        finally:
+            tmp.unlink(missing_ok=True)
+    try:
+        return {**result, 'data': {**data, 'attachment': metadata(path, data if result.get('success') else None)}}
+    except FileNotFoundError:
+        raise HTTPException(404, '附件已删除') from None
+
+
+def metadata(path: Path, data: dict | None = None, *, brief: bool = False) -> dict:
+    from datetime import datetime
     try:
         original = json.loads(Path(str(path) + '.metadata').read_text(encoding='utf-8')).get('original_filename')
     except (OSError, ValueError, AttributeError):
         original = None
+    if data is None and (not brief or not original):
+        data = cached_data(path)
     stat = path.stat()
     return {
         'path': path.name, 'filename': Path(str(original or data.get('filename') or path.name).replace('\\', '/')).name,
         'date': datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M'),
         'size': stat.st_size, 'extension': path.suffix[1:].lower(),
         'content_type': mimetypes.guess_type(path.name)[0] or 'application/octet-stream',
-        'parsed_available': bool(data),
+        'parsed_available': bool(data) if data is not None else Path(str(path) + '.json').is_file(),
     }
 
 
@@ -81,18 +110,81 @@ def word_pdf(path: Path) -> bytes:
             raise HTTPException(422, '该Word附件无法预览，请下载原文件查看') from None
 
 
+# Each request has already passed owned_path. Share the expensive conversion,
+# never a public URL or a logged-in user's authorization. Bound live conversions
+# and the number, size and lifetime of private in-memory results per worker.
+_previews: OrderedDict[tuple, tuple[bytes, Timer]] = OrderedDict()
+_converting: dict[tuple, Future[bytes]] = {}
+_preview_lock = Lock()
+
+
+def discard_preview(path: Path) -> None:
+    with _preview_lock:
+        for key in list(_previews):
+            if key[0] == path:
+                _previews.pop(key)[1].cancel()
+
+
+def _identity(path: Path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        raise HTTPException(404, '附件已删除') from None
+    return path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def word_preview(path: Path) -> bytes:
+    with _preview_lock:
+        key = _identity(path)
+        if key in _previews:
+            return _previews[key][0]
+        pending = _converting.get(key)
+        if pending is None:
+            if len(_converting) >= 2:
+                raise HTTPException(503, '正在转换其他文档，请稍后重试或下载原件。')
+            future = _converting[key] = Future()
+    if pending is not None:
+        return pending.result()
+    try:
+        content = word_pdf(path)
+        with _preview_lock:
+            if _identity(path) != key:
+                raise HTTPException(409, '文件已更新，请重新打开附件')
+            if len(content) <= 2 * 1024 * 1024:
+                while len(_previews) >= 8:
+                    _previews.popitem(last=False)[1][1].cancel()
+
+                def expire():
+                    with _preview_lock:
+                        _previews.pop(key, None)
+
+                timer = Timer(90, expire)
+                timer.daemon = True
+                timer.start()
+                _previews[key] = content, timer
+        future.set_result(content)
+        return content
+    except BaseException as exc:
+        future.set_exception(exc)
+        raise
+    finally:
+        with _preview_lock:
+            _converting.pop(key, None)
+
+
 def pdf_page(source, number: int) -> tuple[bytes, int]:
     """只渲染当前页，兼容没有原生 PDF 插件的浏览器。"""
     from io import BytesIO
+    from services.resume_ocr import PDF_RENDER_LOCK
     import pypdfium2
     try:
-        with pypdfium2.PdfDocument(source) as document:
+        with PDF_RENDER_LOCK, pypdfium2.PdfDocument(source) as document:
             total = len(document)
             if number > total:
                 raise HTTPException(400, '预览页码超出范围')
             page = document[number - 1]
             try:
-                bitmap = page.render(scale=min(1.5, 1600 / max(1, page.get_width())))
+                bitmap = page.render(scale=min(1.5, 1600 / max(1, page.get_width()), 3200 / max(1, page.get_height())))
                 try:
                     output = BytesIO()
                     bitmap.to_pil().save(output, format='PNG')

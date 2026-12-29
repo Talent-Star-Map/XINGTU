@@ -72,7 +72,7 @@ interface Props { onLogout: () => void }
 
 const profileItems: { key: JSPage; icon: any; label: string }[] = [
   { key: 'profile-home', icon: User, label: '个人主页' },
-  { key: 'resume', icon: Upload, label: '简历管理' },
+  { key: 'resume', icon: Upload, label: '简历附件' },
   { key: 'my-skill-graph', icon: Activity, label: '我的能力图谱' },
 ]
 

@@ -1,267 +1,261 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
-import { Save, User, MapPin, GraduationCap, Briefcase, Target, Star, Building, Loader2, CheckCircle, AlertCircle, Mail, Phone, Search, X } from 'lucide-react'
-import ProfileSidebar from '../../components/ProfileSidebar'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, Loader2, Plus, X } from 'lucide-react'
+import ActionDialog from '../../components/ActionDialog'
+import { JSNav } from '../../lib/NavContext'
+import { changes, getProfile, keys, pendingSkills, profileFields, projectsOf, suggestions, values,
+  type Field, type Profile, type Project } from '../../lib/profileDraft'
+import type { ExtractedResume } from '../../lib/resumeAttachments'
+import './profile.css'
 
-const requiredFields = ['real_name', 'phone', 'education', 'target_position']
-
-interface Field {
-  icon: any; label: string; key: string; required: boolean
-  type?: string; opts?: { v: string; l: string }[]; placeholder?: string
+type Props = {
+  focus?: Field
+  profile?: Profile
+  source?: ExtractedResume
+  onClose: () => void
+  onSaved: (profile: Profile) => void
 }
 
-const basicFields: Field[] = [
-  { icon: User, label: '姓名', key: 'real_name', required: true, placeholder: '请输入真实姓名' },
-  { icon: User, label: '性别', key: 'gender', type: 'select', opts: [{ v: '女', l: '女' }, { v: '男', l: '男' }], required: false },
-  { icon: User, label: '年龄', key: 'age', placeholder: '请输入年龄', required: false },
-  { icon: Building, label: '学历', key: 'education', type: 'select', opts: [{ v: '本科', l: '本科' }, { v: '大专', l: '大专' }, { v: '硕士', l: '硕士' }, { v: '博士', l: '博士' }], required: true },
-  { icon: GraduationCap, label: '学校', key: 'school', placeholder: '请输入毕业院校', required: false },
-  { icon: MapPin, label: '所在城市', key: 'city', placeholder: '如：北京', required: false },
-  { icon: Target, label: '目标城市', key: 'target_city', placeholder: '期望工作城市', required: false },
-  { icon: Briefcase, label: '工作经验', key: 'experience', placeholder: '如：3年 / 应届', required: false },
-  { icon: Star, label: '期望薪资', key: 'expected_salary', placeholder: '如：15K-25K', required: false },
-  { icon: Target, label: '目标岗位', key: 'target_position', placeholder: '如：Java后端开发', required: true },
-]
+const limits: Partial<Record<Field,number>> = {
+  real_name:100, gender:10, phone:50, education:50, school:200, city:100, target_city:100,
+  expected_salary:50, target_position:200, experience:100, skills:500, bio:500,
+}
+const choices: Partial<Record<Field,string[]>> = {
+  gender:['女','男'], education:['高中','中专','大专','本科','硕士','博士'],
+}
+const examples: Partial<Record<Field,string>> = {
+  target_position:'如 数据分析师', experience:'如 应届或 3 年', expected_salary:'如 8K–12K',
+  skills:'用逗号分隔，如 Python, SQL',
+}
 
-export default function ProfileEdit() {
-  const [form, setForm] = useState<any>({})
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [errors, setErrors] = useState<string[]>([])
-
+// 资料编辑与附件提取使用同一套表单，只有明确确认过的差异会被写回。
+export default function ProfileEdit(props:Props) {
+  const [initial,setInitial] = useState(props.profile)
+  const [error,setError] = useState(false)
   useEffect(() => {
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) return
-    fetch(`/api/auth/profile`).then(r => r.json()).then(d => {
-      if (d.success) {
-        const p = d.data; setForm({
-          real_name: p.real_name || '', gender: p.gender || '女', age: p.age?.toString() || '',
-          phone: p.phone || '', email: p.email || '', education: p.education || '本科',
-          school: p.school || '', city: p.city || '', target_city: p.target_city || '',
-          experience: p.experience || '', expected_salary: p.expected_salary || '',
-          target_position: p.target_position || '', skills: p.skills || '', bio: p.bio || '',
-        })
-      }
-      setLoading(false)
-    }).catch(() => setLoading(false))
-  }, [])
+    if (initial || error) return
+    const c = new AbortController()
+    const timeout = setTimeout(() => c.abort(),12000)
+    let active = true
+    getProfile(c.signal).then(p => { if (active) setInitial(p) })
+      .catch(() => { if (active) setError(true) }).finally(() => clearTimeout(timeout))
+    return () => { active = false; clearTimeout(timeout); c.abort() }
+  },[initial,error])
+  if (!initial) return <ActionDialog label="读取个人资料" onClose={props.onClose}>
+    <div className="p-5 flex items-center gap-3">
+      {error ? <><p role="alert">暂时无法读取资料</p><button onClick={() => setError(false)}>重试</button></>
+        : <p role="status">正在读取个人资料…</p>}
+      <button onClick={props.onClose}>取消</button>
+    </div>
+  </ActionDialog>
+  return <EditForm {...props} profile={initial}/>
+}
 
+function EditForm({profile,source,focus,onClose,onSaved}: Props & {profile: Profile}) {
+  const [actor] = useState(() => localStorage.getItem('xingtu_token'))
+  const [latest,setLatest] = useState(profile)
+  const [base,setBase] = useState(() => values(profile))
+  const [start] = useState(() => suggestions(base, source))
+  const [draft,setDraft] = useState(start.initial)
+  const restore = useRef<Partial<Record<Field,string>>>({})
+  useEffect(() => {
+    if (!focus) return
+    const target = document.getElementById('personal-'+focus)
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView({block:'nearest'})
+  },[focus])
+  const [removed,setRemoved] = useState<{item:Project,index:number}[]>([])
+  const [busy,setBusy] = useState(false)
+  const [message,setMessage] = useState('')
+  const [confirm,setConfirm] = useState(false)
+  const [conflicts,setConflicts] = useState<Field[]>([])
+  const request = useRef<AbortController | null>(null)
+  const alive = useRef(true)
+  const { beforeLeave } = JSNav.use()
+  const {changed,payload} = changes(base,draft)
+  const dirty = changed.length > 0
+  const importing = !!source
+  const pending = pendingSkills(draft.skills,source)
+  const projects = projectsOf(draft.projects)
+  const close = () => {
+    if (busy) return
+    if (confirm) setConfirm(false)
+    else if (dirty) setConfirm(true)
+    else onClose()
+  }
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false; request.current?.abort() }
+  },[])
+  useEffect(() => {
+    const leave = async () => {
+      if (!busy && dirty) setConfirm(true)
+      return !busy && !dirty
+    }
+    if (beforeLeave) beforeLeave.current = leave
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirty || busy) { event.preventDefault(); event.returnValue = true }
+    }
+    window.addEventListener('beforeunload',warn)
+    return () => {
+      window.removeEventListener('beforeunload',warn)
+      if (beforeLeave?.current === leave) beforeLeave.current = null
+    }
+  },[beforeLeave,dirty,busy])
+  function edit(key:Field, value:string) {
+    setMessage('')
+    setDraft(prev => ({...prev,[key]:value}))
+  }
+  function updateProject(i:number, patch:Partial<Project>) {
+    edit('projects',JSON.stringify(projects.map((proj,index)=> index === i ? {...proj,...patch} : proj)))
+  }
   const save = async () => {
-    const missing = requiredFields.filter(k => !form[k]?.trim())
-    if (missing.length > 0) {
-      const labels = missing.map(k => basicFields.find(f => f.key === k)?.label || k)
-      setErrors(labels)
-      setTimeout(() => setErrors([]), 4000)
+    if (request.current || busy || !dirty || conflicts.length) return
+    if (!actor || actor !== localStorage.getItem('xingtu_token')) {
+      setMessage('当前登录账号已变更，请在原账号下继续编辑。')
       return
     }
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) return
-    setSaving(true); setSaved(false); setErrors([])
-    const body = { ...form, age: form.age?.toString().trim() ? parseInt(form.age) : null }
-    const r = await fetch(`/api/auth/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    const d = await r.json()
-    if (d.success) setSaved(true)
-    setSaving(false); setTimeout(() => setSaved(false), 3000)
-  }
-
-  const h = (k: string, v: string) => setForm((prev: any) => ({ ...prev, [k]: v }))
-  if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--color-primary)' }} /></div>
-
-  const hasVal = (k: string) => form[k]?.toString().trim()
-  const inputStyle = (k: string) => ({
-    borderColor: hasVal(k) ? 'var(--color-outline-variant)' : 'var(--color-outline)',
-    background: hasVal(k) ? 'var(--color-surface)' : 'var(--color-surface-container-low)',
-    color: hasVal(k) ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)',
-  })
-
-  return (
-    <div className="max-w-6xl mx-auto px-6 py-8">
-      <div className="flex gap-8">
-        <ProfileSidebar />
-        <div className="flex-1 space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-xl font-bold" style={{ color: 'var(--color-on-surface)' }}>个人资料</h1>
-              <p className="text-xs mt-1 flex items-center gap-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-                <span style={{ color: 'var(--accent-red)' }}>*</span> 为必填项
-              </p>
-            </div>
-            <button onClick={save} disabled={saving} className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-opacity disabled:opacity-60" style={{ background: saved ? 'var(--accent-green)' : 'var(--color-primary)', color: 'var(--color-on-primary)' }}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <CheckCircle className="h-4 w-4" /> : <Save className="h-4 w-4" />}{saved ? '已保存' : '保存'}
-            </button>
-          </div>
-
-          {errors.length > 0 && (
-            <div className="flex items-start gap-3 rounded-xl border p-4" style={{ borderColor: 'var(--accent-red)', background: 'var(--accent-red-dim)' }}>
-              <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" style={{ color: 'var(--accent-red)' }} />
-              <div>
-                <p className="text-sm font-semibold" style={{ color: 'var(--accent-red)' }}>请填写以下必填项：</p>
-                <p className="text-xs mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>{errors.join('、')}</p>
-              </div>
-            </div>
-          )}
-
-          {/* 联系方式区 */}
-          <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <h2 className="text-base font-bold mb-4" style={{ color: 'var(--color-on-surface)' }}>联系方式</h2>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-              <div>
-                <label className="flex items-center gap-1 text-xs font-medium mb-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  <Mail className="h-3.5 w-3.5" />邮箱（登录账号）
-                </label>
-                <input value={form.email || ''} disabled
-                  className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none opacity-60"
-                  style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-low)', color: 'var(--color-on-surface-variant)' }} />
-              </div>
-              <div>
-                <label className="flex items-center gap-1 text-xs font-medium mb-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  <Phone className="h-3.5 w-3.5" />手机号
-                  <span style={{ color: 'var(--accent-red)' }}>*</span>
-                </label>
-                <input value={form.phone || ''} onChange={e => h('phone', e.target.value)} placeholder="请输入手机号"
-                  className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors"
-                  style={inputStyle('phone')} />
-              </div>
-            </div>
-          </div>
-
-          {/* 基本信息 */}
-          <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <h2 className="text-base font-bold mb-4" style={{ color: 'var(--color-on-surface)' }}>基本信息</h2>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-              {basicFields.map(f => (
-                <div key={f.key}>
-                  <label className="flex items-center gap-1.5 text-xs font-medium mb-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    <f.icon className="h-3.5 w-3.5" />{f.label}
-                    {f.required && <span style={{ color: 'var(--accent-red)' }}>*</span>}
-                  </label>
-                  {f.type === 'select' ? (
-                    <select value={form[f.key] || ''} onChange={e => h(f.key, e.target.value)}
-                      className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors"
-                      style={inputStyle(f.key)}>
-                      <option value="" disabled style={{ color: 'var(--color-on-surface-variant)' }}>请选择{f.label}</option>
-                      {f.opts?.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
-                    </select>
-                  ) : (
-                    <input value={form[f.key] || ''} onChange={e => h(f.key, e.target.value)} placeholder={f.placeholder || `请输入${f.label}`}
-                      className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors"
-                      style={inputStyle(f.key)} />
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 个人简介 */}
-          <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <h2 className="text-base font-bold mb-4" style={{ color: 'var(--color-on-surface)' }}>个人简介</h2>
-            <textarea value={form.bio || ''} onChange={e => h('bio', e.target.value)} rows={4}
-              placeholder="简单介绍一下自己，如专业技能、项目经验、职业目标..."
-              className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors resize-none"
-              style={inputStyle('bio')} />
-          </div>
-
-          {/* 技能标签 */}
-          <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <h2 className="text-base font-bold mb-4" style={{ color: 'var(--color-on-surface)' }}>技能标签</h2>
-            <p className="text-xs mb-3" style={{ color: 'var(--color-on-surface-variant)' }}>点击选择技能，系统会根据您的简历自动更新</p>
-            <ProfileSkillSelector
-              skills={form.skills ? form.skills.split(',').filter(Boolean) : []}
-              onChange={(skills) => h('skills', skills.join(', '))}
-            />
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-const SKILL_CATEGORIES: { name: string; skills: string[] }[] = [
-  { name: '编程语言', skills: ['Java', 'Python', 'Go', 'C++', 'Rust', 'TypeScript', 'JavaScript', 'Scala', 'Kotlin', 'Swift', 'PHP', 'Ruby', 'Shell', 'SQL', 'Git', 'Maven', 'Gradle', 'MATLAB'] },
-  { name: '前端框架', skills: ['React', 'Vue', 'Angular', 'Svelte', 'Next.js', 'HTML', 'CSS', 'Node.js', 'Webpack', 'Vite', 'Tailwind CSS', 'Ant Design', 'Element Plus', 'Taro', 'uni-app', 'Electron'] },
-  { name: '后端框架', skills: ['Spring Boot', 'Spring Cloud', 'Django', 'Flask', 'FastAPI', 'Express', 'MyBatis', 'Hibernate', 'Gin', 'gRPC', 'RESTful', 'Dubbo', 'Netty', 'Koa', 'NestJS', 'GraphQL'] },
-  { name: '数据库',   skills: ['MySQL', 'PostgreSQL', 'Redis', 'MongoDB', 'Elasticsearch', 'SQLite', 'Oracle', 'Memcached', 'ClickHouse', 'Neo4j', 'TiDB', 'HBase', 'Cassandra', 'InfluxDB', 'DuckDB', 'MariaDB'] },
-  { name: 'AI/大模型', skills: ['大模型', 'LLM', 'LangChain', 'RAG', 'Agent', 'Prompt Engineering', 'NLP', 'CV', 'PyTorch', 'TensorFlow', 'Pandas', 'NumPy', 'Transformer', 'Stable Diffusion', 'Ollama', 'vLLM', 'LoRA', 'PaddlePaddle', 'MindSpore', 'OpenCV'] },
-  { name: '大数据',   skills: ['Spark', 'Flink', 'Hadoop', 'Kafka', 'Hive', 'HBase', 'DataX', 'Kettle', 'Airflow', 'ClickHouse', '数据仓库', 'ETL', 'Pulsar', 'Storm', 'Sqoop', 'Canal', 'Doris', 'StarRocks', 'Presto', 'Trino', 'Superset'] },
-  { name: '云原生/DevOps', skills: ['Docker', 'Kubernetes', 'K8s', 'CI/CD', 'Jenkins', 'Terraform', 'Nginx', 'Linux', 'AWS', '阿里云', '腾讯云', '微服务', 'Serverless', 'GitLab', 'ArgoCD', 'Prometheus', 'Grafana', 'Istio', 'Consul', 'Ansible', 'Harbor', 'RabbitMQ'] },
-  { name: '安全/测试', skills: ['渗透测试', 'Burp Suite', 'Metasploit', 'Selenium', 'JMeter', 'Postman', '安全架构', 'SDL', 'DevSecOps', 'OWASP', 'Nessus', 'Wireshark', 'Appium', 'LoadRunner', 'SonarQube', 'ZAP', 'SQL 注入', 'XSS'] },
-  { name: '架构/分布式', skills: ['分布式', '微服务', '高并发', '架构设计', '分布式事务', '分布式缓存', '消息队列', 'RabbitMQ', 'RocketMQ', '负载均衡', '服务网格', 'DDD', 'CAP 理论', '服务治理', '链路追踪', 'SkyWalking', 'Seata', 'Nacos', 'Sentinel'] },
-]
-
-function ProfileSkillSelector({ skills, onChange }: { skills: string[]; onChange: (s: string[]) => void }) {
-  const [search, setSearch] = useState('')
-  const [activeCat, setActiveCat] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  const addSkill = (s: string) => { if (s && !skills.includes(s)) onChange([...skills, s]) }
-  const removeSkill = (s: string) => { onChange(skills.filter(x => x !== s)) }
-  const toggleFn = (s: string) => { skills.includes(s) ? removeSkill(s) : addSkill(s) }
-
-  const filteredCats = useMemo(() => {
-    const kw = search.toLowerCase().trim()
-    return SKILL_CATEGORIES.map(cat => ({
-      ...cat,
-      skills: kw ? cat.skills.filter(s => s.toLowerCase().includes(kw)).sort() : [...cat.skills].sort(),
-    }))
-  }, [search])
-
-  const currentCat = filteredCats[activeCat]
-
-  const handleKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && search.trim()) {
-      e.preventDefault()
-      const kw = search.toLowerCase().trim()
-      const first = currentCat.skills.find(s => s.toLowerCase().includes(kw))
-      if (first) { addSkill(first); setSearch(''); inputRef.current?.focus() }
+    if (changed.includes('age') && draft.age && (!/^\d{1,3}$/.test(draft.age) || +draft.age < 1 || +draft.age >= 150)) {
+      setMessage('请检查年龄，暂时不填可以留空。')
+      return
+    }
+    const c = request.current = new AbortController()
+    const timeout = setTimeout(() => c.abort(),15000)
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch('/api/auth/profile', {
+        method:'PUT', signal:c.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+      })
+      const d = await response.json()
+      if (!alive.current || actor !== localStorage.getItem('xingtu_token')) return
+      if (response.status === 409 && Array.isArray(d.fields)) {
+        const server = await getProfile(c.signal)
+        if (!alive.current || server.id !== profile.id || actor !== localStorage.getItem('xingtu_token')) return
+        const current = values(server)
+        const mine = {...current}
+        for (const k of changed) mine[k] = draft[k]
+        setLatest(server)
+        setBase(current)
+        setDraft(mine)
+        setConflicts(changed.filter(k => current[k] !== base[k] && current[k] !== mine[k]))
+        return
+      }
+      if (!response.ok || !d.success) {
+        const field = keys.find(k => k === d.field)
+        const hint = typeof d.detail === 'string' ? d.detail : '请检查填写的内容后重试。'
+        setMessage(response.status < 500 ? (field ? profileFields[field] : '') + hint : '暂时无法保存，修改已保留，请重试。')
+        return
+      }
+      const updated = {...latest}
+      for (const k of changed) updated[k] = draft[k].trim()
+      onSaved(updated)
+    } catch {
+      if (alive.current) setMessage('暂时无法确认保存结果，输入已保留。请检查网络后重试。')
+    } finally {
+      clearTimeout(timeout)
+      request.current = null
+      if (alive.current) setBusy(false)
     }
   }
-
-  return (
-    <div className="space-y-3">
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
-        <input ref={inputRef} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={handleKey}
-          placeholder="搜索技能，回车添加..."
-          className="w-full h-9 rounded-lg border pl-9 pr-3 text-sm outline-none"
-          style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
-      </div>
-      {skills.length > 0 && (
-        <div className="flex items-center justify-between">
-          <div className="flex flex-wrap gap-1.5">
-            {skills.map(t => (
-              <span key={t} onClick={() => removeSkill(t)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer"
-                style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>
-                {t} <X className="h-3 w-3" />
-              </span>
-            ))}
-          </div>
-          <button onClick={() => onChange([])}
-            className="shrink-0 text-xs px-2 py-1 rounded-md flex items-center gap-1"
-            style={{ color: 'var(--color-on-surface-variant)', background: 'var(--color-surface)' }}>
-            <X className="h-3 w-3" /> 重置
-          </button>
-        </div>
-      )}
-      <div className="flex gap-1 overflow-x-auto pb-1">
-        {filteredCats.map((cat, idx) => (
-          <button key={cat.name} onClick={() => setActiveCat(idx)}
-            className="shrink-0 px-2.5 py-1 rounded text-xs font-medium"
-            style={{ background: activeCat === idx ? 'var(--color-primary)' : 'var(--color-surface)', color: activeCat === idx ? '#fff' : 'var(--color-on-surface-variant)' }}
-          >{cat.name}</button>
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-        {currentCat.skills.map(s => {
-          const active = skills.includes(s)
-          return (
-            <button key={s} onClick={() => toggleFn(s)}
-              className="px-2.5 py-1 rounded text-xs font-medium"
-              style={{ background: active ? 'var(--color-primary)' : 'var(--color-surface)', color: active ? '#fff' : 'var(--color-on-surface-variant)', border: active ? 'none' : '1px solid var(--color-outline-variant)' }}
-            >{s}</button>
-          )
-        })}
-      </div>
+  const render = (k:Field) => {
+    const label = profileFields[k]
+    const value = draft[k]
+    const suggested = start.options[k]
+    const multiline = k === 'skills' || k === 'bio'
+    const select = choices[k]
+    const common = {value, id:'personal-'+k,'aria-label':label,placeholder:examples[k],
+      onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>) => edit(k,e.target.value)}
+    return <div key={k} className={multiline ? 'pe-long' : undefined}>
+      <label htmlFor={common.id}>{label}{k === 'phone' && <small> 可用于登录</small>}</label>
+      {select ? <select {...common}>
+        <option value="">未填写</option>
+        {Array.from(new Set([...select,value])).filter(Boolean).map(option => <option key={option}>{option}</option>)}
+      </select> : multiline ? <textarea {...common} rows={k === 'skills' ? 2 : 3} maxLength={limits[k]}/> :
+        <input {...common} maxLength={limits[k]} inputMode={k==='age' ? 'numeric' : k==='phone' ? 'tel' : 'text'}/>}
+      {suggested && (value === suggested
+        ? <button type="button" className="pe-suggestion" onClick={() => edit(k,restore.current[k] ?? base[k])}>{(restore.current[k] ?? base[k]) ? '恢复原值' : '撤下建议'}</button>
+        : <button type="button" className="pe-suggestion" onClick={() => {
+            restore.current[k] = value
+            edit(k,suggested)
+          }}>采用简历中的「{suggested}」</button>)}
+      {k === 'skills' && pending.length > 0 && <div className="pe-skills">
+        <small>点选确实掌握的技能，再加入个人资料</small>
+        {pending.map(name => <button type="button" key={name}
+          onClick={() => edit(k,[value.trim(),name].filter(Boolean).join(', '))}><Plus size={14}/>{name}</button>)}
+      </div>}
     </div>
-  )
+  }
+  const label = importing ? '核对简历与个人资料' : '编辑个人资料'
+  return <ActionDialog className="profile-editor" label={label} onClose={close} dismissible={!busy}>
+    <form onSubmit={e => {e.preventDefault(); if (!confirm) void save()}}>
+      <header>
+        <div><h2>{label}</h2>
+          <p>{importing ? '已预填空白项。原有信息和登录方式由你决定是否更新。' : '可单独修改任意一项，保存后不改动简历原件。'}</p>
+        </div>
+        <button type="button" disabled={busy} aria-label="关闭编辑" onClick={close}><X size={19}/></button>
+      </header>
+      <div className="pe-scroll"><fieldset disabled={busy || confirm || conflicts.length > 0}>
+        <div className="pe-grid">
+          {(['real_name','target_position','education','school','experience','phone'] as Field[]).map(render)}
+          {render('skills')}
+          {render('bio')}
+        </div>
+        <details open={!importing}>
+          <summary>求职意向与其他信息 <ChevronDown size={16}/></summary>
+          <div className="pe-grid">
+            {(['target_city','expected_salary','city','age','gender'] as Field[]).map(render)}
+            <div><label htmlFor="personal-email">登录邮箱</label><input value={latest.email || ''} id="personal-email" disabled/></div>
+          </div>
+        </details>
+        <details open={focus === 'projects' || (!!projectsOf(profile.projects || '').length && !importing)}>
+          <summary>个人资料中的项目经历（{projects.length}）<ChevronDown size={16}/></summary>
+          {projects.map((p,i) => <div key={i} className="pe-project">
+            {(['name','role','url','desc'] as const).map((k,j) => <label key={k}>{['项目名称','承担职责','项目链接','项目简介'][j]}
+              <input id={!i && !j ? 'personal-projects' : undefined} value={p[k] || ''} onChange={e=>updateProject(i,{[k]:e.target.value})}/>
+            </label>)}
+            <button type="button" onClick={() => {
+              setRemoved(prev => [...prev,{item:p,index:i}])
+              edit('projects',JSON.stringify(projects.filter((_,n)=>i!==n)))
+            }}>移除此项目</button>
+          </div>)}
+          <button id={!projects.length ? 'personal-projects' : undefined} type="button" className="pe-add" onClick={() => edit('projects',JSON.stringify([...projects,{name:'',role:'',url:'',desc:''}]))}>
+            <Plus size={16}/>添加项目
+          </button>
+          {removed.length > 0 && <button type="button" className="pe-add" onClick={() => {
+            const {item,index} = removed[removed.length-1]
+            const restored = projects.slice()
+            restored.splice(index,0,item)
+            edit('projects',JSON.stringify(restored))
+            setRemoved(prev=>prev.slice(0,-1))
+          }}>撤销移除</button>}
+        </details>
+      </fieldset></div>
+      {!confirm && conflicts.length > 0 && <div role="alert" className="pe-ask">
+        <strong>{profileFields[conflicts[0]]}已在其他窗口更新，选择要保留的内容</strong>
+        {['最新内容','我的修改'].map((option,i) => <button type="button" key={option} onClick={() => {
+          if (!i) {
+            edit(conflicts[0],base[conflicts[0]])
+            if (conflicts[0] === 'projects') setRemoved([])
+          }
+          setConflicts(q=>q.slice(1))
+        }}>{option}　{conflicts[0] === 'projects'
+            ? projectsOf((i ? draft : base).projects).map(p => [p.name,p.role,p.desc,p.url].filter(Boolean).join(' · ')).join('，') || '留空'
+            : (i ? draft : base)[conflicts[0]] || '留空'}</button>)}
+      </div>}
+      {message && <div className="pe-error" role="alert">{message}</div>}
+      <footer>
+        {confirm ? <>
+          <b>放弃未保存的修改？</b>
+          <button type="button" className="pe-danger" onClick={onClose}>放弃修改</button>
+          <button key="continue" type="button" className="pe-primary" onClick={() => setConfirm(false)}>继续编辑</button>
+        </> : <>
+          <span role="status">{dirty ? `${changed.length} 项修改` : ''}</span>
+          <button type="button" disabled={busy} onClick={close}>{dirty ? '取消' : '关闭'}</button>
+          <button key="save" type="submit" className="pe-primary" disabled={!dirty || busy || !!conflicts.length}>
+            {busy ? <><Loader2 size={16} className="animate-spin"/>保存中</> : '保存'}
+          </button>
+        </>}
+      </footer>
+    </form>
+  </ActionDialog>
 }

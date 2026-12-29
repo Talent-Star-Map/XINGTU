@@ -1,141 +1,120 @@
 import { useEffect, useState, useRef } from 'react'
-import {
-  User, Loader2, Edit3, Mail, Phone, MapPin, GraduationCap, Briefcase, Target,
-  Save, CheckCircle, AlertCircle, X, Upload, Plus, Trash2, ExternalLink,
-  Link2, Star, Building, FileText, Activity, Code2, Globe,
-} from 'lucide-react'
+import { User, Loader2, Edit3, Mail, Phone, MapPin, GraduationCap, Target,
+  Upload, Link2, Star, Building, Code2, Globe } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
 import { latestResume } from '../../lib/userSkills'
+import { getProfile, projectsOf, type Profile, type Field } from '../../lib/profileDraft'
+import { checkResume, parseAttachment, resumeFileTypes, type ExtractedResume } from '../../lib/resumeAttachments'
 import ProfilePhoto from '../../components/ProfilePhoto'
 import ProfileSidebar from '../../components/ProfileSidebar'
-import {
-  WorkSection, EducationSection, ProjectsSection, SkillsSection,
-} from '../../components/profile/ProfileResumeSections'
-
-// ── helpers ──
-function df(val: string | null | undefined, fb = '未填写'): string { return val?.trim() || fb }
-function hasVal(val: any): boolean { return val != null && val !== '' && val.toString().trim() ? true : false }
-
-interface Project {
-  name: string; desc: string; role: string; url: string
-}
-
-const requiredEdits = ['real_name', 'phone', 'education', 'target_position']
+import ProfileEdit from './ProfileEdit'
+import { WorkSection, EducationSection, ProjectsSection, SkillsSection } from '../../components/profile/ProfileResumeSections'
 
 export default function ProfileHome() {
   const { setPage } = JSNav.use()
   const { skillCategories, skillsLoading, skillsError, refreshSkills } = useLearning()
-  const [p, setP] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [modal, setModal] = useState(false)
-  const [form, setForm] = useState<any>({})
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [errors, setErrors] = useState<string[]>([])
-  const [projects, setProjects] = useState<Project[]>([])
-  // 简历内容（工作/教育/项目/技能）：与简历中心读同一份数据，字段天然对齐
-  const [resume, setResume] = useState<{ id: any; title: string; sections: any[] } | null>(null)
-  const [resumeLoading, setResumeLoading] = useState(true)
-  const [resumeError, setResumeError] = useState('')
+  const [p, setP] = useState<Profile>()
+  const [profileError,setProfileError] = useState(false)
+  const [retry,setRetry] = useState(0)
+  const [resume,setResume] = useState<{ id:number; title:string; sections:any[] } | null>(null)
+  const [resumeLoading,setResumeLoading] = useState(true)
+  const [resumeError,setResumeError] = useState('')
+  const [focus,setFocus] = useState<Field>()
+  const [modal,setModal] = useState(false)
+  const [source,setSource] = useState<ExtractedResume>()
+  const [notice,setNotice] = useState('')
+  const [extracting,setExtracting] = useState(false)
   const resumeRef = useRef<HTMLInputElement>(null)
+  const request = useRef<AbortController | null>(null)
 
-  useEffect(() => { fetchProfile(); fetchResume() }, [])
+  useEffect(() => {
+    if (p || profileError) return
+    let active = true
+    const c = new AbortController()
+    const limit = setTimeout(() => c.abort(),12000)
+    getProfile(c.signal).then(data => { if (active) setP(data) })
+      .catch(() => { if (active) setProfileError(true) }).finally(() => clearTimeout(limit))
+    return () => { active=false; c.abort(); clearTimeout(limit) }
+  },[p,profileError])
 
-  /** 取最近一份简历的详情：个人主页的经历类信息全部来自这里 */
-  const fetchResume = async () => {
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) { setResumeLoading(false); return }
+  useEffect(() => {
+    const c = new AbortController()
+    let active = true
+    const limit = setTimeout(() => c.abort(),15000)
+    const read = async (suffix:string) => {
+      const response = await fetch('/api/resume-center/'+suffix,{signal:c.signal})
+      const d = await response.json()
+      if (!response.ok || !d.success || !d.data) throw Error()
+      return d.data
+    }
+    setResumeLoading(true)
+    setResumeError('')
+    void (async () => {
+      const latest = latestResume(await read('list?brief=1'))
+      const data = latest && await read(String(latest.id))
+      if (active) setResume(data || null)
+    })().catch(() => { if (active) setResumeError('暂时无法同步简历中的经历。') })
+      .finally(() => { clearTimeout(limit); if (active) setResumeLoading(false) })
+    return () => { active=false; c.abort(); clearTimeout(limit) }
+  },[retry])
+  useEffect(() => () => { request.current?.abort(); request.current=null },[])
+
+  function cancel() {
+    request.current?.abort()
+    request.current = null
+    setExtracting(false)
+  }
+  function openModal(field?:Field) {
+    setFocus(field)
+    cancel()
+    setNotice('')
+    setSource(undefined)
+    setModal(true)
+  }
+  async function uploadResume(e:React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || request.current) return
+    const reason = checkResume(file)
+    setNotice(reason)
+    if (reason) return
+    const c = request.current = new AbortController()
+    const limit = setTimeout(() => c.abort(),60000)
+    setExtracting(true)
     try {
-      // brief=1：只要 id 与时间，不拉 12 份简历的全部区块
-      const lr = await fetch(`/api/resume-center/list?brief=1`).then(r => r.json())
-      const list: any[] = lr.success ? (lr.data || []) : []
-      if (!list.length) { setResume(null); return }
-      const latest = latestResume(list)!
-      const dr = await fetch(`/api/resume-center/${latest.id}`).then(r => r.json())
-      if (dr.success) setResume(dr.data)
-      else setResumeError(dr.error?.message || '读取简历失败')
-    } catch {
-      setResumeError('读取简历失败')
+      const data = await parseAttachment(file,c.signal)
+      if (request.current !== c) return
+      setFocus(undefined)
+      setSource(data)
+      setModal(true)
+    } catch (error) {
+      if (request.current === c) setNotice(c.signal.aborted || error instanceof TypeError
+        ? '暂时无法读取文件，请重试或直接编辑资料。' : (error as Error).message)
     } finally {
-      setResumeLoading(false)
+      clearTimeout(limit)
+      if (request.current === c) { request.current = null; setExtracting(false) }
     }
   }
-
-  const fetchProfile = () => {
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) { setLoading(false); return }
-    fetch(`/api/auth/profile`).then(r => r.json()).then(d => {
-      if (d.success) {
-        setP(d.data)
-        try { setProjects(JSON.parse(d.data.projects || '[]')) } catch { setProjects([]) }
-      }
-      setLoading(false)
-    }).catch(() => setLoading(false))
+  function close() { setSource(undefined); setModal(false) }
+  function save(data:Profile) {
+    setP(data)
+    setNotice('个人资料已保存')
+    if (data.skills !== p?.skills) void refreshSkills()
+    close()
   }
 
-  const openModal = () => {
-    setForm({
-      real_name: p.real_name || '', phone: p.phone || '', gender: p.gender || '女',
-      age: p.age?.toString() || '', education: p.education || '本科',
-      school: p.school || '', city: p.city || '', target_city: p.target_city || '',
-      experience: p.experience || '', expected_salary: p.expected_salary || '',
-      target_position: p.target_position || '', skills: p.skills || '', bio: p.bio || '',
-    })
-    setErrors([]); setSaved(false); setModal(true)
-  }
-
-  const h = (k: string, v: string) => setForm((prev: any) => ({ ...prev, [k]: v }))
-
-  const saveProfile = async () => {
-    const missing = requiredEdits.filter(k => !form[k]?.trim())
-    if (missing.length > 0) {
-      setErrors(missing); setTimeout(() => setErrors([]), 4000); return
-    }
-    const body = {
-      ...form,
-      age: form.age?.toString().trim() ? parseInt(form.age) : null,
-      projects: JSON.stringify(projects),
-    }
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) return
-    setSaving(true); setSaved(false); setErrors([])
-    const r = await fetch(`/api/auth/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    const d = await r.json()
-    if (d.success) { setSaved(true); fetchProfile(); void refreshSkills(); setTimeout(() => setModal(false), 800) }
-    setSaving(false); setTimeout(() => setSaved(false), 3000)
-  }
-
-  const uploadResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]; if (!file) return
-    const fd = new FormData(); fd.append('file', file)
-    const r = await fetch(`/api/auth/resume-parse`, { method: 'POST', body: fd })
-    const d = await r.json()
-    if (d.success && d.data.text) {
-      // 简单提取 — 后续接 DeepSeek 做精确解析
-      const text: string = d.data.text
-      const phoneM = text.match(/1[3-9]\d{9}/)
-      const emailM = text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/)
-      const nameM = text.match(/姓名[：:\s]*(\S+)/)
-      const skillsM = text.match(/技能[：:\s]*([\s\S]+?)(?:\n\n|\n(?=[^\n]{2,10}[：:])|$)/)
-      if (phoneM) h('phone', phoneM[0])
-      if (nameM) h('real_name', nameM[1])
-      if (skillsM) h('skills', skillsM[1].replace(/\n/g, ', ').replace(/[,，、]\s*/g, ', '))
-      if (!modal) openModal()
-    }
-    // reset input
-    if (resumeRef.current) resumeRef.current.value = ''
-  }
-
-  // ── computed ──
-  if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--color-primary)' }} /></div>
-  if (!p) return <div className="text-center py-12" style={{ color: 'var(--color-on-surface-variant)' }}>请先登录</div>
-
-  const name = p.real_name?.trim() || p.username || '未登录用户'
-  const filledCount = ['real_name','phone','education','school','city','target_city','target_position','experience','bio'].filter(k => hasVal(p[k])).length
+  if (!p) return <div className="p-8 flex items-center justify-center gap-3">
+    {profileError ? <><p role="alert">个人资料暂时无法加载</p>
+      <button onClick={() => setProfileError(false)} className="underline">重试</button></>
+      : <p role="status">正在读取个人资料…</p>}
+  </div>
+  const projects = projectsOf(p.projects || '')
+  const name = p.real_name?.trim() || p.username || '我的资料'
+  const filledCount = ['real_name','phone','education','school','city','target_city','target_position','experience','bio'].filter(k => String(p[k as Field] ?? '').trim()).length
   const pct = Math.round((filledCount / 9) * 100)
   const secContent = (t: string) =>
-    (resume?.sections || []).find((x: any) => (x.section_type || x.type) === t)?.content || {}
+    (resume?.sections || []).find((x: any) => (x.section_type || x.type) === t && x.visible !== 0 && x.visible !== false)?.content || {}
   const workItems = secContent('work_experience').items || []
   const eduItems = secContent('education').items || []
   const resumePersonal = secContent('personal_info') || {}
@@ -146,29 +125,22 @@ export default function ProfileHome() {
         name: x.name, url: x.url, description: x.desc,
         highlights: x.role ? [`职责：${x.role}`] : [],
       }))
-  const gotoResume = () => setPage('resume-center')
-  // 简介读简历的 summary：导入/生成时 summary 已经吸收了账号 bio，
-  // 两边读同一段文字才不会出现「主页一段、简历另一段」
-  const bioText = String(secContent('summary').text || p.bio || '').trim()
-  const userStr = localStorage.getItem('xingtu_user')
-  const userData = userStr ? JSON.parse(userStr) : null
-  const contact = p.email?.trim() || p.phone?.trim() || '暂无联系方式'
-
-  const editFieldStyle = (k: string) => ({
-    borderColor: hasVal(form[k]) ? 'var(--color-outline-variant)' : 'var(--color-outline)',
-    background: hasVal(form[k]) ? 'var(--color-surface)' : 'var(--color-surface-container-low)',
-    color: hasVal(form[k]) ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)',
-  })
+  const gotoResume = () => {
+    if (resume?.id) location.hash = '/resume-center?resumeId=' + resume.id
+    else setPage('resume-center')
+  }
+  const fromResume = secContent('skills').categories?.some((c: any) => c?.skills?.some((s: string) => s?.trim()))
+  const bioText = String(p.bio || secContent('summary').text || '').trim()
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-8">
-      <div className="flex gap-8">
+    <div className="personal-home max-w-6xl mx-auto px-6 py-8">
+      <div className="personal-layout flex gap-8">
         <ProfileSidebar />
 
         <div className="flex-1 space-y-6">
           {/* ── 头部资料卡片（GitHub 风格） ── */}
           <section className="rounded-2xl border p-8" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <div className="flex items-start gap-6 flex-wrap">
+            <div className="personal-card flex items-start gap-6 flex-wrap">
               <ProfilePhoto src={p.avatar} initial={(name || '?').slice(0,1)}
                 onSave={url => setP((old: any) => ({...old,avatar:url}))}/>
               <div className="flex-1 min-w-0">
@@ -179,20 +151,20 @@ export default function ProfileHome() {
                       {p.email && <span className="flex items-center gap-1.5"><Mail className="h-4 w-4" />{p.email}</span>}
                       {p.phone && <span className="flex items-center gap-1.5"><Phone className="h-4 w-4" />{p.phone}</span>}
                       {p.city && <span className="flex items-center gap-1.5"><MapPin className="h-4 w-4" />{p.city}</span>}
-                      {resumePersonal.github && (
+                      {typeof resumePersonal.github === 'string' && resumePersonal.github && (
                         <a href={resumePersonal.github.startsWith('http') ? resumePersonal.github : `https://github.com/${resumePersonal.github}`}
                           target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 hover:underline"
                           style={{ color: 'var(--color-primary)' }}>
                           <Code2 className="h-4 w-4" />GitHub
                         </a>
                       )}
-                      {resumePersonal.website && (
+                      {typeof resumePersonal.website === 'string' && /^https?:\/\//i.test(resumePersonal.website) && (
                         <a href={resumePersonal.website} target="_blank" rel="noopener noreferrer"
                           className="flex items-center gap-1.5 hover:underline" style={{ color: 'var(--color-primary)' }}>
                           <Globe className="h-4 w-4" />个人网站
                         </a>
                       )}
-                      {resumePersonal.linkedin && (
+                      {typeof resumePersonal.linkedin === 'string' && /^https?:\/\//i.test(resumePersonal.linkedin) && (
                         <a href={resumePersonal.linkedin} target="_blank" rel="noopener noreferrer"
                           className="flex items-center gap-1.5 hover:underline" style={{ color: 'var(--color-primary)' }}>
                           <Link2 className="h-4 w-4" />LinkedIn
@@ -203,12 +175,13 @@ export default function ProfileHome() {
                       {p.target_position || p.education ? [p.target_position, p.education].filter(Boolean).join(' · ') : '未设置岗位和学历'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-                      <Upload className="h-3.5 w-3.5" /> 导入简历
-                      <input ref={resumeRef} type="file" accept=".pdf,.docx,.doc,.txt" onChange={uploadResume} hidden />
-                    </label>
-                    <button onClick={openModal}
+                  <div className="personal-actions">
+                    <input ref={resumeRef} type="file" accept={resumeFileTypes} onChange={uploadResume} hidden />
+                    <button onClick={() => extracting ? cancel() : resumeRef.current?.click()} className="border"
+                      style={{ borderColor:'var(--color-outline-variant)' }}>
+                      {extracting ? <><Loader2 size={15} className="animate-spin"/>取消读取</> : <><Upload size={15}/>从简历补全</>}
+                    </button>
+                    <button onClick={()=>openModal()}
                       className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold"
                       style={{ background: 'linear-gradient(135deg, var(--color-primary), var(--accent-purple))', color: 'var(--color-on-primary)' }}>
                       <Edit3 className="h-4 w-4" /> 编辑资料
@@ -216,14 +189,16 @@ export default function ProfileHome() {
                   </div>
                 </div>
 
-                {/* 资料完整度 */}
+                <div className="pe-message" role="status">
+                  {extracting ? '正在读取简历，核对后再保存。' : notice || '从简历补全时，文件仅用于本次识别。'}
+                </div>
                 <div className="mt-5 max-w-sm">
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-xs font-semibold" style={{ color: 'var(--color-on-surface-variant)' }}>资料完整度</span>
                     <span className="text-xs font-bold" style={{ color: pct >= 70 ? 'var(--accent-green)' : 'var(--accent-orange)' }}>{pct}%</span>
                   </div>
                   <div className="h-2 rounded-full" style={{ background: 'var(--color-surface-container)' }}>
-                    <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: pct >= 70 ? 'var(--accent-green)' : 'var(--accent-orange)' }} />
+                    <div className="pe-progress h-full rounded-full" style={{ transform: `scaleX(${pct/100})`, background: pct >= 70 ? 'var(--accent-green)' : 'var(--accent-orange)' }} />
                   </div>
                 </div>
               </div>
@@ -235,10 +210,7 @@ export default function ProfileHome() {
             <div className="flex items-center justify-between mb-5">
               <div className="flex items-center gap-2">
                 <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>求职意向</h3>
-                <button onClick={openModal} className="p-1.5 rounded-lg transition-colors" title="编辑"
-                  style={{ color: 'var(--color-on-surface-variant)' }}
-                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-surface-container)'; e.currentTarget.style.color = 'var(--color-primary)' }}
-                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--color-on-surface-variant)' }}>
+                <button onClick={()=>openModal('target_position')} className="p-1.5 rounded-lg transition-colors" title="编辑求职意向">
                   <Edit3 className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -260,13 +232,16 @@ export default function ProfileHome() {
           {!resumeLoading && resumeError && (
             <div className="rounded-2xl border px-6 py-4 flex items-center justify-between gap-3 text-sm flex-wrap"
               style={{ borderColor: 'var(--accent-red)', background: 'var(--accent-red-dim)', color: 'var(--accent-red)' }}>
-              <span>简历内容读取失败：{resumeError}</span>
-              <button onClick={fetchResume} className="text-xs font-semibold underline">重试</button>
+              <span>{resumeError}</span>
+              <button onClick={() => setRetry(v=>v+1)} className="text-xs font-semibold underline">重试</button>
             </div>
           )}
 
           {/* ── 工作经历：来自最近一份简历，字段与简历中心完全一致 ── */}
-          <WorkSection items={workItems} onEdit={gotoResume} />
+          {!resumeLoading && !resumeError && <>
+            {resume && <div className="pe-message">经历来自最近编辑的简历《{resume.title}》</div>}
+            <WorkSection items={workItems} onEdit={gotoResume} />
+          </>}
 
           {/* ── 教育背景 ── */}
           {eduItems.length ? (
@@ -276,7 +251,7 @@ export default function ProfileHome() {
               <div className="flex items-center justify-between mb-5">
                 <div className="flex items-center gap-2">
                   <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>教育背景</h3>
-                  <button onClick={openModal} className="p-1.5 rounded-lg transition-colors" title="编辑"
+                  <button onClick={()=>openModal('education')} className="p-1.5 rounded-lg transition-colors" title="编辑教育背景"
                     style={{ color: 'var(--color-on-surface-variant)' }}>
                     <Edit3 className="h-3.5 w-3.5" />
                   </button>
@@ -298,10 +273,7 @@ export default function ProfileHome() {
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>个人简介</h3>
-                <button onClick={openModal} className="p-1.5 rounded-lg transition-colors" title="编辑"
-                  style={{ color: 'var(--color-on-surface-variant)' }}
-                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-surface-container)'; e.currentTarget.style.color = 'var(--color-primary)' }}
-                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--color-on-surface-variant)' }}>
+                <button onClick={()=>openModal('bio')} className="p-1.5 rounded-lg transition-colors" title="编辑个人简介">
                   <Edit3 className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -310,7 +282,7 @@ export default function ProfileHome() {
               <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--color-on-surface)' }}>{bioText}</p>
             ) : (
               <p className="text-sm italic" style={{ color: 'var(--color-on-surface-variant)' }}>
-                点击 <button onClick={openModal} className="underline cursor-pointer" style={{ color: 'var(--color-primary)' }}>编辑资料</button> 添加个人简介
+                点击 <button onClick={()=>openModal('bio')} className="underline cursor-pointer" style={{ color: 'var(--color-primary)' }}>编辑资料</button> 添加个人简介
               </p>
             )}
           </section>
@@ -321,196 +293,18 @@ export default function ProfileHome() {
               {skillsLoading ? '技能加载中…' : skillsError}
               {!skillsLoading && <button onClick={() => void refreshSkills()} className="ml-3 underline">重试</button>}
             </div>
-          ) : <SkillsSection categories={skillCategories} flat={[]} onEdit={gotoResume} />}
+          ) : <SkillsSection categories={skillCategories} fromResume={!!fromResume} onEdit={fromResume ? gotoResume : ()=>openModal('skills')} />}
 
           {/* ── 项目经历：来自最近一份简历 ── */}
-          <ProjectsSection items={projItems} onEdit={gotoResume} />
+          {!resumeLoading && !resumeError && <ProjectsSection items={projItems}
+            onEdit={secContent('projects').items?.length ? gotoResume : ()=>openModal('projects')} />}
         </div>
       </div>
 
-      {/* ═══════ 编辑弹窗 ═══════ */}
-      {modal && (
-        <div className="fixed inset-0 z-[100] flex items-start justify-center pt-[5vh] pb-10 px-4 overflow-y-auto"
-          style={{ background: 'var(--color-scrim)' }} onClick={e => { if (e.target === e.currentTarget) setModal(false) }}>
-          <div className="rounded-2xl border w-full max-w-3xl" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            {/* header */}
-            <div className="flex items-center justify-between px-8 py-5 border-b" style={{ borderColor: 'var(--color-outline-variant)' }}>
-              <div>
-                <h2 className="text-lg font-bold" style={{ color: 'var(--color-on-surface)' }}>编辑个人资料</h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}><span style={{ color: 'var(--accent-red)' }}>*</span> 为必填项</p>
-              </div>
-              <button onClick={() => setModal(false)} className="p-2 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }}><X className="h-5 w-5" /></button>
-            </div>
-
-            {/* body */}
-            <div className="px-8 py-6 space-y-6 max-h-[65vh] overflow-y-auto">
-              {errors.length > 0 && (
-                <div className="flex items-center gap-3 rounded-xl border p-4" style={{ borderColor: 'var(--accent-red)', background: 'var(--accent-red-dim)' }}>
-                  <AlertCircle className="h-5 w-5 shrink-0" style={{ color: 'var(--accent-red)' }} />
-                  <div>
-                    <p className="text-sm font-semibold" style={{ color: 'var(--accent-red)' }}>请填写以下必填项：</p>
-                    <p className="text-xs mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-                      {errors.map(k => editLabelMap[k] || k).join('、')}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* 基本信息 */}
-              <div>
-                <h3 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>基本信息</h3>
-                <div className="grid grid-cols-2 gap-x-5 gap-y-3.5">
-                  {editFields.map(f => {
-                    const required = requiredEdits.includes(f.key)
-                    const val = form[f.key] || ''
-                    return (
-                      <div key={f.key}>
-                        <label className="flex items-center gap-1 text-xs font-medium mb-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                          <f.icon className="h-3.5 w-3.5" />{f.label}
-                          {required && <span style={{ color: 'var(--accent-red)' }}>*</span>}
-                        </label>
-                        {f.type === 'select' ? (
-                          <select value={val} onChange={e => h(f.key, e.target.value)}
-                            className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none"
-                            style={editFieldStyle(f.key)}>
-                            <option value="" disabled style={{ color: 'var(--color-on-surface-variant)' }}>请选择{f.label}</option>
-                            {f.opts?.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
-                          </select>
-                        ) : (
-                          <input value={val} onChange={e => h(f.key, e.target.value)} placeholder={f.placeholder || `请输入${f.label}`}
-                            className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none"
-                            style={editFieldStyle(f.key)} />
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* 联系方式 */}
-              <div>
-                <h3 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>联系方式</h3>
-                <div className="grid grid-cols-2 gap-x-5 gap-y-3.5">
-                  <div>
-                    <label className="flex items-center gap-1 text-xs font-medium mb-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                      <Mail className="h-3.5 w-3.5" />邮箱（登录账号）
-                    </label>
-                    <input value={p.email || ''} disabled
-                      className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none opacity-60"
-                      style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-low)', color: 'var(--color-on-surface-variant)' }} />
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-1 text-xs font-medium mb-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                      <Phone className="h-3.5 w-3.5" />手机号 <span style={{ color: 'var(--accent-red)' }}>*</span>
-                    </label>
-                    <input value={form.phone || ''} onChange={e => h('phone', e.target.value)} placeholder="请输入手机号"
-                      className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none"
-                      style={editFieldStyle('phone')} />
-                  </div>
-                </div>
-              </div>
-
-              {/* 个人简介 */}
-              <div>
-                <h3 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>个人简介</h3>
-                <textarea value={form.bio || ''} onChange={e => h('bio', e.target.value)} rows={4}
-                  placeholder="简单介绍一下自己，如专业技能、项目经验、职业目标..."
-                  className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none resize-none"
-                  style={editFieldStyle('bio')} />
-              </div>
-
-              {/* 技能 */}
-              <div>
-                <h3 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>技能标签</h3>
-                <textarea value={form.skills || ''} onChange={e => h('skills', e.target.value)} rows={2}
-                  placeholder="Java, Python, Spring Boot, React, MySQL（逗号分隔）"
-                  className="w-full rounded-lg border px-3 py-2.5 text-sm outline-none resize-none"
-                  style={editFieldStyle('skills')} />
-                {form.skills && (
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {form.skills.split(',').filter(Boolean).map((s: string) => (
-                      <span key={s} className="px-2.5 py-1 rounded-md text-xs font-medium" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>{s.trim()}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 项目经历 */}
-              <div>
-                <h3 className="text-sm font-bold mb-3 flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-                  <Link2 className="h-4 w-4" /> 项目贡献
-                </h3>
-                {projects.map((proj, i) => (
-                  <div key={i} className="grid grid-cols-12 gap-3 mb-3 p-4 rounded-xl border" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                    <div className="col-span-5">
-                      <label className="text-[10px] font-semibold mb-1 block" style={{ color: 'var(--color-on-surface-variant)' }}>项目名称</label>
-                      <input value={proj.name} onChange={e => {
-                        const n = [...projects]; n[i] = { ...n[i], name: e.target.value }; setProjects(n)
-                      }} placeholder="如：电商后台管理系统" className="w-full rounded-lg border px-3 py-2 text-xs outline-none" style={editFieldStyle('name')} />
-                    </div>
-                    <div className="col-span-3">
-                      <label className="text-[10px] font-semibold mb-1 block" style={{ color: 'var(--color-on-surface-variant)' }}>担任角色</label>
-                      <input value={proj.role} onChange={e => {
-                        const n = [...projects]; n[i] = { ...n[i], role: e.target.value }; setProjects(n)
-                      }} placeholder="如：后端开发" className="w-full rounded-lg border px-3 py-2 text-xs outline-none" style={editFieldStyle('role')} />
-                    </div>
-                    <div className="col-span-3">
-                      <label className="text-[10px] font-semibold mb-1 block" style={{ color: 'var(--color-on-surface-variant)' }}>GitHub 链接</label>
-                      <input value={proj.url} onChange={e => {
-                        const n = [...projects]; n[i] = { ...n[i], url: e.target.value }; setProjects(n)
-                      }} placeholder="https://github.com/..." className="w-full rounded-lg border px-3 py-2 text-xs outline-none" style={editFieldStyle('url')} />
-                    </div>
-                    <div className="col-span-1 flex items-end">
-                      <button onClick={() => setProjects(projects.filter((_, j) => j !== i))} className="p-2 rounded-lg" style={{ color: 'var(--accent-red)' }}><Trash2 className="h-4 w-4" /></button>
-                    </div>
-                    <div className="col-span-12">
-                      <label className="text-[10px] font-semibold mb-1 block" style={{ color: 'var(--color-on-surface-variant)' }}>项目简介</label>
-                      <input value={proj.desc} onChange={e => {
-                        const n = [...projects]; n[i] = { ...n[i], desc: e.target.value }; setProjects(n)
-                      }} placeholder="简要描述项目内容和你的贡献" className="w-full rounded-lg border px-3 py-2 text-xs outline-none" style={editFieldStyle('desc')} />
-                    </div>
-                  </div>
-                ))}
-                <button onClick={() => setProjects([...projects, { name: '', desc: '', role: '', url: '' }])}
-                  className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-dashed w-full justify-center"
-                  style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-                  <Plus className="h-3.5 w-3.5" /> 添加项目
-                </button>
-              </div>
-            </div>
-
-            {/* footer */}
-            <div className="flex items-center justify-end gap-3 px-8 py-5 border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-              <button onClick={() => setModal(false)} className="px-5 py-2.5 rounded-xl text-sm font-semibold" style={{ color: 'var(--color-on-surface-variant)' }}>取消</button>
-              <button onClick={saveProfile} disabled={saving}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold disabled:opacity-60"
-                style={{ background: saved ? 'var(--accent-green)' : 'var(--color-primary)', color: 'var(--color-on-primary)' }}>
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <CheckCircle className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-                {saved ? '已保存' : '保存'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {modal && <ProfileEdit focus={focus} profile={p} source={source} onClose={close} onSaved={save}/>}
     </div>
   )
 }
-
-// ── 编辑弹窗字段定义 ──
-const editFields = [
-  { icon: User, label: '姓名', key: 'real_name', placeholder: '请输入真实姓名' },
-  { icon: User, label: '性别', key: 'gender', type: 'select', opts: [{ v: '女', l: '女' }, { v: '男', l: '男' }] },
-  { icon: User, label: '年龄', key: 'age', placeholder: '请输入年龄' },
-  { icon: Building, label: '学历', key: 'education', type: 'select', opts: [{ v: '本科', l: '本科' }, { v: '大专', l: '大专' }, { v: '硕士', l: '硕士' }, { v: '博士', l: '博士' }] },
-  { icon: GraduationCap, label: '毕业院校', key: 'school', placeholder: '请输入毕业院校' },
-  { icon: MapPin, label: '所在城市', key: 'city', placeholder: '如：北京' },
-  { icon: Target, label: '目标城市', key: 'target_city', placeholder: '期望工作城市' },
-  { icon: Briefcase, label: '工作经验', key: 'experience', placeholder: '如：3年 / 应届' },
-  { icon: Star, label: '期望薪资', key: 'expected_salary', placeholder: '如：15K-25K' },
-  { icon: Target, label: '目标岗位', key: 'target_position', placeholder: '如：Java后端开发' },
-]
-
-const editLabelMap: Record<string, string> = Object.fromEntries(editFields.map(f => [f.key, f.label]))
 
 function FormField({ icon: Icon, label, value }: { icon: any; label: string; value?: string }) {
   return (

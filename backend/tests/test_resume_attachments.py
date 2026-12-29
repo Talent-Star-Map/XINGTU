@@ -105,6 +105,50 @@ class AttachmentTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.content.startswith(b'%PDF-'))
 
+    def test_word_preview_private_bounded_and_invalidated(self):
+        from services import resume_attachments as service
+        with patch.object(service, 'word_pdf', side_effect=lambda path: b'%PDF-'+path.read_bytes()) as convert:
+            original = self.get('resume-file', preview='true')
+            self.assertEqual(original.content, self.get('resume-file', preview='true').content)
+            self.assertEqual(convert.call_count, 1)
+            other = self.files / '22_import_sample.docx'
+            other.write_bytes(b'other')
+            self.assertEqual(self.get('resume-file', other.name, preview='true').status_code, 403)
+            self.path.write_bytes(b'replacement')
+            self.assertEqual(self.get('resume-file', preview='true').content, b'%PDF-replacement')
+            self.assertEqual(convert.call_count, 2)
+            for i in range(10):
+                path = self.files / f'11_{i}.docx'
+                path.write_bytes(str(i).encode())
+                self.assertEqual(self.get('resume-file', path.name, preview='true').status_code, 200)
+            self.assertLessEqual(len(service._previews), 8)
+            client.delete('/api/auth/resume-delete', params={'filename':path.name}, headers=self.headers)
+            self.assertFalse(any(key[0] == path for key in service._previews))
+            self.assertEqual(self.get('resume-file', path.name, preview='true').status_code, 404)
+            for p in self.files.glob('*.docx'):
+                service.discard_preview(p.resolve())
+
+    def test_parallel_word_preview_convert_once_retry_after_failure(self):
+        from services import resume_attachments as service
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        with patch.object(service, 'word_pdf', side_effect=ValueError('conversion failed')):
+            self.assertRaises(ValueError, service.word_preview, self.path)
+        entered, release = Event(), Event()
+
+        def convert(path):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return b'%PDF-content'
+
+        with patch.object(service, 'word_pdf', side_effect=convert) as called, ThreadPoolExecutor(4) as pool:
+            tasks = [pool.submit(service.word_preview, self.path) for _ in range(4)]
+            self.assertTrue(entered.wait(2))
+            release.set()
+            self.assertEqual([f.result() for f in tasks], [b'%PDF-content'] * 4)
+            self.assertEqual(called.call_count, 1)
+        service.discard_preview(self.path)
+
     def test_paginated_preview_and_page_bounds(self):
         doc = Document(self.path)
         doc.add_page_break()
@@ -159,6 +203,34 @@ class AttachmentTests(unittest.TestCase):
         data = self.get('resume-detail').json()['data']
         self.assertEqual(data['attachment']['filename'], self.path.name)
         self.assertFalse(data['attachment']['parsed_available'])
+
+    def test_brief_history_skips_stored_extractions(self):
+        from services.resume_attachments import remember_filename
+        remember_filename(self.path, '示例.docx')
+        with patch('services.resume_attachments.cached_data', side_effect=AssertionError('expensive read')):
+            listing = client.get('/api/auth/resume-history?brief=1', headers=self.headers).json()['data']
+        self.assertEqual(listing[0]['filename'], '示例.docx')
+        self.assertTrue(listing[0]['parsed_available'])
+        self.assertNotIn('skills', listing[0])
+
+    def test_unreadable_attachment_is_available_but_does_not_publish_empty_extraction(self):
+        with patch('services.resume_parser.parse_resume', return_value={'success': False, 'data': {}}):
+            data = client.post('/api/auth/resume-parse', files={'file': ('扫描件.pdf', b'invalid')},
+                               headers=self.headers).json()
+        self.assertFalse(data['success'])
+        info = data['data']['attachment']
+        self.assertFalse(info['parsed_available'])
+        self.assertEqual(self.get('resume-file', info['path']).status_code, 200)
+        self.assertFalse((self.path.parent / (info['path'] + '.json')).exists())
+
+    def test_delete_during_reparse_does_not_restore_data(self):
+        def remove(*args, **kwargs):
+            client.delete('/api/auth/resume-delete', params={'filename': self.path.name}, headers=self.headers)
+            return {'success': True, 'data': {'skills': ['SQL']}}
+        with patch('services.resume_parser.parse_resume', side_effect=remove):
+            response = client.post('/api/auth/resume-reparse', params={'filename': self.path.name}, headers=self.headers)
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(self.cache.exists())
 
     def test_reparse_preserves_original_filename_and_delete_removes_both(self):
         with patch('services.resume_parser.parse_resume', return_value={'success': True, 'data': {'skills': ['SQL']}}):

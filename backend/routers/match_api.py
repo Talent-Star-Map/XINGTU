@@ -86,7 +86,8 @@ def _profile(req, user, user_id):
         profile = extract_profile_features(req.resume_text, 'resume_text')
         return complete_profile(profile, user) if profile.get('skills') else None
     if not skills and getattr(req, 'use_parsed_resume_cache', True):
-        files = glob.glob(os.path.join(UPLOAD_DIR, 'resumes', f'{user_id}_*.json'))
+        files = [f for f in glob.glob(os.path.join(UPLOAD_DIR, 'resumes', f'{user_id}_*.json'))
+                 if not os.path.islink(f) and os.path.isfile(f[:-5]) and not os.path.islink(f[:-5])]
         if files:
             try:
                 with open(max(files, key=os.path.getmtime), encoding='utf-8') as file:

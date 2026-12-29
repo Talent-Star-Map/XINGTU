@@ -7,13 +7,14 @@ import os
 from auth_guard import request_token
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Depends
 from fastapi.responses import FileResponse, JSONResponse, Response
-from services.resume_attachments import owned_path, cached_data, metadata, remember_filename, word_pdf, pdf_page, EXTENSIONS
+from services.resume_attachments import owned_path, cached_data, metadata, remember_filename, save_extraction, word_preview, discard_preview, pdf_page, EXTENSIONS
 from pathlib import Path
 from pydantic import BaseModel
 from contextlib import contextmanager
 import hashlib
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from database import create_user, get_user_by_login, create_token, verify_token, get_session, get_user_model_by_role, Jobseeker, Enterprise, VerifyCode
 from services.enterprise_verification import current_verification, verification_data
 import bcrypt, secrets, re, smtplib, uuid
@@ -47,6 +48,7 @@ class ProfileUpdate(BaseModel):
     education: str = ''; school: str = ''; city: str = ''; target_city: str = ''
     expected_salary: str = ''; target_position: str = ''; experience: str = ''; skills: str = ''; bio: str = ''
     avatar: str = ''; projects: str = ''
+    expected_values: dict[str, str | int | None] | None = None
     company_name: str = ''; industry: str = ''; company_size: str = ''
     company_desc: str = ''; company_website: str = ''; company_logo: str = ''; company_benefits: str = ''
 
@@ -208,15 +210,12 @@ def admin_login(req: AdminLoginReq):
 def get_profile(token: str = Depends(request_token)):
     try: payload = verify_token(token)
     except ValueError as e: raise HTTPException(401, str(e))
-    session = get_session()
     Model = get_user_model_by_role(payload['role'])
-    user = session.query(Model).filter(Model.id == payload['user_id']).first()
-    try:
+    with get_session() as session:
+        user = session.query(Model).filter(Model.id == payload['user_id']).first()
         if not user: raise HTTPException(404, '用户不存在')
         record = current_verification(session, user) if payload['role'] == 'enterprise' else None
         verification = verification_data(record)
-    finally:
-        session.close()
     fields = ['id','email','phone','username','role','avatar','real_name','gender','age','education','school','city','target_city','expected_salary','target_position','experience','skills','bio','projects','company_name','industry','company_size','company_desc','company_website','company_logo','company_benefits','verified']
     data = {}
     for f in fields:
@@ -232,12 +231,7 @@ def get_profile(token: str = Depends(request_token)):
 def update_profile(req: ProfileUpdate, token: str = Depends(request_token)):
     try: payload = verify_token(token)
     except ValueError as e: raise HTTPException(401, str(e))
-    session = get_session()
     Model = get_user_model_by_role(payload['role'])
-    user = session.query(Model).filter(Model.id == payload['user_id']).with_for_update().first()
-    if not user:
-        session.close()
-        raise HTTPException(404, '用户不存在')
     common = {'phone', 'city', 'avatar'}
     seeker_fields = {'real_name', 'gender', 'age', 'education', 'school', 'target_city',
                      'expected_salary', 'target_position', 'experience', 'skills', 'bio', 'projects'}
@@ -246,15 +240,47 @@ def update_profile(req: ProfileUpdate, token: str = Depends(request_token)):
     allowed = common | (seeker_fields if payload['role'] == 'jobseeker' else
                         enterprise_fields if payload['role'] == 'enterprise' else set())
     # The public profile endpoint only updates self-reported fields.
-    changes = req.model_dump(exclude_unset=True)
-    if payload['role'] == 'enterprise' and 'company_name' in changes and changes['company_name'] != user.company_name:
-        record = current_verification(session, user)
-        if record:
-            record.status = 'revoked'
-    for k, v in changes.items():
-        if k in allowed and hasattr(user, k):
+    changes = {k: v for k, v in req.model_dump(exclude_unset=True).items() if k in allowed and hasattr(Model, k)}
+    with get_session() as session:
+        user = session.query(Model).filter(Model.id == payload['user_id']).with_for_update().first()
+        if not user:
+            raise HTTPException(404, '用户不存在')
+        if payload['role'] == 'jobseeker':
+            if 'phone' in changes:
+                phone = changes['phone'].strip()
+                if phone and phone != user.phone and not re.fullmatch(r'\+?[0-9]{6,20}', phone):
+                    raise HTTPException(422, '请检查手机号，国际区号可用加号开头。')
+                if not phone and not user.email and user.phone:
+                    raise HTTPException(422, '该手机号是当前唯一的登录方式，暂时无法清空。')
+                changes['phone'] = phone or None
+            if changes.get('age') is not None and not 0 < changes['age'] < 150:
+                raise HTTPException(422, '请检查填写的年龄。')
+            for field, value in changes.items():
+                limit = getattr(Model.__table__.columns[field].type, 'length', None)
+                if limit and isinstance(value, str) and len(value) > limit:
+                    return JSONResponse(status_code=422, content={'field': field, 'detail': f'最多可填写 {limit} 个字符。'})
+            # 仅核对本次改动的字段，允许两个窗口分别补充互不相干的资料。
+            if req.expected_values is not None:
+                stale = [k for k, v in changes.items() if (getattr(user, k) or '') != (v or '')
+                         and (k not in req.expected_values or
+                              (getattr(user, k) or '') != (req.expected_values[k] or ''))]
+                if stale:
+                    return JSONResponse(status_code=409, content={
+                        'detail': '部分资料已在其他窗口更新，请核对。', 'fields': stale,
+                    })
+        if payload['role'] == 'enterprise' and 'company_name' in changes and changes['company_name'] != user.company_name:
+            record = current_verification(session, user)
+            if record:
+                record.status = 'revoked'
+        for k, v in changes.items():
             setattr(user, k, v)
-    session.commit(); session.close()
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            if 'phone' in changes:
+                raise HTTPException(409, '该手机号暂时无法保存，请核对后重试。') from None
+            raise HTTPException(409, '资料与已有记录冲突，请检查后重试。') from None
     return {'success': True, 'message': '保存成功'}
 
 import os
@@ -323,7 +349,8 @@ MAX_FILE_SIZE = {
 RESUME_EXTS = set(MAX_FILE_SIZE)
 
 @router.post('/resume-parse')
-async def resume_parse(file: UploadFile = File(...), token: str = Depends(request_token)):
+async def resume_parse(file: UploadFile = File(...), token: str = Depends(request_token),
+                       use_ai: bool = False, keep: bool = True):
     payload = _require_jobseeker(token)
     ext = file.filename.split('.')[-1].lower() if '.' in (file.filename or '') else ''
     if ext not in RESUME_EXTS:
@@ -337,72 +364,61 @@ async def resume_parse(file: UploadFile = File(...), token: str = Depends(reques
     if len(content) > max_size:
         raise HTTPException(400, f'文件过大，{ext.upper()} 最大 {max_size // 1024 // 1024}MB')
 
+    from services.resume_parser import parse_resume
+    if not keep:
+        # 单次匹配、资料预填不构成添加附件，也不能改变以后使用的最近一次解析。
+        from tempfile import TemporaryDirectory
+
+        def preview():
+            with TemporaryDirectory(prefix='xingtu-preview-') as temp:
+                source = Path(temp) / f'input.{ext}'
+                source.write_bytes(content)
+                return parse_resume(str(source), use_ai=use_ai)
+
+        return await asyncio.to_thread(preview)
+
     name = f"{payload['user_id']}_{uuid.uuid4().hex[:8]}.{ext}"
     path = os.path.join(UPLOAD_DIR, 'resumes', name)
     with open(path, 'wb') as f: f.write(content)
     remember_filename(Path(path), file.filename)
 
-    from services.resume_parser import parse_resume
-    import json as _json
-    result = await asyncio.to_thread(parse_resume, path)
-    cache_path = path + '.json'
-    with open(cache_path, 'w', encoding='utf-8') as f:
-        _json.dump({**result.get('data', {}), 'filename': file.filename, 'parsed_at': __import__('datetime').datetime.now().isoformat()}, f, ensure_ascii=False)
-
-    result.setdefault('data', {})['attachment'] = metadata(Path(path))
-
+    result = await asyncio.to_thread(parse_resume, path, use_ai=use_ai)
     # Do not log original filenames; they frequently contain contact details.
     print(f'[resume-parse] type={ext} size={len(content)}')
-    return result
+    return await asyncio.to_thread(save_extraction, Path(path), file.filename, result)
+
 
 @router.get('/resume-history')
-def resume_history(token: str = Depends(request_token)):
-    payload = _require_jobseeker(token)
-    uid = payload['user_id']
-    import glob as _glob
-    import json as _json
-    pattern = os.path.join(UPLOAD_DIR, 'resumes', f'{uid}_*')
+def resume_history(token: str = Depends(request_token), brief: bool = False):
+    uid = _require_jobseeker(token)['user_id']
+    folder = Path(UPLOAD_DIR) / 'resumes'
     files = []
-    for f in sorted(_glob.glob(pattern), key=os.path.getmtime, reverse=True):
-        if not os.path.isfile(f) or os.path.islink(f) or Path(f).suffix[1:].lower() not in EXTENSIONS: continue
-        base = os.path.basename(f)
-        info: dict = {'path': base, 'date': '', 'skills': [], 'name': '', 'target_position': '', 'filename': base, 'skill_count': 0}
+    for path in folder.glob(f'{uid}_*'):
+        if path.suffix[1:].lower() not in EXTENSIONS or path.is_symlink() or not path.is_file():
+            continue
         try:
-            st = os.stat(f)
-            info['date'] = __import__('datetime').datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M')
-        except Exception: pass
-        cache = f + '.json'
-        if os.path.exists(cache):
-            try:
-                with open(cache, 'r', encoding='utf-8') as cf:
-                    c = _json.load(cf)
-                info['skills'] = c.get('skills', [])
-                info['skill_count'] = len(info['skills'])
-                info['name'] = c.get('name', '')
-                info['target_position'] = c.get('target_position', '')
-                info['filename'] = c.get('filename', base)
-            except Exception: pass
-        info.update(metadata(Path(f)))
-        files.append(info)
-    return {'success': True, 'data': files}
+            stamp = path.stat().st_mtime_ns
+            data = None if brief else cached_data(path)
+            info = metadata(path, data, brief=brief)
+        except FileNotFoundError:
+            continue
+        if data is not None:
+            skills = data.get('skills') or []
+            info.update(skills=skills, skill_count=len(skills), name=data.get('name', ''),
+                        target_position=data.get('target_position', ''))
+        files.append((stamp, info))
+    return {'success': True, 'data': [item for _, item in sorted(files, key=lambda entry: entry[0], reverse=True)]}
+
 
 @router.post('/resume-reparse')
-def resume_reparse(filename: str = Query(...), token: str = Depends(request_token)):
+def resume_reparse(filename: str = Query(...), token: str = Depends(request_token), use_ai: bool = False):
     payload = _require_jobseeker(token)
     uid = payload['user_id']
     path = owned_path(os.path.join(UPLOAD_DIR, 'resumes'), uid, filename)
-    original_name = metadata(path)['filename']
-    remember_filename(path, original_name)
+    original_name = metadata(path, brief=True)['filename']
     from services.resume_parser import parse_resume
-    import json as _json
-    result = parse_resume(str(path))
-    if not result.get('success'):
-        return result
-    cache_path = str(path) + '.json'
-    with open(cache_path, 'w', encoding='utf-8') as f:
-        _json.dump({**result.get('data', {}), 'filename': original_name, 'parsed_at': __import__('datetime').datetime.now().isoformat()}, f, ensure_ascii=False)
-    result.setdefault('data', {})['attachment'] = metadata(path)
-    return result
+    return save_extraction(path, original_name, parse_resume(str(path), use_ai=use_ai))
+
 
 @router.delete('/resume-delete')
 def resume_delete(filename: str = Query(...), token: str = Depends(request_token)):
@@ -411,9 +427,12 @@ def resume_delete(filename: str = Query(...), token: str = Depends(request_token
     path = str(owned_path(os.path.join(UPLOAD_DIR, 'resumes'), uid, filename))
     deleted = []
     for p in [path, path + '.json', path + '.metadata']:
-        if os.path.exists(p):
+        try:
             os.remove(p)
             deleted.append(os.path.basename(p))
+        except FileNotFoundError:
+            continue
+    discard_preview(Path(path))
     return {'success': True, 'message': f'已删除 {len(deleted)} 个文件', 'data': deleted}
 
 
@@ -428,10 +447,10 @@ def resume_file(filename: str = Query(...), preview: bool = Query(False),
     payload = _require_jobseeker(token)
     uid = payload['user_id']
     path = owned_path(os.path.join(UPLOAD_DIR, 'resumes'), uid, filename)
-    info = metadata(path)
+    info = metadata(path, brief=True)
     headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
     if preview and info['extension'] in {'doc', 'docx'}:
-        content = word_pdf(path)
+        content = word_preview(path)
         if page is not None:
             content, count = pdf_page(content, page)
             headers['X-Page-Count'] = str(count)
@@ -446,14 +465,20 @@ def resume_file(filename: str = Query(...), preview: bool = Query(False),
         from io import BytesIO
         output = BytesIO()
         with Image.open(path) as image:
+            if page is not None:
+                count = image.n_frames
+                if page > count:
+                    raise HTTPException(400, '预览页码超出范围')
+                image.seek(page - 1)
+                if image.width * image.height > 24_000_000:
+                    raise HTTPException(422, '图片过大，请下载原件查看')
+                image.thumbnail((1600, 3200))
+                image.convert('RGB').save(output, format='PNG')
+                headers['X-Page-Count'] = str(count)
+                return Response(output.getvalue(), media_type='image/png', headers=headers)
             pages = [frame.convert('RGB') for frame in ImageSequence.Iterator(image)]
             pages[0].save(output, format='PDF', save_all=True, append_images=pages[1:])
-        content = output.getvalue()
-        if page is not None:
-            content, count = pdf_page(content, page)
-            headers['X-Page-Count'] = str(count)
-            return Response(content, media_type='image/png', headers=headers)
-        return Response(content, media_type='application/pdf', headers=headers)
+        return Response(output.getvalue(), media_type='application/pdf', headers=headers)
     if preview and info['extension'] == 'txt':
         content = path.read_bytes()
         try:
@@ -466,8 +491,11 @@ def resume_file(filename: str = Query(...), preview: bool = Query(False),
 
 
 @router.get('/resume-detail')
-def resume_attachment_detail(filename: str = Query(...), token: str = Depends(request_token)):
+def resume_attachment_detail(filename: str = Query(...), token: str = Depends(request_token), brief: bool = False):
     """预览已有解析结果，不调用模型，不改写缓存。原文件存在即可查看附件。"""
     uid = _require_jobseeker(token)['user_id']
     path = owned_path(os.path.join(UPLOAD_DIR, 'resumes'), uid, filename)
-    return {'success': True, 'data': {**cached_data(path), 'attachment': metadata(path)}}
+    if brief:
+        return {'success': True, 'data': {'attachment': metadata(path, brief=True)}}
+    data = cached_data(path)
+    return {'success': True, 'data': {**data, 'attachment': metadata(path, data)}}

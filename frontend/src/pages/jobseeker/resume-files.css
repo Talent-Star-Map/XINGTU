@@ -1,0 +1,58 @@
+.resume-files h1 {font-weight:750;font-size:1.35rem}
+.resume-files :is(h2,h3) {font-weight:650;font-size:1.05rem}
+.resume-files :is(p,small,dt) {color:var(--color-on-surface-variant);font-size:.875rem;line-height:1.6}
+.resume-files small {display:block;font-size:.8rem;font-weight:400}
+.resume-files :is(.ra-block,.ra-dialog) button,.resume-files .ra-link {
+  display:inline-flex;align-items:center;justify-content:center;gap:.4rem;font-weight:600;
+  min-height:40px;min-width:40px;font-size:.875rem;padding:.48rem .75rem;border-radius:.625rem}
+.resume-files .ra-link,.resume-files p.ra-status {color:var(--color-primary)}
+.resume-files button:disabled {opacity:.62;cursor:default}
+.ra-block,.ra-dialog {background:var(--color-surface-container-lowest);border:1px solid var(--color-outline-variant);border-radius:1rem}
+.ra-block,.ra-dialog>div {padding:1.375rem}
+.ra-line,.ra-actions,.ra-status,.ra-option {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.ra-status svg,.ra-actions svg,.ra-list article svg {flex:none}
+.ra-block .ra-drop {width:100%;display:flex;flex-direction:column;border:1px dashed var(--color-outline);color:var(--color-primary);
+  background:var(--color-surface);padding:1.625rem .875rem;gap:.55rem;border-radius:.8rem;text-align:center}
+.ra-drop > * {pointer-events:none}
+.ra-block .ra-drop:is(:hover,:focus-visible,[data-over=true]) {border-color:currentColor;background:var(--color-primary-fixed)}
+.ra-option {align-items:flex-start;font-size:.9rem;cursor:pointer;margin-top:.95rem}
+.ra-option input {accent-color:var(--color-primary);margin-top:.225rem;flex:none;width:1rem;height:1rem}
+.ra-option span {min-width:0;flex:1}
+.ra-option small {margin-top:.25rem}
+.resume-files .ra-note {padding-left:1.5rem;font-size:.8rem}
+.resume-files :is(.ra-error,.ra-status) {margin-top:.75rem}
+.resume-files p.ra-error,.ra-actions .ra-delete {color:var(--color-error)}
+.ra-block :is(.ra-result,article) {border-top:1px solid var(--color-outline-variant);margin-top:.875rem;padding-top:.875rem}
+.ra-list article {display:flex;align-items:center;gap:.9rem;flex-wrap:wrap}
+.ra-title {flex:1 1 10rem;min-width:0}
+.ra-title strong,.ra-result strong {font-size:.925rem}
+.ra-actions {gap:.25rem}
+.resume-files :is(.ra-actions button,.ra-link,.ra-dialog button:not(.ra-danger,.ra-main)):hover {background:var(--color-surface-container)}
+.ra-dialog {width:36rem}
+.ra-dialog h2 {margin-block:.5rem}
+.ra-dialog>div,.ra-fields {display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+.ra-confirm {width:28rem}
+.ra-dialog .ra-danger {background:var(--color-error);color:var(--color-on-error)}
+.ra-fields {padding-block:.75rem .125rem}
+.ra-fields dl>div {display:grid;grid-template-columns:5rem 1fr;gap:.5rem;margin:.45rem 0}
+.ra-fields dd {font-size:.925rem}
+.resume-files .ra-dialog section > div > div {align-items:center}
+.resume-files .ra-dialog section .basis-40 {min-width:min(11rem,calc(100% - 36px))}
+.resume-files .ra-dialog section p {color:var(--color-on-surface)}
+.ra-fields summary {cursor:pointer;font-size:.875rem;color:var(--color-primary)}
+.resume-files .ra-quote p {color:var(--color-on-surface)}
+.ra-quote {display:grid;gap:.5rem;margin-top:.4rem;font-size:.875rem;white-space:pre-line;background:var(--color-surface-container-low);
+  padding:.875rem;border-radius:.5rem;max-height:15rem;overflow:auto;overscroll-behavior:contain}
+.ra-fields .ra-main {color:var(--color-on-primary);background:var(--color-primary);justify-self:start}
+.resume-files .ra-fields .ra-tag {min-height:35px;font-size:.8rem;font-weight:500;background:var(--color-surface-container)}
+.resume-files .ra-fields .ra-tag[aria-pressed=true] {color:var(--color-primary);background:var(--color-primary-fixed);box-shadow:inset 0 0 0 1px currentColor}
+@media(max-width:640px) {
+  .ra-block,.ra-dialog>div {padding:1rem}
+  .ra-list article {gap:.55rem}
+  .ra-actions {flex:1 0 100%;justify-content:space-between}
+  .resume-files .ra-actions button {min-height:44px;padding:.45rem .2rem;font-size:.8125rem}
+  .resume-files .ra-line:first-child>div.flex-1 {flex-basis:15rem}
+}
+@media(prefers-reduced-motion:no-preference){
+  .ra-quote,.ra-result,.ra-status,.ra-error,.pe-ask {animation:xt-fade var(--xt-brief) var(--xt-ease)}
+}

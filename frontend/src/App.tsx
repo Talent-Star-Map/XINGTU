@@ -89,7 +89,7 @@ export default function App() {
               </>
             ) : user.role === 'jobseeker' ? (
               <>
-                <Route path="/resume-reader" element={<ResumeAttachmentReader />} />
+                <Route path="/resume-reader" element={<ResumeAttachmentReader key={user.token} />} />
                 <Route path="*" element={<JobseekerShell key={user.token} onLogout={handleLogout} />} />
               </>
             ) : user.role === 'admin' ? (

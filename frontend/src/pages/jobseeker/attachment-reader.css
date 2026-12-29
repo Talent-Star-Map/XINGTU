@@ -1,0 +1,34 @@
+.xt-reader {color:var(--color-on-surface);background:var(--color-surface)}
+.xt-reader :is(header,[role=toolbar],aside,select,input) {
+  color:var(--color-on-surface);
+  background:var(--color-surface-container-lowest);
+  border-color:var(--color-outline-variant)}
+.xt-reader :is(input,select) {min-height:38px;background:var(--color-surface-container-low)}
+.xt-reader [role=toolbar] {gap:.5rem 1.25rem;padding:.45rem}
+.xt-reader :is(button,a) {min-height:40px;min-width:40px}
+.xt-reader :is(button:not(:disabled),a):hover {background:var(--color-surface-container)}
+.xt-reader .rd-tools {display:flex;align-items:center;gap:.45rem}
+.xt-reader :is(p,form span) {color:var(--color-on-surface-variant)}
+.xt-reader aside button {background:var(--color-surface);border-color:var(--color-outline-variant);color:var(--color-on-surface-variant)}
+.xt-reader aside button[aria-current=page] {color:var(--color-primary);border-color:var(--color-primary);background:var(--color-primary-fixed)}
+.xt-reader main {background:var(--color-surface-container);container-type:inline-size;overscroll-behavior:contain}
+.xt-reader main [role=alert] {background:var(--color-surface-container-lowest);border-color:var(--color-outline-variant)}
+.xt-reader .rd-canvas {min-width:100%;width:max-content;padding:2rem}
+.xt-reader .rd-canvas[aria-busy=true] {opacity:.55}
+.xt-reader img {background:white}
+.xt-reader pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:clamp(1rem,5vw,3rem);line-height:1.75;font-family:inherit;
+  color:var(--color-on-surface);background:var(--color-surface-container-lowest)}
+.xt-reader .rd-pending {display:block;position:sticky;top:1rem;width:fit-content;height:2rem;line-height:2rem;margin:0 auto -2rem;
+  z-index:1;font-size:.875rem;border-radius:1rem;padding:0 .85rem;background:var(--color-primary);color:var(--color-on-primary)}
+@container(max-width:639.99px){.xt-reader .rd-canvas {padding:1rem .75rem}}
+@media(max-width:639.99px){
+  .xt-reader header {gap:.5rem;height:3.5rem;padding:.5rem .75rem}
+  .xt-reader .rd-tools {gap:.25rem}
+  .xt-reader [role=toolbar] {gap:.125rem 1rem;padding:.25rem}
+  .xt-reader .rd-tools :is(button,select) {padding:.5rem .625rem}
+  .xt-reader [role=toolbar] input {font-size:1rem}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .xt-reader .rd-canvas {transition:opacity var(--xt-brief) var(--xt-ease)}
+  .xt-reader .rd-pending {animation:xt-fade var(--xt-brief) var(--xt-ease)}
+}

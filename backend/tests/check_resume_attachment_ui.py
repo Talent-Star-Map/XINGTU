@@ -103,7 +103,7 @@ def main():
             expect(page.get_by_role('img', name='测试简历.docx 第1页', exact=True)).to_be_visible()
             page.screenshot(path='/tmp/resume-reader-mobile-ui.png', full_page=True)
             page.set_viewport_size({'width': 1440, 'height': 1100})
-            page.get_by_role('link', name='返回简历管理', exact=True).click()
+            page.get_by_role('link', name='返回简历附件', exact=True).click()
             expect(page.get_by_text('简历附件 (1)', exact=True)).to_be_visible()
             page.goto('http://frontend:5173/resume-reader?filename=11_missing.pdf')
             expect(page.get_by_role('alert')).to_contain_text('原附件不存在')

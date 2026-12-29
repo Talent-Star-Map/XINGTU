@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Sparkles, Upload, X } from 'lucide-react'
 import ManualSkillInput from './ManualSkillInput'
 
-const limits: Record<string, number> = {
-  pdf: 10, doc: 10, docx: 10, txt: 2, png: 5, jpg: 5, jpeg: 5, webp: 5, bmp: 5, tif: 5, tiff: 5,
-}
+import { checkResume, parseAttachment, resumeFileTypes } from '../../lib/resumeAttachments'
 
 interface Props {
   skills: string[]
@@ -49,25 +47,17 @@ export default function ResumeUploader({
 
   async function upload(file: File) {
     if (pending.current) return
-    const ext = file.name.split('.').pop()?.toLowerCase() || ''
-    const limit = limits[ext]
-    if (!file.size) { setProblem('文件为空，请重新选择。'); return }
-    if (typeof limit !== 'number') { setProblem('请上传 PDF、Word、TXT 或简历图片。'); return }
-    if (file.size > limit * 1024 * 1024) { setProblem(`${ext.toUpperCase()} 文件不能超过 ${limit} MB。`); return }
+    const error = checkResume(file)
+    if (error) { setProblem(error); return }
     const op = new AbortController()
     pending.current = op
     setBusy(true)
     setProblem('')
     const timeout = window.setTimeout(() => op.abort(), 90000)
     try {
-      const form = new FormData()
-      form.append('file', file)
-      const r = await fetch('/api/auth/resume-parse', { method: 'POST', body: form, signal: op.signal })
-      const d = await r.json()
+      const data = await parseAttachment(file, op.signal)
       if (op !== pending.current) return
-      if (!r.ok || !d.success) throw new Error()
-      const extracted: string[] = Array.isArray(d.data?.skills)
-        ? d.data.skills.filter((s: unknown) => typeof s === 'string' && s.trim()) : []
+      const extracted = Array.isArray(data.skills) ? data.skills.filter(s => typeof s === 'string' && s.trim()) : []
       if (!extracted.length) { setProblem('没有识别出技能，可手动添加。'); return }
       const all = [...(draft ?? skills), ...extracted].map(s => s.trim())
       setDraft(Array.from(new Map(all.map(s => [s.toLowerCase(), s])).values()))
@@ -115,7 +105,7 @@ export default function ResumeUploader({
       <ManualSkillInput tags={draft} onTagsChange={setDraft} />
     </fieldset>}
     {uploadVisible && <div className="space-y-2">
-      <input ref={input} type="file" accept={Object.keys(limits).map(ext => '.' + ext).join(',')} hidden
+      <input ref={input} type="file" accept={resumeFileTypes} hidden
         onChange={e => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = '' }} />
       <div className="flex items-center flex-wrap gap-x-3 gap-y-1 xt-drop" data-dragging={dragging}
         onDragOver={e => { e.preventDefault(); if (!busy) setDragging(true) }}
@@ -134,7 +124,7 @@ export default function ResumeUploader({
           <button className="xt-secondary" onClick={() => input.current?.click()}>
             <Upload className="size-4" /> 上传简历
           </button>
-          <span className="xt-muted text-xs">支持 PDF、Word、TXT 和图片，上传后会保存原件</span>
+          <span className="xt-muted text-xs">支持 PDF、Word、TXT 和图片，仅提取技能，不保存原件</span>
           {!draft && <button onClick={onGoToResume} className="xt-link ml-auto">简历中心</button>}
         </>}
       </div>

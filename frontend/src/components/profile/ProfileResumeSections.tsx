@@ -1,14 +1,7 @@
 import type { ReactNode } from 'react'
 import { Edit3, Briefcase, GraduationCap, Link2, Star, ExternalLink, ArrowRight } from 'lucide-react'
 
-/**
- * 个人主页的简历区块展示
- *
- * 数据取自「最近一份简历」的 sections（与简历中心同一份数据），
- * 所以工作/教育/项目/技能的字段项与简历编辑器天然一致：
- * 公司、职位、地点、起止、描述、技术栈、亮点、专业、GPA 一个不少。
- * 这里只负责展示，编辑统一跳简历中心，避免同一段经历维护两份。
- */
+/** 个人主页展示最近一份可编辑简历，空缺项可从个人资料补充。 */
 
 export interface WorkItem {
   company?: string; position?: string; location?: string
@@ -152,14 +145,14 @@ export function EducationSection({ items, onEdit }: { items: EduItem[]; onEdit: 
 
 export function ProjectsSection({ items, onEdit }: { items: ProjItem[]; onEdit: () => void }) {
   return (
-    <SectionShell title="项目经历" icon={Link2} count={items.length} onEdit={onEdit} editHint="去简历中心编辑项目经历">
+    <SectionShell title="项目经历" icon={Link2} count={items.length} onEdit={onEdit} editHint="编辑项目经历">
       {items.length ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {items.map((p, i) => (
             <div key={i} className="rounded-xl border p-5" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
               <div className="flex items-baseline justify-between gap-2">
                 <h4 className="text-sm font-bold min-w-0" style={{ color: 'var(--color-on-surface)' }}>
-                  {p.url ? (
+                  {p.url && /^https?:\/\//i.test(p.url) ? (
                     <a href={p.url} target="_blank" rel="noopener noreferrer"
                       className="flex items-center gap-1.5 hover:underline truncate" style={{ color: 'var(--color-primary)' }}>
                       <span className="truncate">{p.name || '未命名项目'}</span> <ExternalLink className="h-3 w-3 shrink-0" />
@@ -197,20 +190,19 @@ export function ProjectsSection({ items, onEdit }: { items: ProjItem[]; onEdit: 
           ))}
         </div>
       ) : (
-        <EmptyInResume text="还没有项目经历，去简历中心补上后这里会自动同步" onEdit={onEdit} />
+        <EmptyInResume text="添加参与的项目、职责和成果" action="添加项目" onEdit={onEdit} />
       )}
     </SectionShell>
   )
 }
 
-export function SkillsSection({ categories, flat, onEdit }: {
-  categories: SkillCat[]; flat: string[]; onEdit: () => void
+export function SkillsSection({ categories, fromResume, onEdit }: {
+  categories: SkillCat[]; fromResume: boolean; onEdit: () => void
 }) {
-  const total = categories.length
-    ? categories.reduce((n, c) => n + (c.skills?.length || 0), 0)
-    : flat.length
+  const total = categories.reduce((n, c) => n + (c.skills?.length || 0), 0)
   return (
-    <SectionShell title="技能特长" icon={Star} count={total} onEdit={onEdit} editHint="去简历中心编辑技能">
+    <SectionShell title="技能特长" icon={Star} count={total} onEdit={onEdit} editHint={fromResume ? '去简历中心编辑技能' : '编辑个人技能'}>
+      {!!total && <p className="pe-message mb-4">技能来自{fromResume ? '最近一份简历' : '个人资料'}，并同步学习页的掌握标记。</p>}
       {categories.length ? (
         <div className="space-y-3">
           {categories.map((c, i) => (
@@ -227,28 +219,21 @@ export function SkillsSection({ categories, flat, onEdit }: {
             </div>
           ))}
         </div>
-      ) : flat.length ? (
-        <div className="flex flex-wrap gap-2">
-          {flat.map(s => (
-            <span key={s} className="px-3 py-1.5 rounded-lg text-sm font-semibold"
-              style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>{s}</span>
-          ))}
-        </div>
       ) : (
-        <EmptyInResume text="还没有技能标签，去简历中心补上后这里会自动同步" onEdit={onEdit} />
+        <EmptyInResume text="补充你擅长的技能，用于岗位匹配" action={fromResume ? '去简历中心' : '添加技能'} onEdit={onEdit} />
       )}
     </SectionShell>
   )
 }
 
-function EmptyInResume({ text, onEdit }: { text: string; onEdit: () => void }) {
+function EmptyInResume({ text, onEdit, action = '去简历中心' }: { text: string; action?: string; onEdit: () => void }) {
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap">
       <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>{text}</p>
       <button onClick={onEdit}
         className="flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg"
         style={{ color: 'var(--color-primary)', background: 'var(--color-primary-fixed)' }}>
-        去简历中心 <ArrowRight className="h-3 w-3" />
+        {action} <ArrowRight className="h-3 w-3" />
       </button>
     </div>
   )

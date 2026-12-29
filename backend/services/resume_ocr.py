@@ -34,6 +34,8 @@ _rapid = None
 # Both the profile and resume center can parse scans at the same time.
 # Loading two ONNX sessions or sharing one detector concurrently is unsafe.
 _ocr_lock = threading.Lock()
+# PDFium is shared by the attachment reader and scans. Inference can proceed independently.
+PDF_RENDER_LOCK = threading.Lock()
 
 
 def _get_rapid():
@@ -118,29 +120,27 @@ def _render_pdf_pages(path: str, tmpdir: str) -> list[str]:
     except Exception as e:
         raise OCRError(f'未安装 PDF 渲染库（pypdfium2）：{e}')
     paths = []
-    pdf = pdfium.PdfDocument(path)
-    try:
-        n = min(len(pdf), MAX_PDF_PAGES)
-        for i in range(n):
+    with PDF_RENDER_LOCK, pdfium.PdfDocument(path) as pdf:
+        for i in range(min(len(pdf), MAX_PDF_PAGES)):
             page = pdf[i]
-            bitmap = page.render(scale=PDF_RENDER_SCALE)
-            pil = bitmap.to_pil()
-            p = os.path.join(tmpdir, f'page_{i}.png')
-            pil.save(p)
-            paths.append(p)
-    finally:
-        try:
-            pdf.close()
-        except Exception:
-            pass
+            try:
+                scale = min(PDF_RENDER_SCALE, 2200 / max(1, page.get_width()), 3600 / max(1, page.get_height()))
+                bitmap = page.render(scale=scale)
+                try:
+                    p = os.path.join(tmpdir, f'page_{i}.png')
+                    bitmap.to_pil().save(p)
+                    paths.append(p)
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
     return paths
 
 
 def ocr_pdf(path: str) -> str:
     """扫描版 PDF：先渲染成图片再 OCR（最多前 3 页）"""
     with tempfile.TemporaryDirectory(prefix='xingtu-pdf-') as temp:
-        with _ocr_lock:
-            pages = _render_pdf_pages(path, temp)
+        pages = _render_pdf_pages(path, temp)
         texts = [ocr_image(page) for page in pages]
     text = '\n'.join(t for t in texts if t.strip())
     if not text.strip():
@@ -200,8 +200,7 @@ def extract_text_from_scanned_pdf(path: str) -> str:
         first_err = e
     try:
         with tempfile.TemporaryDirectory(prefix='xingtu-pdf-') as temp:
-            with _ocr_lock:
-                pages = _render_pdf_pages(path, temp)
+            pages = _render_pdf_pages(path, temp)
             texts = [vision_extract_text(page) for page in pages]
         text = '\n'.join(t for t in texts if t.strip())
         if text.strip():

@@ -1,0 +1,81 @@
+.personal-home,.personal-layout,.profile-editor {color:var(--color-on-surface);overflow-wrap:anywhere}
+.personal-layout .flex-1,.personal-card div,.personal-layout span {min-width:0}
+.personal-layout svg {flex:none}
+.personal-home section button[title] {min-width:36px;min-height:36px;display:grid;place-items:center;color:var(--color-on-surface-variant)}
+.personal-home section button[title]:is(:hover,:focus-visible) {color:var(--color-primary);background:var(--color-surface-container)}
+.personal-card .pe-message {margin-top:.75rem}
+.personal-actions {display:flex;gap:.5rem;flex-wrap:wrap}
+.personal-actions button,.profile-editor button {display:inline-flex;align-items:center;justify-content:center;gap:.375rem;border-radius:.625rem;
+  min-height:40px;padding:.45rem .8rem;font-weight:600;font-size:.875rem}
+.pe-message,.profile-editor p,.profile-editor small,.profile-editor footer span {color:var(--color-on-surface-variant);line-height:1.55;font-size:.825rem}
+.pe-progress {transform-origin:left center;transition:transform var(--xt-enter) var(--xt-ease)}
+.profile-editor {width:44rem}
+.profile-editor form {display:flex;flex-direction:column;max-height:calc(100dvh - 2rem)}
+.profile-editor :is(header,footer) {display:flex;gap:.5rem;padding:1rem 1.375rem;align-items:center;flex:none}
+.profile-editor header {justify-content:space-between;border-bottom:1px solid var(--color-outline-variant)}
+.profile-editor header button {padding:.5rem;min-width:40px}
+.profile-editor h2 {font-weight:700;font-size:1.1rem;line-height:1.45;margin:0 0 .2rem}
+.profile-editor :is(button,summary):hover:enabled:not(.pe-primary),.profile-editor summary:hover,.personal-actions button.border:hover {background:var(--color-surface-container)}
+.profile-editor button:disabled {opacity:.6;cursor:default}
+.profile-editor .pe-scroll {overscroll-behavior:contain;overflow:auto;min-width:0;min-height:0;border:0;margin:0;padding:1.1rem 1.375rem}
+.profile-editor fieldset {min-width:0;margin:0;padding:0;border:none}
+.pe-grid,.pe-project {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.875rem 1rem}
+.pe-long,.pe-project label:nth-child(n+3) {grid-column:1/-1}
+.profile-editor label {font-size:.875rem;font-weight:600;display:block}
+.profile-editor small {font-weight:400}
+.profile-editor :is(select,input,textarea) {
+  display:block;min-width:0;width:100%;font-size:.95rem;font-weight:400;line-height:1.45;
+  margin-top:.3rem;padding:.6rem .75rem;background:var(--color-surface);color:var(--color-on-surface);
+  border:1px solid var(--color-outline-variant);border-radius:.625rem;resize:vertical;
+  transition:border-color var(--xt-brief) var(--xt-ease)}
+.profile-editor :is(select,input,textarea):focus {border-color:var(--color-primary)}
+.profile-editor input:disabled {color:var(--color-on-surface-variant)}
+.profile-editor :is(.pe-suggestion,.pe-add) {color:var(--color-primary);text-align:left;min-height:34px;padding:.25rem .4rem;font-size:.82rem}
+.pe-skills {display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.35rem}
+.pe-skills small {width:100%}
+.pe-skills button,.pe-ask button {background:var(--color-primary-fixed);color:var(--color-primary);text-align:left}
+.profile-editor details {margin-top:1rem;border-top:1px solid var(--color-outline-variant)}
+.profile-editor summary {cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:.8rem .125rem;font-weight:600;font-size:.925rem}
+.profile-editor summary svg {transition:transform var(--xt-brief) var(--xt-ease)}
+.profile-editor [open] > summary svg {transform:rotate(180deg)}
+.pe-project {padding:.85rem;border:1px solid var(--color-outline-variant);border-radius:.75rem;margin-bottom:.75rem}
+.profile-editor .pe-danger,.pe-project button,.pe-error {color:var(--color-error)}
+.pe-project button {justify-self:start;grid-column:1/-1}
+.pe-ask,.pe-error {flex:none;padding:.65rem 1.4rem;font-size:.875rem;max-height:35dvh;overflow:auto}
+.pe-ask {display:grid;gap:.375rem}
+.profile-editor .pe-ask button {display:block;white-space:pre-line}
+.profile-editor footer {flex-wrap:wrap;justify-content:flex-end;border-top:1px solid var(--color-outline-variant)}
+.profile-editor :is(footer span,footer b) {margin-right:auto;font-size:.875rem}
+.profile-editor .pe-primary {min-width:6rem;background:var(--color-primary);color:var(--color-on-primary)}
+@media(max-width:1000px){
+  .personal-layout {flex-direction:column;gap:1rem}
+  .personal-layout .personal-nav {width:100%}
+  .personal-layout .personal-nav > div {display:flex;position:static;gap:.25rem;padding:.3rem;border-radius:.875rem}
+  .personal-nav > div > button {margin:0;gap:.375rem;justify-content:center;padding:.625rem .25rem;min-height:42px;white-space:nowrap}
+  .personal-nav button svg {width:17px}
+  .personal-home section {padding:1.25rem}
+}
+@media(max-width:640px){
+  .personal-home {padding:1rem}
+  .personal-card {flex-direction:column;gap:1rem}
+  .personal-card > div.flex-1 {width:100%}
+  .personal-home .grid-cols-3 {grid-template-columns:1fr;gap:.5rem}
+  .personal-home .grid-cols-3 > div {padding:.7rem .875rem}
+  .personal-home .grid-cols-3 .mb-1\.5 {margin-bottom:.125rem}
+  .personal-layout .personal-nav button span {font-size:.8rem}
+  .personal-nav button svg {display:none}
+  .profile-editor :is(header,footer,.pe-scroll) {padding:.85rem 1rem}
+  .profile-editor :is(select,input,textarea) {font-size:1rem}
+  .profile-editor footer b {flex-basis:100%}
+}
+@media(max-width:500px) {
+  .pe-grid,.pe-project {grid-template-columns:1fr}
+  .profile-editor footer button {min-height:44px;padding:.5rem .7rem}
+  .profile-editor .pe-primary {min-width:5rem}
+  .personal-actions button {padding:.5rem .6rem}
+}
+@media(max-height:520px) {
+  .profile-editor form {max-height:none}
+  .profile-editor .pe-scroll {overflow:visible}
+  .profile-editor footer {position:sticky;bottom:0;background:var(--color-surface-container-lowest)}
+}
