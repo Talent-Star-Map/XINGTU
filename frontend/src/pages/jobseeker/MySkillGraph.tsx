@@ -45,7 +45,7 @@ export default function MySkillGraph() {
   const pending = loading || !!skillsError || historyCount === null || !!historyError
   function openLatest() {
     const target = targetFromHistory(latest)
-    if (!target || !session.setItem('jt_diagnosis_result', JSON.stringify(target))) {
+    if (!target || !session.setItem('jt_learning_target', JSON.stringify(target))) {
       setOpenError(true)
       return
     }

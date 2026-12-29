@@ -50,7 +50,10 @@ function buildPhases(diagnosis: DiagnosisResult | null): Phase[] {
 
 function selectedTarget(session: MatchSession): { job: Job; result: DiagnosisResult } | null {
   try {
-    const value = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
+    // Opening an older learning plan must leave the full diagnosis intact for Back.
+    const report = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
+    const target = JSON.parse(session.getItem('jt_learning_target') || 'null')
+    const value = target?.openedAt >= (report?.timestamp || 0) ? target : report
     const opened = value?.openedAt || value?.timestamp || 0
     if (value?.job?.id && value?.result && Date.now() - opened < 86400000) {
       return { job: value.job, result: { ...value.result, phases: value.phases || value.result.phases } }

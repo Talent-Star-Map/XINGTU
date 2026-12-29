@@ -1,6 +1,7 @@
 import LiveSearchInput from '../LiveSearchInput'
 import { useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown, Check } from 'lucide-react'
+import { recommendationOrder } from '../../lib/recommendationOrder'
 import { useLocations } from './regionData'
 
 export interface JobSummary {
@@ -56,7 +57,7 @@ interface Props {
 /** Only a complete recommendation set can be sorted locally. */
 export function sortJobs(jobs: JobSummary[], sort: SortKey, recs: Recommendation[]): JobSummary[] {
   if (sort === 'match') {
-    const rank = new Map(recs.map((r, i) => [r.job_id, i]))
+    const rank = new Map(recommendationOrder(recs).map((r, i) => [r.job_id, i]))
     return [...jobs].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
   }
   const min = (value: string) => Number(/^(\d+(?:\.\d+)?)K/i.exec(value)?.[1])
@@ -84,6 +85,8 @@ export default function JobSelector({
   const neutral = { province: '', city: '', district: '' }
   const clear = () => onFiltersChange({ keyword: '', ...neutral })
   const byId = new Map(recommendations.map(r => [r.job_id, r]))
+  const compared = recommended && sort === 'match' && jobs.length === recommendations.length &&
+    jobs.length > 3 && jobs[1].id !== recommendations[1].job_id
 
   return (
     <div className="space-y-3">
@@ -179,6 +182,7 @@ export default function JobSelector({
                 {job.location && <span className="flex items-center gap-1"><MapPin className="size-3.5" />{job.location}</span>}
               </div>
               <div className="flex items-center gap-1.5 my-3 flex-wrap">
+                {compared && slot === 1 && <span className="text-xs xt-muted">可对照多项技能</span>}
                 {tags.slice(0, 6).map(s => (
                   <span className="xt-tag" data-hit={matched.has(s)} key={s}>
                     {matched.has(s) && <Check className="size-3" aria-label="已匹配" />}{s}

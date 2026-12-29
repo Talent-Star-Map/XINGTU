@@ -31,12 +31,14 @@ export default function Diagnosis() {
   const { setPage } = JSNav.use()
   const { refreshHistory } = useLearning()
   const resume = useRef<{ id: number; salary_min: number; salary_max: number } | null>(null)
+  const inputSkills = useRef<string[]>([])
   const inFlight = useRef<AbortController | null>(null)
   const [ready, setReady] = useState(false)
   const [job, setJob] = useState<any>(null)
   const [result, setResult] = useState<MatchResult | null>(null)
   const [resultAt, setResultAt] = useState<number | undefined>()
   const [analyzing, setAnalyzing] = useState(false)
+  const [reviewError, setReviewError] = useState('')
   const [error, setError] = useState<ErrorState | null>(null)
 
   const persistResult = useCallback((jobData: any, matchResult: MatchResult) => {
@@ -49,7 +51,7 @@ export default function Diagnosis() {
       goals: groups[p].map(s => `掌握 ${s} 的基本使用`),
     }))
     const timestamp = Date.now()
-    const fullResult = { job: jobData, result: matchResult, phases, timestamp, resume: resume.current }
+    const fullResult = { job: jobData, result: matchResult, phases, timestamp, resume: resume.current, inputSkills: inputSkills.current }
     session.setItem('jt_diagnosis_result', JSON.stringify(fullResult))
 
     const report = {
@@ -89,6 +91,7 @@ export default function Diagnosis() {
     const request = new AbortController()
     inFlight.current = request
     const timer = window.setTimeout(() => request.abort(), 20000)
+    setReviewError('')
     setAnalyzing(true)
     setError(null)
     try {
@@ -156,17 +159,22 @@ export default function Diagnosis() {
   useEffect(() => {
     try {
       const data = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
-      const target = data?.job || JSON.parse(session.getItem('jt_diagnosis_job') || 'null')
-      const skills = JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
+      // A legacy history projection contains no input or score dimensions.
+      // Never submit a fresh analysis using another job's selected skills.
+      const target = data?.openedAt && !data?.result?.dims ? null : data?.job || JSON.parse(session.getItem('jt_diagnosis_job') || 'null')
+      const skills = data?.inputSkills ?? JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
+      inputSkills.current = Array.isArray(skills) ? skills.filter(s => typeof s === 'string') : []
       if (target?.id) {
         setJob(target)
         resume.current = Number.isSafeInteger(data?.resume?.id) && data.resume.id > 0 ? data.resume : null
-        if (resume.current && data?.result?.dims && data.result.skills && data.timestamp > Date.now() - 86400000) {
+        // Opening or refreshing a completed result is a read. Starting a new
+        // diagnosis clears the previous result in both job entry points.
+        if (data?.result?.dims && data.result.skills && data.timestamp > 0) {
           setResult(data.result)
           setResultAt(data.timestamp)
           if (data.fromPreview && data.result.unavailable_job_information) persistResult(target, data.result)
         } else {
-          void runAnalyze(target, Array.isArray(skills) ? skills : [])
+          void runAnalyze(target, inputSkills.current)
         }
       }
     } catch { /* missing selection is handled below */ }
@@ -177,15 +185,32 @@ export default function Diagnosis() {
     }
   }, [persistResult, runAnalyze, session])
 
-  const handleGoToLearning = () => setPage('learning')
+  function reviewJob() {
+    const snapshot = session.getItem('jt_diagnosis_result')
+    if (!job || !snapshot || !resultAt ||
+        !session.setItem('jt_job_detail', JSON.stringify({...job, reviewAt: resultAt}))) {
+      setReviewError('无法保留本次诊断，请检查浏览器存储权限。')
+      return
+    }
+    setPage('job-detail')
+  }
+  function handleGoToLearning() {
+    if (!job || !result) return
+    const target = {
+      job: { id: job.id, title: job.title, company: job.company },
+      result: { skills: result.skills }, openedAt: Date.now(),
+    }
+    if (!session.setItem('jt_learning_target', JSON.stringify(target))) {
+      setReviewError('无法保留学习目标，请检查浏览器存储权限。')
+      return
+    }
+    setPage('learning')
+  }
 
   const handleRediagnose = () => {
     if (!job) return
     // Keep the previous result available until a retry succeeds.
-    const skillsRaw = session.getItem('jt_diagnosis_skills')
-    let skills: string[] = []
-    try { skills = skillsRaw ? JSON.parse(skillsRaw) : [] } catch { skills = [] }
-    runAnalyze(job, skills)
+    runAnalyze(job, inputSkills.current)
   }
 
   if (!ready) return <div className="p-6 text-sm" role="status">正在读取岗位…</div>
@@ -261,7 +286,10 @@ export default function Diagnosis() {
       {result && (
         <div className="space-y-6" aria-busy={analyzing}>
           {!result.unavailable_job_information && <p className="text-sm" role="status">这是旧版诊断记录，重新诊断可按当前规则更新。</p>}
-          <MatchScorePanel result={result} />
+          {result.unavailable_job_information && resultAt && resultAt < Date.now() - 86400000 &&
+            <p className="text-sm xt-muted" role="status">这是上次的诊断。岗位要求或资料可能有变化，重新诊断可查看最新结果。</p>}
+          <MatchScorePanel result={result} onReview={reviewJob} reviewingDisabled={analyzing} />
+          {reviewError && <p role="alert" className="text-sm">{reviewError}</p>}
           <GapAnalysisList result={result} />
 
           {/* 学习路径概览 + 进入学习按钮 */}

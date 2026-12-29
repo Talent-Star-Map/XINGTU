@@ -1,0 +1,86 @@
+"""Reopen a completed diagnosis without submitting skills for another job."""
+import os
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 800}, has_touch=width < 500)
+    page.set_default_timeout(5000)
+    errors, analyses = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    job = {"id": 11, "title": "Python 开发", "company": "测试甲", "skills": ["Python"]}
+    skills = {"have": [], "miss": [{"name": "Python", "priority": "high"}]}
+    archived = {"id": 5, "job_id": 22, "job_title": "数据库开发", "job_company": "测试乙",
+                "overall": 56, "created_at": "2025-01-05T10:15:00",
+                "skills": {"have": [], "miss": [{"name": "SQL", "priority": "high"}]}}
+
+    def respond(route):
+        url = urlsplit(route.request.url)
+        if url.hostname not in {"localhost", "127.0.0.1"}:
+            return route.abort()
+        if not url.path.startswith("/api/"):
+            return route.continue_()
+        data = []
+        if url.path == "/api/match/analyze":
+            analyses.append(route.request.post_data_json)
+            data = {"overall": 30, "grade": "C", "skills": skills, "dims": {}, "history_id": 24,
+                    "raw_inputs_snapshot": {"job_skill_count": 1}, "unavailable_job_information": [],
+                    "summary": "还需要补充 Python 经历", "recommendations": []}
+        if url.path == "/api/learning/history":
+            data = [archived]
+        if url.path == "/api/jobs/11":
+            data = job
+        route.fulfill(json={"success": True, "data": data, "profile": {"skills": ["Java"]}})
+
+    page.route("**/*", respond)
+    page.add_init_script("""
+        localStorage.xingtu_role = 'jobseeker'
+        localStorage.xingtu_token = 'fixture'
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:1})
+    """)
+    origin = os.getenv("DIAGNOSIS_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/")
+    page.goto(origin + "/#/dashboard")
+    main = page.locator("main")
+    recent = main.locator(".desk-recent button").filter(has_text=archived["job_title"])
+    expect(recent).to_be_visible()
+    page.evaluate("""job => {
+        sessionStorage['xt:jobseeker:1:jt_diagnosis_job'] = JSON.stringify(job)
+        sessionStorage['xt:jobseeker:1:jt_diagnosis_skills'] = JSON.stringify(['Java'])
+        location.hash = '/diagnosis'
+    }""", job)
+    score = main.locator('section[aria-label="匹配结果"]')
+    expect(score).to_contain_text("只标注了 1 项")
+    page.reload()
+    score.get_by_role("button", name="查看岗位要求").click()
+    expect(main.locator("h1")).to_have_text(job["title"])
+    main.get_by_role("button", name="返回诊断结果").click()
+    expect(score).to_be_visible()
+    page.go_back()
+    expect(recent).to_be_visible()
+    page.go_forward()
+    expect(score).to_be_visible()
+    page.evaluate("location.hash = '/dashboard'")
+    recent.click()
+    expect(main.locator("h2").first).to_contain_text(archived["job_title"])
+    page.go_back()
+    expect(recent).to_be_visible()
+    page.go_back()
+    expect(main.locator("h1")).to_contain_text(job["title"])
+    expect(score).to_be_visible()
+    assert len(analyses) == 1, analyses
+    page.evaluate("sessionStorage['xt:jobseeker:1:jt_diagnosis_skills'] = JSON.stringify(['SQL'])")
+    with page.expect_response(lambda r: r.url.endswith("/api/match/analyze")):
+        main.get_by_role("button", name="重新诊断", exact=True).click()
+    assert [(d["job_id"], d["skills"]) for d in analyses] == [(11, ["Java"])] * 2
+    assert not errors, errors
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        chromium = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for viewport in (320, 1440):
+            exercise(chromium, viewport)
+        chromium.close()

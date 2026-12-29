@@ -102,7 +102,13 @@ export default function JobseekerShell({ onLogout }: Props) {
     } else if (next) updateParams(next)
     setPageState(p)
     setMobileMenu(false)
-    if (readHash() !== p) window.location.hash = `#/${p}`
+    const from = readHash()
+    if (from !== p) {
+      window.location.hash = `#/${p}`
+      if (from === 'diagnosis' && p === 'job-detail') {
+        history.replaceState({ ...history.state, xtReturnToDiagnosis: true }, '')
+      }
+    }
   }, [updateParams])
 
   useEffect(() => {

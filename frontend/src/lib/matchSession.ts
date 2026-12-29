@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 type MatchKey = 'jt_diagnosis_job' | 'jt_diagnosis_result' | 'jt_diagnosis_skills'
-  | 'jt_selected_skills' | 'jt_job_detail' | 'jt_diagnosis_history' | 'jt_search' | 'jt_learning_draft'
+  | 'jt_selected_skills' | 'jt_job_detail' | 'jt_diagnosis_history' | 'jt_search' | 'jt_learning_draft' | 'jt_learning_target'
 
 /** Capture the owner when the session mounts. Never adopt old, unowned jt_* data. */
 function matchSession() {

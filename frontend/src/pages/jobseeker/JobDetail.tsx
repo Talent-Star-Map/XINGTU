@@ -32,6 +32,7 @@ export default function JobDetail() {
   const [skills, setSkills] = useState<string[]>([])
 
   const [preview, setPreview] = useState('')
+  const [review, setReview] = useState(false)
   const [notice, setNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
@@ -45,6 +46,10 @@ export default function JobDetail() {
         const summary = JSON.parse(session.getItem('jt_job_detail') || 'null')
         if (!summary?.id) return
         setJob(summary)
+        if (summary.reviewAt) {
+          const previous = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
+          setReview(previous?.timestamp === summary.reviewAt && previous?.job?.id === summary.id)
+        }
         setPreview(summary.resumePreview?.job?.id === summary.id ? JSON.stringify(summary.resumePreview) : '')
         const selected = JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
         setSkills(Array.isArray(selected) ? selected : [])
@@ -88,8 +93,11 @@ export default function JobDetail() {
 
   return (
     <div className="max-w-[1400px] mx-auto px-6 py-8">
-      <button onClick={() => setPage('match')} className="flex items-center gap-1 text-sm font-medium mb-6" style={{ color: 'var(--color-on-surface-variant)' }}>
-        <ArrowLeft className="h-4 w-4" /> 返回岗位列表
+      <button onClick={() => {
+        if (review && history.state?.xtReturnToDiagnosis && history.length > 1) history.back()
+        else setPage(review ? 'diagnosis' : 'match')
+      }} className="flex items-center gap-1 text-sm font-medium mb-6" style={{ color: 'var(--color-on-surface-variant)' }}>
+        <ArrowLeft className="h-4 w-4" /> {review ? '返回诊断结果' : '返回岗位列表'}
       </button>
 
       {notice && <p role="status" className="mb-4 text-sm">{notice}
@@ -159,13 +167,15 @@ export default function JobDetail() {
           <ApplyJobCard job={job} onRefresh={() => setRefresh(n => n + 1)} />
 
           {/* 匹配诊断卡片 */}
-          <div className="rounded-2xl border p-5" style={{ borderColor: 'var(--color-primary-fixed)', background: 'var(--color-primary-fixed)' }}>
+          {!review && <div className="rounded-2xl border p-5" style={{ borderColor: 'var(--color-primary-fixed)', background: 'var(--color-primary-fixed)' }}>
             <div className="flex items-center gap-2 mb-3">
               <Target className="h-5 w-5" style={{ color: 'var(--color-primary)' }} />
               <h3 className="text-sm font-bold" style={{ color: 'var(--color-primary)' }}>岗位诊断</h3>
             </div>
             <p className="text-xs mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>
-              基于你的技能画像，分析你与这个岗位的能力差距，生成个性化学习路径。
+              {new Set(job.skills).size === 1
+                ? '这个岗位只标注了 1 项技能。请结合职位描述，核对其他要求。'
+                : '对照你的资料，看看哪些要求已有依据，哪些需要补充。'}
             </p>
 
             {!job.skills?.length ? (
@@ -193,7 +203,7 @@ export default function JobDetail() {
                 </button>
               </>
             )}
-          </div>
+          </div>}
 
           </>}
           {/* 数据来源 — 取代原来与头部重复的「岗位概要」 */}

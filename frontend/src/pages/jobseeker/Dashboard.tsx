@@ -91,7 +91,7 @@ export default function Dashboard() {
   function handleClickDiagnosis(item: typeof latest) {
     const target = targetFromHistory(item)
     if (!target) { browse(); return }
-    if (!session.setItem('jt_diagnosis_result', JSON.stringify(target))) {
+    if (!session.setItem('jt_learning_target', JSON.stringify(target))) {
       setSelectionError('无法记录学习目标，请检查浏览器存储权限。')
       return
     }

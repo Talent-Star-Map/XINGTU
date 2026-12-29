@@ -13,7 +13,7 @@ export default function MatchGauge({ overall, grade }: { overall: number; grade:
       <div className="absolute inset-0 flex flex-col items-center justify-center" aria-live="polite" aria-atomic="true">
         <span className="sr-only">匹配分</span>
         <span key={score} className="xt-stat text-2xl font-bold tabular-nums sm:text-3xl">{score}</span>
-        <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>{grade} 级</span>
+        <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>{grade ? `${grade} 级` : '参考分'}</span>
       </div>
     </div>
   )
