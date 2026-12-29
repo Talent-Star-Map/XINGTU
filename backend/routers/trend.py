@@ -24,6 +24,8 @@ from sqlalchemy import func, text
 from database import get_session, CrawledJob
 from database import get_neo4j_driver
 from time_util import fmt
+from services.posting_evidence import source_link
+from services.posting_history import load_posting_history
 from services.jobseeker_visuals import load_visuals, open_source_data, recent_recruitment_heat, weekly_history, title_pay
 
 router = APIRouter(prefix='/api/trend', tags=['trend'])
@@ -191,6 +193,15 @@ def growth_trend(months: int = Query(12, ge=1, le=12)):
 # 能力 diff(既有岗位技能更新)
 # ────────────────────────────────────────────────────────────
 
+@router.get('/jobs/{job_id}/observations')
+def posting_observations(job_id: int):
+    """Read one market posting by its jobs.id, independent of graph role IDs."""
+    history = load_posting_history(job_id)
+    if history is None:
+        raise HTTPException(status_code=404, detail='找不到这条招聘')
+    return _ok(history)
+
+
 @router.get('/skill-change-river')
 def skill_change_river(job_id: Optional[int] = Query(None, ge=1)):
     from services.skill_change_river import aggregate_changes
@@ -220,7 +231,7 @@ def skill_changes(
             sql = text("""
                 SELECT jsc.id, jsc.job_id, jsc.added_skills, jsc.removed_skills,
                        jsc.modified_skills, jsc.data_sources, jsc.run_id, jsc.created_at,
-                       j.title, j.company_name, j.source, j.skill_tags AS current_skills
+                       j.title, j.company_name, j.source, j.skill_tags AS current_skills, j.source_url, j.data_type
                 FROM job_skill_changes jsc
                 INNER JOIN (
                     SELECT job_id, MAX(id) AS max_id
@@ -237,7 +248,7 @@ def skill_changes(
             sql = text("""
                 SELECT jsc.id, jsc.job_id, jsc.added_skills, jsc.removed_skills,
                        jsc.modified_skills, jsc.data_sources, jsc.run_id, jsc.created_at,
-                       j.title, j.company_name, j.source, j.skill_tags AS current_skills
+                       j.title, j.company_name, j.source, j.skill_tags AS current_skills, j.source_url, j.data_type
                 FROM job_skill_changes jsc
                 LEFT JOIN jobs j ON j.id = jsc.job_id
                 WHERE jsc.job_id = :job_id
@@ -267,6 +278,7 @@ def _format_skill_change(r) -> Dict[str, Any]:
         'company': r[9] or '',
         'source': r[10] or '',
         'current_skills': _safe_json(r[11]),
+        'has_posting': bool(r[13] == 1 and r[10] and r[10] != 'ai_discovered' and r[9] and source_link(r[12])),
         'source_count': len(sources),
         'current_size': len(_safe_json(r[11])),
     }

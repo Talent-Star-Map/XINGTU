@@ -14,7 +14,7 @@ from time_util import to_local
 
 
 _postings = PublicSnapshot[list](40)
-_weekly = PublicSnapshot[dict](55)
+_weekly = PublicSnapshot[tuple](55)
 _open_source = PublicSnapshot[dict](55)
 _heat = PublicSnapshot[list](40)
 
@@ -210,15 +210,36 @@ def weekly_counts(observations):
 
 def _load_weekly():
     from database import get_session, JobObservation as Obs
+    # The weekly scan already visits every complete public posting. Retain
+    # only the key and cutoff required to look up one posting by its index.
+    identities = {}
+
+    def samples(rows):
+        for source, url, title, observed, tags, company, external_id in rows:
+            if source and url and company and observed:
+                key = (source, url, company)
+                previous = identities.get(key)
+                if previous is None or previous[0] == external_id:
+                    identities[key] = (external_id, observed)
+                else:
+                    # A reused URL cannot be assigned by the title alone.
+                    identities[key] = (None, observed)
+            yield source, url, title, observed, tags
+
     with get_session() as session:
-        rows = (session.query(Obs.source, Obs.source_url, Obs.title, Obs.observed_at, Obs.skill_tags)
+        rows = (session.query(Obs.source, Obs.source_url, Obs.title, Obs.observed_at, Obs.skill_tags,
+                              Obs.company_name, Obs.source_job_id)
                 .filter(Obs.extraction['description_scope'].as_string() == 'full_public')
                 .order_by(Obs.observed_at, Obs.id).yield_per(1000))
-        return weekly_counts(rows)
+        return weekly_counts(samples(rows)), identities
 
 
 def weekly_history(family):
-    return _weekly.get(_load_weekly).get(family, [])
+    return _weekly.get(_load_weekly)[0].get(family, [])
+
+
+def posting_identity(source, url, company):
+    return _weekly.get(_load_weekly)[1].get((source, url, company))
 
 
 def open_source_data():

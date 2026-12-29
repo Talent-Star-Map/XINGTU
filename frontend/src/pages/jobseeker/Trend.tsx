@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import ActionDialog from '../../components/ActionDialog'
-import { TrendingUp, Plus, Minus, Edit3, Zap, BarChart3, LineChart, Activity, Database, Clock, AlertCircle, History } from 'lucide-react'
+import { TrendingUp, Zap, BarChart3, LineChart, Activity, Database, Clock, History } from 'lucide-react'
+import PostingHistory from '../../components/visuals/PostingHistory'
 import JobseekerInsights from '../../components/visuals/JobseekerInsights'
 import SkillChangeRiver from '../../components/visuals/SkillChangeRiver'
 import { sourceTime, useTrendRefresh, useTrendSource } from '../../lib/useTrendRefresh'
@@ -17,7 +18,7 @@ type NewJob = {
   salary_max_k: number
   crawl_time: string
 }
-type SkillChangeSource = { source: string; company: string; job_id: number }
+type SkillChangeSource = { source?: string; company?: string }
 type SkillChange = {
   id: number
   job_id: number
@@ -25,14 +26,13 @@ type SkillChange = {
   removed: string[]
   modified: Array<{ skill?: string; from?: string; to?: string }>
   data_sources: SkillChangeSource[]
-  run_id: string
   created_at: string
   job_title: string
   company: string
   source: string
+  has_posting?: boolean
   current_skills: string[]
   source_count: number
-  current_size: number
 }
 type GrowthRow = { month: string; count: number; cum_count: number; has_observations?: boolean }
 
@@ -40,32 +40,13 @@ const views = {
   visuals: '招聘样本', trend: '热度与薪资', discovery: '潜在新岗位', update: '技能变化', github: '开源观察',
 }
 
-// Keep the recruiting sample view usable if a later chart chunk fails.
-function Evolution({ jobId, jobTitle, revision }: { jobId: number; jobTitle: string; revision: number }) {
-  const [Timeline, setTimeline] = useState<typeof import('../../components/kg/JobEvolutionTimeline').default>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    if (failed) return
-    let open = true
-    import('../../components/kg/JobEvolutionTimeline').then(
-      module => { if (open) setTimeline(() => module.default) },
-      () => { if (open) setFailed(true) },
-    )
-    return () => { open = false }
-  }, [failed])
-  if (failed) return <div role="alert">暂时无法加载演化图。
-    <button className="underline px-3 py-2" onClick={() => setFailed(false)}>重试</button>
-  </div>
-  if (!Timeline) return <p role="status">正在加载演化图…</p>
-  return <Timeline jobId={jobId} refreshKey={revision} jobTitle={jobTitle} height={420}/>
-}
+type HistoryTarget = { jobId: number; title: string; candidates: boolean; posting: boolean }
 
 export default function Trend() {
   const { revision, refresh } = useTrendRefresh()
   const [tab, setTab] = useState<keyof typeof views>('visuals')
-  const [selectedId, setSelectedId] = useState<number>()
-  const [historyFor, setHistoryFor] = useState<{ jobId: number; jobTitle: string } | null>(null)
-  const [evolutionFor, setEvolutionFor] = useState<{ jobId: number; jobTitle: string } | null>(null)
+  const [selectedJob, setSelectedJob] = useState<number>()
+  const [historyFor, setHistoryFor] = useState<HistoryTarget | null>(null)
   const overview = tab === 'visuals' || tab === 'github'
   const trends = tab === 'trend'
   const status = useTrendSource<Record<string, string | null>>(!overview ? '/api/trend/status' : null, revision)
@@ -76,14 +57,16 @@ export default function Trend() {
   const growthSeries = useTrendSource<GrowthRow[]>(trends ? '/api/trend/growth?months=6' : null, revision)
   const candidates = useTrendSource<NewJob[]>(tab === 'discovery' ? '/api/trend/new-jobs?limit=20' : null, revision)
   const changes = useTrendSource<SkillChange[]>(tab === 'update' ? '/api/trend/skill-changes?limit=30' : null, revision)
-  const snapshots = useTrendSource<SkillChange[]>(historyFor ? `/api/trend/skill-changes?job_id=${historyFor.jobId}` : null, revision)
   const skills = heat.data || []
   const salary = pay.data || []
   const concepts = topics.data || []
   const growth = growthSeries.data || []
   const newJobs = candidates.data || []
   const skillChanges = changes.data || []
-  const selectedChange = skillChanges.find(c => c.id === selectedId) || skillChanges[0]
+  const listed = selectedJob ? skillChanges.find(c => c.job_id === selectedJob) : skillChanges[0]
+  const historyJob = historyFor?.candidates ? historyFor.jobId : tab === 'update' && !listed && changes.data ? selectedJob : null
+  const snapshots = useTrendSource<SkillChange[]>(historyJob ? `/api/trend/skill-changes?job_id=${historyJob}` : null, revision)
+  const selectedChange = listed ?? snapshots.data?.[0]
   const history = snapshots.data || []
   const sources = { 技能热度: heat, 技术概念: topics, 薪资: pay, 候选数量: growthSeries, 潜在新岗位: candidates, 技能变化: changes }
   const updating = Object.values(sources).some(source => source.loading)
@@ -91,12 +74,8 @@ export default function Trend() {
   const changesLoading = changes.loading && !changes.data
   const historyLoading = snapshots.loading && !snapshots.data
 
-  const openHistory = (jobId: number, jobTitle: string) => {
-    setHistoryFor({ jobId, jobTitle })
-  }
-
-  const openEvolution = (jobId: number, jobTitle: string) => {
-    setEvolutionFor({ jobId, jobTitle })
+  const openPosting = (jobId: number, title: string) => {
+    setHistoryFor({ jobId, title, posting: true, candidates: false })
   }
 
   const top5Skills = skills.slice(0, 5)
@@ -117,7 +96,7 @@ export default function Trend() {
         </div>
       </div>
 
-      {overview ? <JobseekerInsights view={tab} refreshKey={revision} onRefresh={refresh} /> : <>
+      {overview ? <JobseekerInsights onOpenPosting={openPosting} view={tab} refreshKey={revision} onRefresh={refresh} /> : <>
         <div className="text-xs rounded-xl border p-3 flex items-center justify-between gap-3 leading-relaxed">
           <span>{tab === 'discovery' ? '下方为 AI 推测的岗位方向，尚未核实企业招聘需求。' : ''}
             {status.failed ? '更新时间读取失败' : !status.data ? '正在读取更新时间…' :
@@ -269,14 +248,7 @@ export default function Trend() {
                   </div>
                 )}
                 <div className="flex gap-4 text-xs mt-3 items-center" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  <span>📅 {job.crawl_time || '采集时间未记录'}</span>
-                  <button onClick={() => openEvolution(job.id, job.title)}
-                    className="ml-auto text-xs px-3 py-1 rounded-lg flex items-center gap-1 font-semibold"
-                    style={{ background: 'var(--accent-green-dim)', color: 'var(--accent-green)', border: '1px solid var(--accent-green)' }}
-                    title="查看该岗位真实数据演化轨迹">
-                    <TrendingUp className="h-3.5 w-3.5" />
-                    查看演化轨迹
-                  </button>
+                  <span>{job.crawl_time ? `记录于 ${job.crawl_time}` : '采集时间未记录'}</span>
                 </div>
               </div>
             )
@@ -286,7 +258,12 @@ export default function Trend() {
 
       {tab === 'update' && (
         <div className="space-y-4">
-          <SkillChangeRiver refreshKey={revision} />
+          <SkillChangeRiver refreshKey={revision} selectedJob={selectedJob} onSelect={setSelectedJob} />
+          <div className="flex gap-3 items-center justify-between">
+            <h2 className="text-base font-bold">近期变化候选</h2>
+            {selectedJob && <button onClick={() => setSelectedJob(undefined)}
+              className="text-sm underline min-h-8 text-[var(--color-primary)]">查看全部岗位</button>}
+          </div>
           {changesLoading && (
             <div className="text-sm text-center py-4" style={{ color: 'var(--color-on-surface-variant)' }}>
               正在读取技能变化…
@@ -301,19 +278,20 @@ export default function Trend() {
           )}
 
           {skillChanges.length > 0 && (
-            <div className="grid grid-cols-12 gap-4">
-              <div className="col-span-4 space-y-2 max-h-[700px] overflow-y-auto pr-1">
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+              <div className="min-w-0 space-y-2 max-h-60 lg:max-h-[700px] overflow-y-auto pr-1" aria-label="技能变化候选岗位">
                 {skillChanges.map(c => {
-                  const isSelected = selectedChange?.id === c.id
+                  const isSelected = selectedJob === c.job_id
                   return (
-                    <button key={c.id} onClick={() => setSelectedId(c.id)} aria-pressed={isSelected}
-                      className="w-full text-left rounded-xl border p-3 transition-all"
+                    <button key={c.job_id} onClick={() => setSelectedJob(isSelected ? undefined : c.job_id)} aria-pressed={isSelected}
+                      aria-controls="trend-change-detail"
+                      className="xt-interactive w-full text-left rounded-xl border p-3"
                       style={{
                         borderColor: isSelected ? 'var(--color-primary)' : 'var(--color-outline-variant)',
                         background: isSelected ? 'var(--accent-cyan-dim)' : 'var(--color-surface-container-lowest)',
                       }}>
                       <p className="text-sm font-semibold truncate" style={{ color: 'var(--color-on-surface)' }}>
-                        {c.job_title || `岗位 #${c.job_id}`}
+                        {c.job_title || '原岗位已移除'}
                       </p>
                       <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--color-on-surface-variant)' }}>
                         {c.company || '—'}
@@ -322,23 +300,23 @@ export default function Trend() {
                         {c.added.length > 0 && (
                           <span className="px-1.5 py-0.5 rounded font-semibold"
                             style={{ background: 'var(--accent-green-dim)', color: 'var(--accent-green)' }}>
-                            +{c.added.length} 新增
+                            {c.added.length} 项新增提及
                           </span>
                         )}
                         {c.removed.length > 0 && (
                           <span className="px-1.5 py-0.5 rounded font-semibold"
                             style={{ background: 'var(--accent-red-dim)', color: 'var(--accent-red)' }}>
-                            -{c.removed.length} 删除
+                            {c.removed.length} 项未再提及
                           </span>
                         )}
                         {c.modified.length > 0 && (
                           <span className="px-1.5 py-0.5 rounded font-semibold"
                             style={{ background: 'var(--accent-purple-dim)', color: 'var(--accent-purple)' }}>
-                            ~{c.modified.length} 修改
+                            {c.modified.length} 项描述变动
                           </span>
                         )}
                         <span className="ml-auto flex items-center gap-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-                          <Database className="h-3 w-3" /> {c.source_count}
+                          <Database className="h-3 w-3" /> {c.source_count} 条来源
                         </span>
                       </div>
                     </button>
@@ -346,12 +324,18 @@ export default function Trend() {
                 })}
               </div>
 
-              <div className="col-span-8">
+              <div className="min-w-0" id="trend-change-detail">
+                {!selectedChange && snapshots.loading && <p role="status">正在读取所选岗位…</p>}
+                {!selectedChange && snapshots.failed && <p role="alert">暂时无法读取所选岗位。
+                  <button className="underline min-h-8" onClick={snapshots.retry}>重试岗位详情</button>
+                </p>}
                 {selectedChange && (
                   <ChangeDetail
-                    change={selectedChange}
-                    onOpenEvolution={() => openEvolution(selectedChange.job_id, selectedChange.job_title)}
-                    onOpenHistory={() => openHistory(selectedChange.job_id, selectedChange.job_title)}
+                    key={selectedChange.id} change={selectedChange}
+                    onOpenHistory={() => setHistoryFor({
+                      jobId: selectedChange.job_id, title: selectedChange.job_title,
+                      posting: !!selectedChange.has_posting, candidates: true,
+                    })}
                   />
                 )}
               </div>
@@ -362,115 +346,27 @@ export default function Trend() {
 
       {historyFor && (
         <ActionDialog label="岗位历史变化" className="w-[640px]" onClose={() => setHistoryFor(null)}>
-          <div>
-            <div className="sticky top-0 px-6 py-4 border-b flex items-center justify-between"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-              <div>
-                <h2 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-                  <Clock className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />
-                  技能变化 · {historyFor.jobTitle}
-                </h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  {historyLoading ? '加载中…' : `${history.length} 条候选`}
-                </p>
-              </div>
-              <button onClick={() => setHistoryFor(null)} className="text-xs px-3 py-1.5 rounded-lg"
-                style={{ background: 'var(--color-surface)', border: '1px solid var(--color-outline-variant)' }}>
-                关闭
-              </button>
-            </div>
-            <div className="p-6 space-y-4">
-              {historyLoading && <div className="text-sm text-center py-4">加载中…</div>}
-              {snapshots.failed && <p role="alert">读取记录失败。<button onClick={snapshots.retry} className="underline">重试</button></p>}
-              {!historyLoading && !snapshots.failed && history.length === 0 && (
-                <div className="text-sm text-center py-8" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  该岗位暂无技能变化记录
-                </div>
-              )}
-              {history.map((h, idx) => (
-                <div key={h.id} className="rounded-xl border p-4 relative"
-                  style={{ borderColor: 'var(--color-outline-variant)' }}>
-                  {idx < history.length - 1 && (
-                    <div className="absolute left-[26px] top-[52px] bottom-[-16px] w-px"
-                      style={{ background: 'var(--color-outline-variant)' }} />
-                  )}
-                  <div className="flex items-center gap-3 mb-2">
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold"
-                      style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}>
-                      {history.length - idx}
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-sm font-semibold" style={{ color: 'var(--color-on-surface)' }}>
-                        {h.created_at}
-                      </p>
-                      <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        {h.company || h.source}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-xs">
-                    <div className="rounded-lg p-2" style={{ background: 'var(--accent-green-dim)' }}>
-                      <p className="font-semibold mb-1" style={{ color: 'var(--accent-green)' }}>+{h.added.length} 候选新增</p>
-                      <div className="flex flex-wrap gap-1">
-                        {h.added.slice(0, 4).map(s => (
-                          <span key={s} className="px-1.5 py-0.5 rounded"
-                            style={{ background: 'var(--color-surface-container-lowest)', color: 'var(--accent-green)' }}>{s}</span>
-                        ))}
-                        {h.added.length > 4 && <span style={{ color: 'var(--accent-green)' }}>+{h.added.length - 4}</span>}
-                      </div>
-                    </div>
-                    <div className="rounded-lg p-2" style={{ background: 'var(--accent-red-dim)' }}>
-                      <p className="font-semibold mb-1" style={{ color: 'var(--accent-red)' }}>-{h.removed.length} 候选缺失</p>
-                      <div className="flex flex-wrap gap-1">
-                        {h.removed.slice(0, 4).map(s => (
-                          <span key={s} className="px-1.5 py-0.5 rounded"
-                            style={{ background: 'var(--color-surface-container-lowest)', color: 'var(--accent-red)' }}>{s}</span>
-                        ))}
-                        {h.removed.length > 4 && <span style={{ color: 'var(--accent-red)' }}>+{h.removed.length - 4}</span>}
-                      </div>
-                    </div>
-                    <div className="rounded-lg p-2" style={{ background: 'var(--accent-purple-dim)' }}>
-                      <p className="font-semibold mb-1" style={{ color: 'var(--accent-purple)' }}>~{h.modified.length} 修改</p>
-                      <div className="flex flex-wrap gap-1">
-                        {h.modified.slice(0, 4).map((m, i) => (
-                          <span key={i} className="px-1.5 py-0.5 rounded"
-                            style={{ background: 'var(--color-surface-container-lowest)', color: 'var(--accent-purple)' }}>
-                            {m.skill || '·'}
-                          </span>
-                        ))}
-                        {h.modified.length > 4 && <span style={{ color: 'var(--accent-purple)' }}>+{h.modified.length - 4}</span>}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="sticky top-0 z-10 p-4 sm:px-6 border-b flex items-center gap-3 justify-between bg-[var(--color-surface-container-lowest)]">
+            <h2 className="font-bold flex items-center gap-2 min-w-0">
+              <Clock className="h-4 w-4 shrink-0 text-[var(--color-primary)]"/>
+              <span className="line-clamp-2">{historyFor.title || '岗位历史变化'}</span>
+            </h2>
+            <button onClick={() => setHistoryFor(null)} className="xt-interactive shrink-0 text-sm px-3 py-1.5 border rounded-lg">关闭</button>
           </div>
-        </ActionDialog>
-      )}
-
-      {evolutionFor && (
-        <ActionDialog label="岗位演化轨迹" className="w-[760px]" onClose={() => setEvolutionFor(null)}>
-          <div>
-            <div className="px-5 py-3 border-b flex items-center justify-between shrink-0"
-                 style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-              <div>
-                <h2 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-                  <TrendingUp className="h-4 w-4" style={{ color: 'var(--accent-green)' }} />
-                  演化轨迹 · {evolutionFor.jobTitle}
-                </h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  按采集时间查看技能、事件和薪资变化
-                </p>
-              </div>
-              <button onClick={() => setEvolutionFor(null)} className="text-xs px-3 py-1.5 rounded-lg"
-                style={{ background: 'var(--color-surface)', border: '1px solid var(--color-outline-variant)' }}>
-                关闭
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 p-3">
-              <Evolution {...evolutionFor} revision={revision} />
-            </div>
+          <div className="p-4 sm:p-6 space-y-5">
+            {historyFor.posting && <PostingHistory jobId={historyFor.jobId} revision={revision}/>}
+            {historyFor.candidates && <section className="space-y-2 text-sm" aria-label="技能变化候选">
+              <h3 className="font-semibold">技能变化候选</h3>
+              <p className="text-xs text-[var(--color-on-surface-variant)]">以下是系统检测到的差异，仍需对照招聘原文核实。</p>
+              {historyLoading && <p role="status">正在读取候选记录…</p>}
+              {snapshots.failed && <p role="alert">{history.length ? '刷新失败，保留上次的候选记录。' : '读取候选记录失败。'}
+                <button onClick={snapshots.retry} className="underline min-h-8">重试候选记录</button></p>}
+              {!historyLoading && !snapshots.failed && !history.length && <p>暂未记录到技能变化候选。</p>}
+              {history.map(h => <div key={h.id} className="rounded-xl border p-3 space-y-1 [overflow-wrap:anywhere]">
+                <p className="text-xs text-[var(--color-on-surface-variant)]">{h.created_at} · {h.company || h.source}</p>
+                <CandidateChanges change={h} />
+              </div>)}
+            </section>}
           </div>
         </ActionDialog>
       )}
@@ -478,196 +374,50 @@ export default function Trend() {
   )
 }
 
-function ChangeDetail({ change, onOpenEvolution, onOpenHistory }: { change: SkillChange; onOpenEvolution: () => void; onOpenHistory: () => void }) {
-  const sources = change.data_sources || []
-  const uniqueSources = Array.from(new Set(sources.map(s => s.source))).filter(Boolean)
-  const uniqueCompanies = Array.from(new Set(sources.map(s => s.company))).filter(Boolean)
+function CandidateChanges({ change }: { change: SkillChange }) {
+  const { added, removed, modified } = change
+  if (!added.length && !removed.length && !modified.length) return <p>本次没有可展示的技能差异。</p>
+  return <div className="space-y-2">
+    {([['新增提及', added], ['未再提及', removed]] as const).map(([label, skills]) =>
+      skills.length > 0 && <div key={label}>
+        <p className="text-xs font-semibold mb-1 text-[var(--color-on-surface-variant)]">{label} · {skills.length} 项</p>
+        <p>{skills.slice(0, 8).join('、')}</p>
+        {skills.length > 8 && <details className="text-sm">
+          <summary className="cursor-pointer min-h-8 py-1 text-[var(--color-primary)]">其余 {skills.length - 8} 项{label}</summary>
+          {skills.slice(8).join('、')}
+        </details>}
+      </div>)}
+    {modified.length > 0 && <div>
+      <p className="text-xs font-semibold mb-1 text-[var(--color-on-surface-variant)]">描述变动 · {modified.length} 项</p>
+      <ul className="space-y-1">{modified.map((m, i) => <li key={i}>{m.skill || '技能要求'}
+        {m.from && m.to && ` · ${m.from} → ${m.to}`}</li>)}</ul>
+    </div>}
+  </div>
+}
 
-  return (
-    <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-      <div className="flex items-center gap-3 mb-5">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl" style={{ background: 'var(--accent-purple-dim)' }}>
-          <Edit3 className="h-5 w-5" style={{ color: 'var(--accent-purple)' }} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <h2 className="text-base font-bold" style={{ color: 'var(--color-on-surface)' }}>
-            {change.job_title || `岗位 #${change.job_id}`}
-          </h2>
-          <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--color-on-surface-variant)' }}>
-            {change.company || '—'} · {change.created_at}
-          </p>
-        </div>
-        <div className="flex gap-2 shrink-0">
-          <button onClick={onOpenEvolution}
-            className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 font-semibold"
-            style={{ background: 'var(--accent-green-dim)', color: 'var(--accent-green)', border: '1px solid var(--accent-green)' }}
-            title="查看该岗位的真实演化轨迹(技能/事件/薪资)">
-            <TrendingUp className="h-3.5 w-3.5" />
-            演化轨迹
-          </button>
-          <button onClick={onOpenHistory}
-            className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5"
-            style={{ background: 'var(--accent-cyan-dim)', color: 'var(--color-primary)', border: '1px solid var(--color-primary)' }}
-            title="查看该岗位的历史变化">
-            <History className="h-3.5 w-3.5" />
-            历史变化
-          </button>
-        </div>
+function ChangeDetail({ change, onOpenHistory }: { change: SkillChange; onOpenHistory: () => void }) {
+  const evidence = [...new Set(change.data_sources.map(s => [s.source, s.company].filter(Boolean).join(' · ')).filter(Boolean))]
+  return <section aria-label="岗位差异详情" className="text-sm space-y-4 rounded-2xl border p-4 sm:p-6 [overflow-wrap:anywhere] bg-[var(--color-surface-container-lowest)]">
+    <div className="flex flex-wrap items-center gap-3 justify-between">
+      <div className="flex-1 min-w-32">
+        <h3 className="text-base font-semibold">{change.job_title || '原岗位已移除'}</h3>
+        <p className="text-xs mt-1 text-[var(--color-on-surface-variant)]">{change.company || change.source} · {change.created_at}</p>
       </div>
-
-      <div className="rounded-xl p-3 mb-4" style={{ background: 'var(--color-surface-container-low)' }}>
-        <div className="flex items-center gap-2 mb-2">
-          <Database className="h-3.5 w-3.5" style={{ color: 'var(--color-primary)' }} />
-          <p className="text-xs font-semibold" style={{ color: 'var(--color-on-surface)' }}>
-            关联来源 ({sources.length})
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5 text-xs">
-          {uniqueSources.length > 0 && uniqueSources.map(s => (
-            <span key={s} className="px-2 py-0.5 rounded font-medium"
-              style={{ background: 'var(--accent-cyan-dim)', color: 'var(--color-primary)' }}>
-              {s}
-            </span>
-          ))}
-          {uniqueCompanies.slice(0, 5).map(c => (
-            <span key={c} className="px-2 py-0.5 rounded"
-              style={{ background: 'var(--color-surface)', color: 'var(--color-on-surface-variant)', border: '1px solid var(--color-outline-variant)' }}>
-              {c}
-            </span>
-          ))}
-          {uniqueCompanies.length > 5 && (
-            <span className="px-2 py-0.5 rounded" style={{ color: 'var(--color-on-surface-variant)' }}>
-              +{uniqueCompanies.length - 5} 家
-            </span>
-          )}
-        </div>
-        {sources.length > 0 && (
-          <details className="mt-2">
-            <summary className="text-xs cursor-pointer" style={{ color: 'var(--color-on-surface-variant)' }}>
-              查看全部 {sources.length} 条来源明细
-            </summary>
-            <ul className="mt-1.5 space-y-0.5 text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {sources.map((s, i) => (
-                <li key={i}>· {s.source} · {s.company}</li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </div>
-
-      <div className="grid grid-cols-3 gap-2 mb-4">
-        <div className="rounded-xl p-3" style={{ background: 'var(--accent-green-dim)' }}>
-          <p className="text-xs font-semibold mb-0.5" style={{ color: 'var(--accent-green)' }}>候选新增</p>
-          <p className="text-xl font-bold" style={{ color: 'var(--accent-green)' }}>{change.added.length}</p>
-        </div>
-        <div className="rounded-xl p-3" style={{ background: 'var(--accent-red-dim)' }}>
-          <p className="text-xs font-semibold mb-0.5" style={{ color: 'var(--accent-red)' }}>候选缺失</p>
-          <p className="text-xl font-bold" style={{ color: 'var(--accent-red)' }}>{change.removed.length}</p>
-        </div>
-        <div className="rounded-xl p-3" style={{ background: 'var(--accent-purple-dim)' }}>
-          <p className="text-xs font-semibold mb-0.5" style={{ color: 'var(--accent-purple)' }}>候选修改</p>
-          <p className="text-xl font-bold" style={{ color: 'var(--accent-purple)' }}>{change.modified.length}</p>
-        </div>
-      </div>
-
-      {change.current_skills.length > 0 && (
-        <div className="mb-4 rounded-xl p-3" style={{ background: 'var(--color-surface-container-low)' }}>
-          <p className="text-xs font-semibold mb-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-            当前技能 ({change.current_skills.length})
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {change.current_skills.map(s => (
-              <span key={s} className="text-xs px-2.5 py-1 rounded-lg"
-                style={{ background: 'var(--color-surface)', color: 'var(--color-on-surface-variant)', border: '1px solid var(--color-outline-variant)' }}>
-                {s}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="space-y-3">
-        <div className="flex items-start gap-3 rounded-xl p-3" style={{ background: 'var(--accent-green-dim)' }}>
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg shrink-0" style={{ background: 'var(--color-surface-container-lowest)' }}>
-            <Plus className="h-4 w-4" style={{ color: 'var(--accent-green)' }} />
-          </div>
-          <div className="flex-1">
-            <p className="text-sm font-semibold mb-1.5" style={{ color: 'var(--accent-green)' }}>
-              候选新增提及 ({change.added.length})
-            </p>
-            {change.added.length > 0 ? (
-              <>
-                <div className="flex flex-wrap gap-1.5 mb-1.5">
-                  {change.added.map(s => (
-                    <span key={s} className="text-xs px-2.5 py-1 rounded-lg font-medium"
-                      style={{ background: 'var(--color-surface-container-lowest)', color: 'var(--accent-green)', border: '1px solid var(--accent-green)' }}>
-                      {s}
-                    </span>
-                  ))}
-                </div>
-                <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  关联来源 {sources.length} 条
-                </p>
-              </>
-            ) : (
-              <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>本轮无新增</p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3 rounded-xl p-3" style={{ background: 'var(--accent-red-dim)' }}>
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg shrink-0" style={{ background: 'var(--color-surface-container-lowest)' }}>
-            <Minus className="h-4 w-4" style={{ color: 'var(--accent-red)' }} />
-          </div>
-          <div className="flex-1">
-            <p className="text-sm font-semibold mb-1.5" style={{ color: 'var(--accent-red)' }}>
-              候选未提及 ({change.removed.length})
-            </p>
-            {change.removed.length > 0 ? (
-              <>
-                <div className="flex flex-wrap gap-1.5 mb-1.5">
-                  {change.removed.map(s => (
-                    <span key={s} className="text-xs px-2.5 py-1 rounded-lg font-medium line-through"
-                      style={{ background: 'var(--color-surface-container-lowest)', color: 'var(--accent-red)', border: '1px solid var(--accent-red)' }}>
-                      {s}
-                    </span>
-                  ))}
-                </div>
-                <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  未提及不能证明企业取消要求或技能过时；需要同一招聘版本的原文证据。
-                </p>
-              </>
-            ) : (
-              <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>本轮无删除</p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3 rounded-xl p-3" style={{ background: 'var(--accent-purple-dim)' }}>
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg shrink-0" style={{ background: 'var(--color-surface-container-lowest)' }}>
-            <Edit3 className="h-4 w-4" style={{ color: 'var(--accent-purple)' }} />
-          </div>
-          <div className="flex-1">
-            <p className="text-sm font-semibold mb-1.5" style={{ color: 'var(--accent-purple)' }}>
-              候选表述变化 ({change.modified.length})
-            </p>
-            {change.modified.length > 0 ? (
-              <ul className="space-y-1">
-                {change.modified.map((m, i) => (
-                  <li key={i} className="text-xs">
-                    <span className="font-semibold" style={{ color: 'var(--accent-purple)' }}>{m.skill || '技能要求'}</span>
-                    {m.from && m.to && (
-                      <span style={{ color: 'var(--color-on-surface-variant)' }}> · {m.from} → {m.to}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>本轮无修改</p>
-            )}
-          </div>
-        </div>
-      </div>
+      <button onClick={onOpenHistory} className="xt-interactive shrink-0 text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 border text-[var(--color-primary)]">
+        <History className="h-3.5 w-3.5" />历史变化
+      </button>
     </div>
-  )
+    <div className="rounded-xl p-3 bg-[var(--color-surface-container-low)]">
+      <CandidateChanges change={change}/>
+    </div>
+    <p className="text-xs text-[var(--color-on-surface-variant)]">这是系统检测到的差异。未再提及的技能仍可能是岗位要求。</p>
+    {change.current_skills.length > 0 && <details>
+      <summary className="cursor-pointer min-h-8 py-1">当前岗位标签 · {change.current_skills.length} 项</summary>
+      {change.current_skills.join('、')}
+    </details>}
+    {evidence.length > 0 && <details>
+      <summary className="cursor-pointer min-h-8 py-1">关联来源 · {evidence.length} 组</summary>
+      <ul>{evidence.map(item => <li key={item}>{item}</li>)}</ul>
+    </details>}
+  </section>
 }

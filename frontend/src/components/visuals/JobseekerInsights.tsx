@@ -62,7 +62,9 @@ function Ranking({ values, selected, onSelect }: { values: Count[]; selected?: s
   })}</ol>
 }
 
-export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope & { view: 'visuals' | 'github' }) {
+export default function JobseekerInsights({ refreshKey, onRefresh, view, onOpenPosting }: Scope & {
+  view: 'visuals' | 'github'; onOpenPosting: (id: number, title: string) => void
+}) {
   const [family, setFamily] = useState('')
   const [experience, setExperience] = useState('')
   const [city, setCity] = useState('')
@@ -171,14 +173,19 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope
             <button onClick={() => setSkill('')} className="mb-3 text-sm underline">取消 {skill} 筛选</button>
             <ReadState name="招聘原文" source={filtered} />
           </>}
-          <div className="grid md:grid-cols-2 gap-3">{sources?.evidence.map(r => <a key={r.id} href={r.url} target="_blank" rel="noreferrer"
-            className="rounded-lg border p-3 min-w-0 [overflow-wrap:anywhere] xt-interactive" style={panel}>
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-sm font-semibold">{r.title}</span><ExternalLink className="h-3.5 w-3.5 opacity-60 shrink-0" />
+          <div className="grid md:grid-cols-2 gap-3">{sources?.evidence.map(r => <article key={r.id}
+            className="rounded-lg border p-3 min-w-0 [overflow-wrap:anywhere] flex flex-col" style={panel}>
+            <a href={r.url} target="_blank" rel="noreferrer"
+              className="flex items-start justify-between gap-2 hover:underline underline-offset-4">
+              <span className="text-sm font-semibold">{r.title}</span><ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            </a>
+            <p className="text-xs text-[var(--color-on-surface-variant)] mt-1 mb-2">{r.company || '企业未注明'} · {r.city} · {r.salary_mid_k == null ? '暂无可比月薪' : `月薪区间中点 ${r.salary_mid_k}K`}</p>
+            <div className="flex flex-wrap gap-x-2 items-center justify-between text-xs mt-auto">
+              <span className="text-[var(--color-on-surface-variant)]">{r.source} · {sourceTime(r.collected_at)}</span>
+              {r.company && <button className="xt-interactive min-h-8 underline underline-offset-4 text-[var(--color-primary)]"
+                onClick={() => onOpenPosting(r.id, r.title)} aria-label={`查看采集记录 · ${r.title}`}>查看采集记录</button>}
             </div>
-            <p className="text-xs opacity-75 mt-1">{r.company || '企业未注明'} · {r.city} · {r.salary_mid_k == null ? '暂无可比月薪' : `月薪区间中点 ${r.salary_mid_k}K`}</p>
-            <p className="text-xs opacity-70 mt-2">{r.source} · {sourceTime(r.collected_at)}</p>
-          </a>)}</div>
+          </article>)}</div>
           <p className="text-xs opacity-70 leading-relaxed mt-4">{data.method}</p>
         </VisualCard>
       </div>

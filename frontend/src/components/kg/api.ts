@@ -64,13 +64,6 @@ export const kgApi = {
     if (level) p.set('level', level)
     return getJson(`/api/kg/jobs/graph?${p.toString()}`)
   },
-  jobDetail: (id: number) => getJson(`/api/kg/jobs/${id}`),
-  jobEvolution: (id: number, metric = 'salary_avg', from?: string, to?: string) => {
-    const p = new URLSearchParams({ metric })
-    if (from) p.set('from', from)
-    if (to) p.set('to', to)
-    return getJson(`/api/kg/jobs/${id}/evolution?${p.toString()}`)
-  },
   jobChanges: (id: number) => getJson(`/api/kg/jobs/${id}/changes`),
   timelineAnchors: (bucket = 'month') => getJson(`/api/kg/snapshot/timeline?bucket=${bucket}`),
   snapshotAt: (date: string, limit = 100) =>
