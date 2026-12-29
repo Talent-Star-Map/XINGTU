@@ -77,8 +77,8 @@
 .career-jobs .career-row a {font-size:.92rem;}
 .career-jobs article h3 {font-size:1.08rem;font-weight:650;}
 .career-jobs article p,.career .career-memory p {color:var(--muted);margin-top:.3rem;font-size:.92rem;}
-.career-skills {display:flex;gap:.5rem;margin-block:.68rem;flex-wrap:wrap;}
-.career-skills span {color:var(--blue);background:var(--tint);padding:.18rem .56rem;border-radius:.36rem;font-size:.86rem;}
+.career-skills {display:flex;align-items:center;gap:.45rem;margin-top:.6rem;flex-wrap:wrap;font-size:.92rem;}
+.career-skills span {min-width:0;overflow-wrap:anywhere;color:var(--blue);background:var(--tint);padding:.18rem .56rem;border-radius:.36rem;font-size:.86rem;}
 .career-jobs summary,.career-check summary {display:flex;gap:.4rem;align-items:center;list-style:none;cursor:pointer;min-height:2.5rem;color:var(--muted);}
 .career-jobs summary svg,.career-check summary svg {flex-shrink:0;transition:transform var(--xt-brief) var(--xt-ease);}
 .career-jobs details[open] {flex:1 1 100%;}

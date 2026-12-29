@@ -22,8 +22,11 @@ function Jobs({ event, session, disabled }: Props & { event: CareerEvent }) {
       </>}
       {j.skills?.length === 1 && <p>岗位只标注了 1 项技能，请结合招聘原文核对其他要求。</p>}
       {j.matched_skills?.length > 0
-        ? <div className="career-skills">{j.matched_skills.map((s: string) => <span key={s}>{s}</span>)}</div>
-        : j.recommendation_basis && <p>{j.recommendation_basis}</p>}
+        ? <div className="career-skills">资料已体现{j.matched_skills.map((s: string) => <span key={s}>{s}</span>)}</div>
+        : j.skills?.length === 0
+          ? <p>暂无技能标签，请查看招聘原文。</p>
+          : !j.skill_gaps?.length && j.recommendation_basis && <p>{j.recommendation_basis}</p>}
+      {j.skill_gaps?.length > 0 && <p>资料未体现 · {j.skill_gaps.join('、')}</p>}
       <div className="career-row">
         <button className="career-button" disabled={disabled}
           onClick={() => session.current.send({ text: '请针对这个岗位制作简历', job: j.job_key })}>
@@ -33,7 +36,8 @@ function Jobs({ event, session, disabled }: Props & { event: CareerEvent }) {
           title="按此岗位起草，保留原文，不调用 AI">用原文起草</a>}
         <details><summary>匹配依据<ChevronDown size={14}/></summary>
           {typeof j.fit_score === 'number' && <p>适配参考 {j.fit_score} 分，不代表录用概率。{j.missing_information?.length ? '部分资料未填写。' : ''}</p>}
-          {j.skill_gaps?.length > 0 && <p>现有资料尚未体现的技能 · {j.skill_gaps.join('、')}</p>}
+          {!event.changed?.length && j.skills?.length > 0 && <p>岗位标注 · {j.skills.join('、')}</p>}
+          {!event.changed?.length && (j.education || j.experience) && <p>{[j.education, j.experience].filter(Boolean).join(' · ')}</p>}
           <p>{[j.source, j.collected_at, j.status_label].filter(Boolean).join(' · ')}</p>
           {j.source_url?.startsWith('https://') && <a href={j.source_url} target="_blank" rel="noreferrer">查看原始招聘 <ArrowUpRight size={14}/></a>}
         </details>
