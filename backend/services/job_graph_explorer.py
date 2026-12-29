@@ -98,6 +98,74 @@ def current_dataset():
     return result[0] if result else None
 
 
+def _graph_terms(text):
+    """Use the graph's own role patterns and skill aliases. Pass no chat text to Cypher."""
+    import re
+    from services.job_graph_model import load_registry
+
+    registry, aliases = load_registry()
+    # A job seeker asking for help writing a CV is not selecting computer vision.
+    text = re.sub(r'(?<![a-z])cv(?=\s*(?:简历|怎么写|如何写|怎样写|怎么改))|'
+                  r'(?:写|改|投递|修改|优化|润色)(?:一下|一份|我的)?\s*cv(?![a-z])', '简历', text, flags=re.I)
+    text = re.sub(r'(?<![a-z])ai(?=\s*(?:帮我|帮忙|[，,]|简历|做简历|写简历))', '', text, flags=re.I)
+    hits = []
+    for _, name, pattern in registry['roles']:
+        match = re.search(r'(?<![a-z])(?:' + re.escape(name) + '|' + pattern + r')(?![a-z])', text, re.I)
+        if match:
+            hits.append((match.start(), -len(match[0]), name))
+    # Prefer a specific span such as 大模型评测 over its broader 大模型 prefix.
+    roles, end = [], 0
+    for start, length, name in sorted(hits):
+        if start >= end:
+            roles.append(name)
+            end = start - length
+    keys = sorted(aliases, key=len, reverse=True)
+    token = r'(?<![a-z0-9])(?:' + '|'.join(map(re.escape, keys)) + r')(?![a-z0-9])'
+    skills = dict.fromkeys(aliases[m[0]]['name'] for m in re.finditer(token, text.casefold()))
+    skills.pop('推荐', None)  # “推荐几个岗位” is an action. 推荐系统 is a separate concept.
+    return roles[:3], list(skills)[:8]
+
+
+def assistant_evidence(current, text):
+    """Keep the skill view's two evidence counts, without loading its full descriptions."""
+    roles, skills = _graph_terms(text)
+    if not roles and not skills:
+        return []
+    rows = query("""
+        MATCH (:KGDataset {id:$dataset,status:'ready'})-[:KG_CONTAINS]->(o:KGObservation)
+        WHERE o.role_name <> '待归类岗位' AND (size($roles) = 0 OR o.role_name IN $roles)
+        WITH o.role_name AS role, collect(o) AS posts,
+             count(CASE WHEN o.complete_body_heuristic THEN 1 END) AS full
+        CALL {
+            WITH posts
+            UNWIND posts AS p
+            MATCH (p)-[r:KG_REQUIRES]->(sk:KGSkill)
+            WHERE size($roles) > 0 OR sk.name IN $skills
+            WITH sk.name AS skill,
+                 count(CASE WHEN r.status = 'body_quote' AND p.complete_body_heuristic THEN 1 END) AS quoted,
+                 count(CASE WHEN r.status = 'list_tag' THEN 1 END) AS tagged
+            WHERE quoted + tagged > 0
+            WITH skill, quoted, tagged
+            ORDER BY (skill IN $skills) DESC, quoted DESC, tagged DESC, skill
+            LIMIT 8
+            RETURN collect({name:skill, body_count:quoted, tag_count:tagged}) AS skills
+        }
+        WITH role, size(posts) AS samples, full, skills
+        WHERE size(skills) > 0
+        RETURN role, samples, full, skills
+        ORDER BY skills[0].body_count DESC, skills[0].tag_count DESC, role
+        LIMIT 3
+    """, dataset=current['id'], roles=roles, skills=skills)
+    return [{
+        'type': 'graph_role_context', 'scope': 'role_group_aggregate',
+        'dataset_id': current['id'], 'updated_at': current.get('updated'),
+        'warning': '当前图谱样本，不能推断历史变化、仍在招聘、个人能力或所有企业的必备要求。'
+                   'samples 为该方向样本数，full 为正文较完整的样本数。body_count 仅计这些正文的提及，'
+                   'tag_count 仅计列表标签。两者分开报告。',
+        'data': row,
+    } for row in rows]
+
+
 def graph_view(view='overview',domain='',role='',stack='',level='',month='',source='',skill='',limit_roles=40,limit_skills=16):
     current=current_dataset()
     if not current:return {'ready':False,'nodes':[],'links':[],'message':'图谱尚未完成来源数据导入'}

@@ -81,7 +81,8 @@ class EvidenceTests(unittest.TestCase):
     def test_assistant_graph_uses_bounded_direct_relations(self):
         from services.career_context import retrieve_graph
         from services import kg_service
-        with patch.object(kg_service,'semantic_search_jobs',return_value=[{'id':7}]), \
+        with patch('services.job_graph_explorer.current_dataset',return_value=None), \
+             patch.object(kg_service,'semantic_search_jobs',return_value=[{'id':7}]), \
              patch.object(kg_service,'get_job_detail',return_value={'id':7,'title':'Python'}), \
              patch.object(kg_service,'get_job_neighbors') as visual, \
              patch.object(kg_service,'_query',return_value=[{'name':'Python','relationship':'REQUIRES'}]) as query:
@@ -90,6 +91,39 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn('LIMIT 12',query.call_args.args[0])
         self.assertNotIn('UNWIND',query.call_args.args[0])
         self.assertEqual(result[1]['data'][0]['name'],'Python')
+
+    def test_active_graph_is_scoped_to_role_aggregates_and_does_not_send_private_text(self):
+        from services import job_graph_explorer as graph, kg_service
+        from services.career_context import retrieve_graph
+        current = {'id': 'current', 'updated': '2026-01-01'}
+        data = {'role': '数据分析与BI', 'samples': 9, 'full': 3,
+                'skills': [{'name': 'SQL', 'body_count': 2, 'tag_count': 5}]}
+        with patch.object(graph, 'current_dataset', return_value=current), \
+             patch.object(graph, 'query', return_value=[data]) as read, \
+             patch.object(kg_service, 'semantic_search_jobs') as legacy:
+            result = retrieve_graph('我的邮箱是 abc@example.org，想做数据分析，要学 SQL 吗')
+            self.assertEqual(read.call_args.kwargs['dataset'], 'current')
+            self.assertEqual(read.call_args.kwargs['roles'], ['数据分析与BI'])
+            self.assertIn('SQL', read.call_args.kwargs['skills'])
+            self.assertNotIn('example.org', str(read.call_args))
+            self.assertEqual(result[0]['scope'], 'role_group_aggregate')
+            self.assertEqual(result[0]['data'], data)
+            self.assertNotIn('job_key', result[0])
+            read.return_value = []
+            self.assertEqual(retrieve_graph('数据分析'), [])
+            self.assertEqual(retrieve_graph('我最近有些焦虑'), [])
+            self.assertEqual(read.call_count, 2)
+            legacy.assert_not_called()
+
+    def test_graph_terms_distinguish_skills_from_job_seeker_requests(self):
+        from services.job_graph_explorer import _graph_terms as terms
+        for text in ('能推荐几个岗位吗', 'AI帮我做简历', 'CV 怎样写', '请修改我的CV', 'trust'):
+            self.assertEqual(terms(text), ([], []), text)
+        self.assertEqual(terms('JavaScript 需要哪些技能'), (['Web前端开发'], ['JavaScript']))
+        self.assertEqual(terms('js 与 Java')[1], ['JavaScript', 'Java'])
+        self.assertEqual(terms('大模型评测')[0], ['AI数据与标注'])
+        self.assertIn('推荐系统', terms('推荐系统')[1])
+        self.assertEqual(terms('C++、C# 和 K8s')[1], ['C++', 'C#', 'Kubernetes'])
 
     def test_forged_quote_and_wish_cannot_be_auto_confirmed(self):
         self.assertEqual(validated_facts([{'kind':'skill','value':'Java','quote':'我会Java'}],'我想学Java'),[])

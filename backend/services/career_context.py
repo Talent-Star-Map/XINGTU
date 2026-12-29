@@ -191,7 +191,13 @@ def retrieve_jobs(query, context, limit=5):
 
 
 def retrieve_graph(query):
-    from services import kg_service
+    from services import kg_service, job_graph_explorer
+    if not getattr(kg_service, '__mocked__', False):
+        current = job_graph_explorer.current_dataset()
+        if current:
+            return job_graph_explorer.assistant_evidence(current, query[:200])
+
+    # Keep the bounded legacy reader for installations without a published graph.
     matches = kg_service.semantic_search_jobs(query[:200], 3)
     out = []
     for item in matches[:3]:
