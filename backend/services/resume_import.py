@@ -36,7 +36,7 @@ _SKILL_GROUPS: list[tuple[str, tuple[str, ...]]] = [
         'mongodb', 'elasticsearch', 'clickhouse', 'hive', 'hbase', 'neo4j', 'tidb',
     )),
     ('数据与算法', (
-        'pytorch', 'tensorflow', 'sklearn', 'scikit-learn', 'pandas', 'numpy', 'spark',
+        'excel', 'power bi', 'tableau', 'pytorch', 'tensorflow', 'sklearn', 'scikit-learn', 'pandas', 'numpy', 'spark',
         'flink', 'hadoop', 'kafka', '机器学习', '深度学习', '数据分析', 'nlp', 'cv',
         '大模型', 'llm', 'rag', 'langchain', 'prompt',
     )),

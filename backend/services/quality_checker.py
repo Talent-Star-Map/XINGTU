@@ -14,6 +14,7 @@
 
 import re, json, os, math
 from difflib import SequenceMatcher
+from services.evidence_extraction import SkillTerms
 
 
 # ─── 多源交叉验证 ───
@@ -65,10 +66,10 @@ def score_skills(extracted: list[str], source_text: str, method: str = 'rule_bas
     method: 'rule_based' | 'llm'
     """
     results = []
-    text_lower = source_text.lower()
+    evidence = SkillTerms(extracted).find(source_text, resume=True)
     for skill in extracted:
         s = skill.strip()
-        matched = s.lower() in text_lower
+        matched = s in evidence
 
         if matched:
             # 有原文证据：基础 0.7，附加因子封顶 1.0
@@ -98,11 +99,10 @@ def score_skills(extracted: list[str], source_text: str, method: str = 'rule_bas
 
 def trace_skills(skills: list[str], source_text: str) -> list[dict]:
     """为每个技能找到原文中的句子"""
-    sentences = re.split(r'[。；\n;]', source_text)
+    evidence = SkillTerms(skills).find(source_text, resume=True)
     traces = []
     for skill in skills:
-        s = skill.strip().lower()
-        matched = [sent.strip() for sent in sentences if s in sent.lower()]
+        matched = evidence.get(skill.strip(), [])
         traces.append({
             'skill': skill,
             'evidence': matched[:2] if matched else ['(原文未找到明确提及)'],

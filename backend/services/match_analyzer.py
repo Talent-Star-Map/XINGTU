@@ -74,18 +74,16 @@ def extract_profile_features(
         source_type = "resume_text" if isinstance(source, str) else "skill_list"
 
     if source_type == "resume_text":
-        # 走完整简历解析
-        from services.resume_parser import rule_based_extract, deepseek_extract
-        text = source
-        llm = deepseek_extract(text)
-        rule = rule_based_extract(text)
-        merged = {**rule, **(llm or {})}
+        # Text passed for matching stays in the local rule path. AI extraction
+        # is an explicit option of the resume import flow.
+        from services.resume_parser import rule_based_extract
+        merged = rule_based_extract(source)
         skills = [s for s in merged.get("skills", []) if s and s.strip()]
         education = merged.get("education", "")
         experience_years = _parse_experience(merged.get("experience", ""))
         salary_min, salary_max = _parse_salary(merged.get("expected_salary", ""))
-        method = "deepseek" if llm else "rule_based"
-        parse_confidence_avg = 0.92 if llm else 0.70
+        method = "rule_based"
+        parse_confidence_avg = 0.70
 
     elif source_type == "skill_list":
         # 直接是技能列表（来自 profile.skills 字段）

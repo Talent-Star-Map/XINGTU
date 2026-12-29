@@ -20,7 +20,8 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "python": ["python3", "py3", "python2", "py2"],
     "javascript": ["js", "es6", "es2015", "es2020"],
     "typescript": ["ts"],
-    "c/c++": ["c++", "cpp", "c语言", "c plus plus"],
+    "c/c++": ["c++", "cpp", "c plus plus"],
+    "c": ["c语言"],
     "go": ["golang", "go语言"],
     "rust": ["rust语言"],
     "php": ["php7", "php8"],
@@ -35,7 +36,9 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "react": ["reactjs", "react.js", "react18"],
     "angular": ["angularjs", "angular2+", "ng"],
     "html": ["html5", "html/css"],
-    "css": ["css3", "scss", "sass", "less", "tailwind", "tailwindcss"],
+    "css": ["css3"],
+    "sass": ["scss"],
+    "tailwind css": ["tailwind", "tailwindcss"],
     "jquery": ["jq"],
     "svelte": ["sveltejs"],
 
@@ -103,7 +106,8 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "aigc": ["ai生成内容", "生成式ai", "generative ai"],
 
     # ── DevOps / 云 ──
-    "docker": ["container", "容器", "容器化", "docker容器"],
+    "docker": ["docker容器"],
+    "容器": ["container", "容器化"],
     "kubernetes": ["k8s", "kube", "k8", "容器编排"],
     "ci/cd": ["cicd", "持续集成", "持续部署", "持续交付"],
     "devops": ["devops", "运维开发", "开发运维"],
@@ -134,7 +138,8 @@ SYNONYM_MAP: dict[str, list[str]] = {
     # ── 架构 / 理念 ──
     "微服务": ["microservice", "microservices", "soa", "服务化"],
     "分布式": ["分布式系统", "distributed system", "分布式架构"],
-    "高并发": ["high concurrency", "并发编程", "高性能", "高可用"],
+    "高并发": ["high concurrency"],
+    "high availability": ["高可用"],
     "架构设计": ["系统架构", "架构", "方案设计", "软件架构"],
     "restful": ["rest", "rest api", "rest apis", "restful api"],
     "graphql": ["graph ql"],
@@ -144,7 +149,7 @@ SYNONYM_MAP: dict[str, list[str]] = {
     # ── 移动端 ──
     "android": ["安卓", "android开发", "android开发"],
     "ios": ["ios开发", "apple开发"],
-    "flutter": ["flutter框架", "dart"],
+    "flutter": ["flutter框架"],
     "react native": ["rn", "react-native"],
     "小程序": ["微信小程序", "miniprogram", "小程序开发"],
     "uni-app": ["uniapp", "uni app"],
@@ -160,7 +165,11 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "ar/vr": ["ar", "vr", "混合现实", "mr", "xr", "增强现实", "虚拟现实"],
     "shell": ["bash", "shell脚本", "shell编程"],
     "markdown": ["md", "markdown语法"],
-    "办公软件": ["office", "word", "excel", "ppt"],
+    "办公软件": ["office", "microsoft office"],
+    "excel": ["microsoft excel"],
+    "ppt": ["powerpoint", "microsoft powerpoint"],
+    "word": ["microsoft word"],
+    "power bi": ["powerbi"],
 }
 
 # ──────────────────────────────────────────────
@@ -168,7 +177,10 @@ SYNONYM_MAP: dict[str, list[str]] = {
 # ──────────────────────────────────────────────
 
 ADJACENT_SKILLS: dict[str, list[str]] = {
-    "docker": ["kubernetes", "ci/cd", "linux"],
+    "docker": ["kubernetes", "ci/cd", "linux", "容器"],
+    "css": ["sass", "less", "tailwind css"],
+    "flutter": ["dart"],
+    "办公软件": ["excel", "word", "ppt"],
     "kubernetes": ["docker", "terraform", "ci/cd"],
     "java": ["spring boot", "mybatis", "maven"],
     "spring boot": ["java", "mybatis", "spring cloud", "mysql"],
@@ -257,7 +269,19 @@ _CASE_MAP = {
     'mpvue': 'MpVue', 'taro': 'Taro', 'weex': 'Weex',
     'cocoa': 'Cocoa', 'xamarin': 'Xamarin', 'gradle': 'Gradle',
     'maven': 'Maven', 'npm': 'NPM', 'pip': 'Pip',
+    'excel': 'Excel', 'word': 'Word', 'ppt': 'PowerPoint', 'tableau': 'Tableau',
+    'power bi': 'Power BI', 'powerbi': 'Power BI', 's3': 'S3', 'ec2': 'EC2',
+    'sass': 'Sass', 'less': 'Less', 'tailwind css': 'Tailwind CSS',
 }
+
+# Version suffixes are optional on these products. Digits can also be an
+# intrinsic part of a name (S3, EC2, D3, ISO 27001, ...).
+_VERSION = re.compile(
+    r'^(python|py|java|jdk|vue|react|angular|html|css|php|swift|c\+\+|mysql|'
+    r'postgresql|node\.js|nodejs|ubuntu|centos|spring boot|springboot|typescript|'
+    r'pytorch|tensorflow|webpack|mongodb|redis|kafka|spark|hadoop)\s*v?\d+(?:\.\d+)*$'
+)
+
 
 def normalize_preprocess(skill: str) -> str:
     """
@@ -271,11 +295,10 @@ def normalize_preprocess(skill: str) -> str:
     if not s:
         return ""
 
-    # The two version patterns can only match a decimal suffix. Most tags
-    # already have their canonical form; avoid running regexes on each pair.
     if s[-1].isdecimal():
-        s = re.sub(r'[\s]*\d+(\.\d+)*\s*$', '', s)
-        s = re.sub(r'[\s]*v?\d+(\.\d+)*\s*$', '', s)
+        match = _VERSION.fullmatch(s)
+        if match:
+            s = match[1]
     if s.endswith(_SUFFIXES):
         for suffix in _SUFFIXES:
             if s.endswith(suffix) and len(s) > len(suffix):
@@ -443,8 +466,7 @@ def containment_match(jd_skill: str, profile_skills: list[str]) -> Optional[str]
     return None
 
 
-# Search synonyms also include adjacent technologies (e.g. Sass and CSS).
-# A personal skill assertion needs a much narrower equivalence relation.
+# Personal skill names preserve distinctions that would be lost in search normalization.
 _LEARNING_ALIASES = {
     'k8s': 'Kubernetes', 'js': 'JavaScript', 'ts': 'TypeScript', 'golang': 'Go',
     'react.js': 'React', 'reactjs': 'React', 'vue.js': 'Vue', 'vuejs': 'Vue',

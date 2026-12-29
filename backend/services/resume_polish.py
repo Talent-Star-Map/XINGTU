@@ -130,7 +130,7 @@ def _amounts(text: str) -> list[str]:
 
 def mask_contacts(text: str) -> str:
     """Mask common mail addresses and mainland mobile numbers in free text sent for rewriting."""
-    text = re.sub(r'[a-zA-Z0-9_.%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', '[邮箱已隐藏]', text)
+    text = re.sub(r'(?<![a-zA-Z0-9_.%+-])[a-zA-Z0-9_.%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', '[邮箱已隐藏]', text)
     return re.sub(r'(?<!\d)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\d)', '[电话已隐藏]', text)
 
 

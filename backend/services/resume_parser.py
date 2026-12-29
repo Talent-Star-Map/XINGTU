@@ -6,6 +6,7 @@
 import re, json, os
 import unicodedata
 import PyPDF2
+from services.evidence_extraction import SkillTerms, header_target, verify_skill_quote
 
 # 某些字体将普通汉字映射成同形部首。仅转换这部分，保留原文的公式和单位。
 _PDF_RADICALS = {cp: unicodedata.normalize('NFKC', chr(cp)) for cp in range(0x2f00, 0x2fd6)}
@@ -197,22 +198,67 @@ def extract_text(path: str) -> str:
         return ''
 
 
-def _kw_hit(keyword: str, text_lower: str) -> bool:
-    """判断技能关键词是否命中文本。
-
-    ASCII 词条用词边界匹配（re.escape 保留 . / + 等字面量），避免
-    `Java` 命中 `JavaScript`、`Gin` 命中 `Engine`、`Go` 命中 `Google`。
-    中文词条无词边界概念，仍用子串匹配。
-    """
-    kw = keyword.lower()
-    if not kw or not kw.isascii():
-        return kw in text_lower
-    # 首尾非字母数字的词条（如 `C++`）无法套词边界，退化为子串匹配
-    if not kw[0].isalnum() or not kw[-1].isalnum():
-        return kw in text_lower
-    return re.search(
-        r'(?<![a-z0-9])' + re.escape(kw) + r'(?![a-z0-9])', text_lower
-    ) is not None
+_RESUME_TERMS = SkillTerms([
+    # 编程语言
+    'Java', 'Python', 'Go', 'Golang', 'C++', 'C#', 'Rust', 'TypeScript', 'JavaScript',
+    'Scala', 'Kotlin', 'Swift', 'PHP', 'Ruby', 'Shell', 'SQL',
+    'Git', 'Maven', 'Gradle', 'CMake', 'Lua', 'Perl', 'MATLAB',
+    # 前端框架
+    'React', 'Vue', 'Angular', 'Svelte', 'Next.js', 'Nuxt', 'HTML', 'CSS',
+    'Node.js', 'JS', 'TS', 'NodeJS', 'VueJS', 'ReactJS', 'jQuery', 'Webpack', 'Vite', 'Tailwind', 'Ant Design',
+    'Element Plus', 'Taro', 'uni-app', 'Electron',
+    # 后端框架
+    'Spring Boot', 'SpringBoot', 'Spring Cloud', 'Django', 'Flask', 'FastAPI', 'Express', 'ELK',
+    'MyBatis', 'Hibernate', 'Gin', 'gRPC', 'RESTful', 'Dubbo', 'Netty',
+    'Quarkus', 'Koa', 'NestJS', 'Thrift', 'GraphQL',
+    # 数据库
+    'MySQL', 'PostgreSQL', 'Redis', 'MongoDB', 'Elasticsearch', 'SQLite',
+    'Oracle', 'Memcached', 'ClickHouse', 'Neo4j', 'TiDB', 'HBase',
+    'Cassandra', 'DynamoDB', 'InfluxDB', 'DuckDB', 'MariaDB',
+    # AI/大模型
+    '大模型', 'LLM', 'LangChain', 'RAG', 'Agent', 'Prompt Engineering',
+    'NLP', 'CV', 'PyTorch', 'TensorFlow', 'Pandas', 'NumPy',
+    'MCP 协议', 'MCP', 'Transformer', 'Stable Diffusion', 'Ollama', 'vLLM',
+    'LangSmith', 'AutoGPT', 'Whisper', 'LoRA', 'PaddlePaddle', 'MindSpore',
+    'OpenCV',
+    # 大数据
+    'Spark', 'Flink', 'Hadoop', 'Kafka', 'Hive', 'DataX', 'Kettle',
+    'Airflow', 'Pulsar', 'Storm', 'Sqoop', 'Canal', 'Doris', 'StarRocks', 'Excel', 'Power BI', 'Tableau',
+    'Presto', 'Trino', 'Superset', 'PowerBI',
+    # 云原生/DevOps
+    'Docker', 'Kubernetes', 'K8s', 'CI/CD', 'Jenkins', 'Terraform', 'Nginx',
+    'Linux', 'AWS', '阿里云', '腾讯云', '华为云', 'Serverless', 'GitLab', 'GitLab CI', 'ArgoCD',
+    'Prometheus', 'Grafana', 'Istio', 'Consul', 'Vault', 'Ansible', 'Vagrant',
+    'Harbor', 'RabbitMQ', 'RocketMQ',
+    # 公有云与云基础设施
+    'GCP', 'Azure', 'EC2', 'S3', 'Lambda', 'VPC', 'CloudFormation',
+    'CloudWatch', 'EKS', 'AKS', 'Serverless Framework',
+    # 安全/测试
+    '渗透测试', 'Burp Suite', 'Metasploit', 'Selenium', 'JMeter', 'Postman',
+    'OWASP', 'Nessus', 'Wireshark', 'Appium', 'LoadRunner', 'SonarQube',
+    'ZAP', 'Nmap', 'SIEM', 'IDS/IPS', 'Firewall', 'Cryptography',
+    'Incident Response', 'Risk Assessment', 'Malware Analysis',
+    'Digital Forensics', 'Zero Trust', 'WAF',
+    # 前端框架补充
+    'Jest', 'Vitest', 'Cypress', 'Playwright', 'Flutter', 'React Native',
+    'Redux', 'Pinia', 'Zustand', 'SASS', 'Less',
+    # 机器学习工程 / MLOps
+    'Scikit-learn', 'XGBoost', 'LightGBM', 'CUDA', 'ONNX', 'Kubeflow',
+    'MLflow', 'Feast', 'Feature Store', 'Model Serving', 'Data Pipeline',
+    '机器学习', '深度学习', '强化学习', '计算机视觉', '自然语言处理',
+    '特征工程', 'A/B Testing', '统计分析', 'Data Visualization',
+    # 英文常见写法（文本写英文、标准名归一为中文，两侧都要能命中）
+    'Machine Learning', 'Deep Learning', 'Penetration Testing',
+    'REST APIs', 'REST API', 'Networking', 'IAM', 'Bash', 'Jupyter',
+    'Responsive Design', 'Statistical Analysis', 'Data Pipelines',
+    # 移动端
+    'iOS', 'Android', 'Core Data', 'App Store', 'Firebase',
+    'Push Notifications', 'SwiftUI', 'UIKit', 'ARKit',
+    # 架构/分布式
+    '微服务', 'Microservices', '分布式', '高并发', '架构设计', '分布式事务', '分布式缓存',
+    '消息队列', '负载均衡', '服务网格', 'DDD', '链路追踪', 'SkyWalking',
+    'Seata', 'Nacos', 'Sentinel',
+])
 
 
 def rule_based_extract(text: str) -> dict:
@@ -227,7 +273,7 @@ def rule_based_extract(text: str) -> dict:
     text = re.sub(r'(?m)^[ \t]*[-=━═－—_]{3,}[ \t]*$', '', text)
     text = re.sub(r'(?m)^[ \t]*【([^】\n]{1,12})】[ \t]*$', r'\1', text)
     # 邮箱
-    m = re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', text)
+    m = re.search(r'(?<![\w.+%-])[\w.+%-]+@[\w-]+\.[\w.-]+', text, re.ASCII)
     if m: result['email'] = m.group()
 
     # 手机号：兼容 13900001111 / 139 0000 1111 / 138-0013-8000 / +86 前缀
@@ -264,73 +310,8 @@ def rule_based_extract(text: str) -> dict:
             if result['name']:
                 break
 
-    # 技能关键词（与前端 ManualSkillInput 同步）
-    skill_keywords = [
-        # 编程语言
-        'Java', 'Python', 'Go', 'C++', 'Rust', 'TypeScript', 'JavaScript',
-        'Scala', 'Kotlin', 'Swift', 'PHP', 'Ruby', 'Shell', 'SQL',
-        'Git', 'Maven', 'Gradle', 'CMake', 'Lua', 'Perl', 'MATLAB',
-        # 前端框架
-        'React', 'Vue', 'Angular', 'Svelte', 'Next.js', 'Nuxt', 'HTML', 'CSS',
-        'Node.js', 'jQuery', 'Webpack', 'Vite', 'Tailwind', 'Ant Design',
-        'Element Plus', 'Taro', 'uni-app', 'Electron',
-        # 后端框架
-        'Spring Boot', 'Spring Cloud', 'Django', 'Flask', 'FastAPI', 'Express', 'ELK',
-        'MyBatis', 'Hibernate', 'Gin', 'gRPC', 'RESTful', 'Dubbo', 'Netty',
-        'Quarkus', 'Koa', 'NestJS', 'Thrift', 'GraphQL',
-        # 数据库
-        'MySQL', 'PostgreSQL', 'Redis', 'MongoDB', 'Elasticsearch', 'SQLite',
-        'Oracle', 'Memcached', 'ClickHouse', 'Neo4j', 'TiDB', 'HBase',
-        'Cassandra', 'DynamoDB', 'InfluxDB', 'DuckDB', 'MariaDB',
-        # AI/大模型
-        '大模型', 'LLM', 'LangChain', 'RAG', 'Agent', 'Prompt Engineering',
-        'NLP', 'CV', 'PyTorch', 'TensorFlow', 'Pandas', 'NumPy',
-        'MCP 协议', 'MCP', 'Transformer', 'Stable Diffusion', 'Ollama', 'vLLM',
-        'LangSmith', 'AutoGPT', 'Whisper', 'LoRA', 'PaddlePaddle', 'MindSpore',
-        'OpenCV',
-        # 大数据
-        'Spark', 'Flink', 'Hadoop', 'Kafka', 'Hive', 'HBase', 'DataX', 'Kettle',
-        'Airflow', 'Pulsar', 'Storm', 'Sqoop', 'Canal', 'Doris', 'StarRocks',
-        'Presto', 'Trino', 'Superset',
-        # 云原生/DevOps
-        'Docker', 'Kubernetes', 'K8s', 'CI/CD', 'Jenkins', 'Terraform', 'Nginx',
-        'Linux', 'AWS', '阿里云', '腾讯云', '华为云', 'Serverless', 'GitLab', 'GitLab CI', 'ArgoCD',
-        'Prometheus', 'Grafana', 'Istio', 'Consul', 'Vault', 'Ansible', 'Vagrant',
-        'Harbor', 'RabbitMQ', 'RocketMQ',
-        # 公有云与云基础设施
-        'GCP', 'Azure', 'EC2', 'S3', 'Lambda', 'VPC', 'CloudFormation',
-        'CloudWatch', 'EKS', 'AKS', 'Serverless Framework',
-        # 安全/测试
-        '渗透测试', 'Burp Suite', 'Metasploit', 'Selenium', 'JMeter', 'Postman',
-        'OWASP', 'Nessus', 'Wireshark', 'Appium', 'LoadRunner', 'SonarQube',
-        'ZAP', 'Nmap', 'SIEM', 'IDS/IPS', 'Firewall', 'Cryptography',
-        'Incident Response', 'Risk Assessment', 'Malware Analysis',
-        'Digital Forensics', 'Zero Trust', 'WAF',
-        # 前端框架补充
-        'Jest', 'Vitest', 'Cypress', 'Playwright', 'Flutter', 'React Native',
-        'Redux', 'Pinia', 'Zustand', 'SASS', 'Less',
-        # 机器学习工程 / MLOps
-        'Scikit-learn', 'XGBoost', 'LightGBM', 'CUDA', 'ONNX', 'Kubeflow',
-        'MLflow', 'Feast', 'Feature Store', 'Model Serving', 'Data Pipeline',
-        '机器学习', '深度学习', '强化学习', '计算机视觉', '自然语言处理',
-        '特征工程', 'A/B Testing', '统计分析', 'Data Visualization',
-        # 英文常见写法（文本写英文、标准名归一为中文，两侧都要能命中）
-        'Machine Learning', 'Deep Learning', 'Penetration Testing',
-        'REST APIs', 'REST API', 'Networking', 'IAM', 'Bash', 'Jupyter',
-        'Responsive Design', 'Statistical Analysis', 'Data Pipelines',
-        # 移动端
-        'iOS', 'Android', 'Core Data', 'App Store', 'Firebase',
-        'Push Notifications', 'SwiftUI', 'UIKit', 'ARKit',
-        # 架构/分布式
-        '微服务', 'Microservices', '分布式', '高并发', '架构设计', '分布式事务', '分布式缓存',
-        '消息队列', '负载均衡', '服务网格', 'DDD', '链路追踪', 'SkyWalking',
-        'Seata', 'Nacos', 'Sentinel',
-    ]
-    text_lower = text.lower()
-    found = [s for s in skill_keywords if _kw_hit(s, text_lower)]
-    # 「GitLab CI」命中时不再单独算一条 GitLab，避免同一概念在简历里出现两次
-    _more_specific = {'GitLab': 'GitLab CI'}
-    found = [s for s in found if not (s in _more_specific and _more_specific[s] in found)]
+    hits = _RESUME_TERMS.find(text, resume=True)
+    found = [label for label in _RESUME_TERMS.names.values() if label in hits]
     result['skills'] = found
 
     # 学历（中英双写法：英文简历写 Bachelor/Master/PhD）
@@ -360,7 +341,7 @@ def rule_based_extract(text: str) -> dict:
 
     # 岗位可含英文空格，遇到下一字段或句末即停止。
     target = re.search(
-        r'(?:目标岗位|期望岗位|应聘岗位|求职意向|应聘|求职)[：:][ \t]*'
+        r'(?:目标岗位|期望岗位|应聘岗位|求职意向|意向岗位|求职目标|应聘|求职)[：:][ \t]*'
         r'([^\r\n,，。;；|｜]{2,80})', text,
     )
     if target:
@@ -370,13 +351,9 @@ def rule_based_extract(text: str) -> dict:
 
     # 独立姓名行下面、联系方式上面的职位行（含中英文混排）。
     if not result['target_position'] and result['name']:
-        header = [ln.strip() for ln in text.splitlines() if ln.strip()][:4]
-        if len(header) >= 3 and header[0] == result['name'] and (
-            re.search(r'@|1[3-9]\d{9}', header[2]) and len(header[1]) <= 48
-            and re.search(r'实习生|工程师|经理|分析师|设计师|开发|运营|助理|专员|测试|架构师', header[1])
-            and not re.search(r'[：:，。@]', header[1])
-        ):
-            result['target_position'] = header[1]
+        role = header_target(text, result['name'])
+        if role:
+            result['target_position'] = role[0].strip()
 
     # 工作经验
     m = re.search(r'(?:工作经验|工作经历|工作年限)[：:]\s*(\S{2,20})', text)
@@ -432,14 +409,14 @@ RESUME_EXTRACT_PROMPT = (
     '- name 姓名；phone 11 位手机号（去掉空格和横线）；email 邮箱；\n'
     '- school 学校全称；education 学历（博士/硕士/本科/大专）；\n'
     '- target_position 求职意向/期望岗位；location 现居城市；\n'
-    '- experience 工作经历摘要（1-2 句）；bio 自我评价（≤200 字）；\n'
+    '- experience 工作经历摘录（1-2 句）；bio 自我评价（≤200 字）；\n'
     '- skills 技术技能标签数组（保留原文写法）；\n'
     '- years_of_experience 经验年限，如 "3年"；\n'
     '- work_experience: [{company, position, location, startDate, endDate, current, description, technologies[], highlights[]}]，'
-    '日期格式 YYYY-MM，在职时 endDate 留空且 current=true；\n'
+    '日期照抄原文，明确写有至今时 endDate 留空且 current=true；\n'
     '- education_items: [{institution, degree, field, startDate, endDate, highlights[]}]；\n'
     '- projects: [{name, role, startDate, endDate, description, technologies[], highlights[]}]。\n'
-    'highlights 每段 2-4 条，保留原文数字与指标。'
+    '描述、简介、经历和 highlights 逐句摘录原文，保留原文数字与单位。不要改写，按原有项目分组。'
 )
 
 
@@ -472,7 +449,56 @@ def deepseek_extract(text: str) -> dict | None:
     return raw
 
 
-def parse_resume(file_path: str, *, use_ai: bool = True, include_source: bool = False) -> dict:
+def _grounded_fields(proposed, source):
+    """Use literal facts for import. Rewording belongs in the optional polishing step."""
+    if not isinstance(proposed, dict):
+        return {}
+    compact = ''.join(source.split()).casefold()
+
+    def excerpt(value):
+        if not isinstance(value, str):
+            return ''
+        raw = value.strip()
+        return raw if raw and ''.join(raw.split()).casefold() in compact else ''
+
+    fields = {}
+    for key in ('name', 'email', 'school', 'education', 'target_position', 'location',
+                'experience', 'bio', 'years_of_experience'):
+        if value := excerpt(proposed.get(key)):
+            fields[key] = value
+    phone = proposed.get('phone')
+    if (isinstance(phone, str) and re.fullmatch(r'1[3-9]\d{9}', phone)
+            and phone in re.sub(r'[\s-]', '', source)):
+        fields['phone'] = phone
+
+    for group, titles in (('work_experience', ('company', 'position')),
+                          ('education_items', ('institution', 'field', 'degree')),
+                          ('projects', ('name', 'role'))):
+        rows = proposed.get(group)
+        if not isinstance(rows, list):
+            continue
+        saved = []
+        for row in rows:
+            if not isinstance(row, dict) or not excerpt(row.get(titles[0])):
+                continue
+            item = {}
+            for key in (*titles, 'startDate', 'endDate', 'location', 'description', 'gpa'):
+                if value := excerpt(row.get(key)):
+                    item[key] = value
+            if row.get('current') is True and re.search(r'至今|\bpresent\b', source, re.I):
+                item['current'] = True
+            if isinstance(row.get('highlights'), list):
+                item['highlights'] = [s for raw in row['highlights'] if (s := excerpt(raw))]
+            if isinstance(row.get('technologies'), list):
+                terms = SkillTerms(row['technologies'])
+                item['technologies'] = list(terms.find(source, resume=True))
+            saved.append(item)
+        if saved:
+            fields[group] = saved
+    return fields
+
+
+def parse_resume(file_path: str, *, use_ai: bool = False, include_source: bool = False) -> dict:
     """主入口：提取文本（文本层 / OCR / .doc 转换）→ 大模型优先 → 规则兜底"""
     try:
         text, via = extract_text_detail(file_path, allow_vision=use_ai)
@@ -487,19 +513,16 @@ def parse_resume(file_path: str, *, use_ai: bool = True, include_source: bool = 
     # 规则兜底
     rule_result = rule_based_extract(text)
 
-    # 合并：大模型结果优先，但空值不覆盖规则抽取到的内容。
-    # 原因：模型经常把 name/school 这类字段留空（或返回空数组），
-    # 直接 {**rule, **llm} 会把规则已经正确抽到的姓名冲掉。
-    final = dict(rule_result)
-    for key, value in (llm_result or {}).items():
-        if isinstance(value, str):
-            if value.strip():
-                final[key] = value.strip()
-        elif isinstance(value, list):
-            if value:
-                final[key] = value
-        elif value not in (None, ''):
-            final[key] = value
+    final = {**rule_result, **_grounded_fields(llm_result, text)}
+    candidates = (llm_result or {}).get('skills')
+    if isinstance(candidates, list):
+        # Preserve local evidence even beyond the model input window. Reject
+        # malformed or unsupported model suggestions before saving tags.
+        extra = [s.strip() for s in candidates[:100] if isinstance(s, str)
+                 and re.fullmatch(r'[\w .+#/&-]{1,64}', s.strip()) and not s.strip().isdigit()]
+        terms = SkillTerms([*rule_result['skills'], *extra])
+        hits = terms.find(text, resume=True)
+        final['skills'] = list(dict.fromkeys([*rule_result['skills'], *hits]))
 
     # 质检：置信度评分 + 原文溯源
     from services.quality_checker import score_skills, trace_skills
@@ -551,58 +574,24 @@ _JD_SKILLS = [
     'spring security', 'sql', 'sqlite', 'stakeholder management', 'statistical analysis', 'svelte', 'swift', 'system design',
     'tailwind css', 'tdd', 'tensorflow', 'terraform', 'test automation', 'transformer', 'trino', 'typescript',
     'unit testing', 'user research', 'vite', 'vpn', 'vue', 'webpack', 'websocket', 'whisper',
+    'excel', 'tableau', 'power bi', 'powerbi', 'golang', 'springboot', 'nodejs',
     'wireframing', 'wireshark', '分布式', '大模型', '微服务', '高并发',
 ]
 
-_AMBIGUOUS = {'go', 'c', 'r'}
-
-
-def _term_patterns(skill: str):
-    """返回 (pattern, flags) 列表；短词 'Go/C/R' 走大小写敏感匹配避免误报。"""
-    cl = skill.strip().lower()
-    if cl in _AMBIGUOUS:
-        return [(r'(?<![a-zA-Z])' + re.escape(skill.strip()) + r'(?![a-zA-Z])', 0)]
-    return [(r'(?<![a-zA-Z0-9])' + re.escape(cl) + r'(?![a-zA-Z0-9])', re.IGNORECASE)]
-
-
-def _evidence_sentences(skill: str, text: str) -> list[str]:
-    from services.skill_synonyms import normalize_skill
-    sentences = [s.strip() for s in re.split(r'[。；;.\n]', text) if s.strip()]
-    variants = {skill.strip().lower()} | {v.lower() for v in normalize_skill(skill)}
-    out = []
-    for sent in sentences:
-        for v in variants:
-            if len(v) < 2:
-                continue
-            if v in _AMBIGUOUS:
-                hit = re.search(r'(?<![a-zA-Z])' + re.escape(v) + r'(?![a-zA-Z])', sent)
-            else:
-                hit = re.search(r'(?<![a-zA-Z0-9])' + re.escape(v) + r'(?![a-zA-Z0-9])', sent, re.IGNORECASE)
-            if hit:
-                out.append(sent)
-                break
-    return out[:2] or ['(原文未找到明确提及)']
+_JOB_TERMS = SkillTerms(_JD_SKILLS)
 
 
 def _jd_rule_extract(text: str) -> list[tuple[str, list[str]]]:
-    """规则词典扫描：只收正文明确出现（词边界）的技能，附原文句子。"""
+    """Keep source sentences at the position of each literal requirement."""
     from services.skill_synonyms import SYNONYM_MAP
-    found: list[tuple[str, list[str]]] = []
-    seen: set[str] = set()
-    for c in _JD_SKILLS:
-        hit = any(re.search(p, text, flags) for p, flags in _term_patterns(c))
-        if not hit:
+    hits = _JOB_TERMS.find(text)
+    found = {}
+    for term in _JD_SKILLS:
+        if term not in hits:
             continue
-        canonical = c.strip().lower()
-        for std, syns in SYNONYM_MAP.items():
-            if canonical == std or canonical in syns:
-                canonical = std
-                break
-        if canonical in seen:
-            continue
-        seen.add(canonical)
-        found.append((canonical, _evidence_sentences(c, text)))
-    return found
+        canonical = next((std for std, syns in SYNONYM_MAP.items() if term == std or term in syns), term)
+        found.setdefault(canonical, hits[term])
+    return list(found.items())
 
 
 def _jd_llm_extract(text: str):
@@ -627,7 +616,6 @@ def _jd_llm_extract(text: str):
 def extract_jd_skills(text: str, *, use_ai: bool = False) -> dict:
     """JD 技能提取。模型与规则均需保留原文证据。"""
     from services.skill_synonyms import SYNONYM_MAP
-    from services.evidence_extraction import verify_skill_quote
     rule_items = _jd_rule_extract(text)
     llm_items = _jd_llm_extract(text) if use_ai else []
     _dict_lower = {s.lower() for s in _JD_SKILLS}
@@ -636,55 +624,43 @@ def extract_jd_skills(text: str, *, use_ai: bool = False) -> dict:
     novel_candidates: list[dict] = []
     seen: set[str] = set()
 
-    def _has_evidence(skill: str) -> bool:
-        return any(re.search(p, text, flags) for p, flags in _term_patterns(skill)) or \
-               bool(_evidence_sentences(skill, text)[0] != '(原文未找到明确提及)')
-
+    literal = dict(rule_items)
     for it in llm_items:
         if not isinstance(it, dict):
             continue
         s = str(it.get('skill', '')).strip()
-        if not s or not _has_evidence(s):
-            continue  # 幻觉过滤：无原文证据即剔除
+        if not s or len(s) > 128:
+            continue
         canonical = s.lower()
         for std, syns in SYNONYM_MAP.items():
             if s.lower() == std or s.lower() in syns:
                 canonical = std
                 break
+        if canonical in seen:
+            continue
         quote = verify_skill_quote(text, s, str(it.get('evidence', '')))
         # Open vocabulary is useful for emerging roles, but never merge an
         # unreviewed concept into the canonical skill graph.
         if canonical not in _dict_lower and canonical not in SYNONYM_MAP:
             if quote is not None:
+                seen.add(canonical)
                 novel_candidates.append({'skill': s, 'evidence': quote,
                                          'status': 'review_required'})
             continue
-        if canonical in seen:
-            continue
-        # Never return a model-invented quote. Recover a literal rule sentence
-        # only for an already-known concept; novel concepts require a valid quote.
-        ev = quote['quote'] if quote is not None else _evidence_sentences(s, text)[0]
-        if ev == '(原文未找到明确提及)' or ev not in text:
+        quotes = [quote['quote']] if quote is not None else literal.get(canonical)
+        if not quotes:
             continue
         seen.add(canonical)
-        merged.append({'skill': canonical, 'evidence': [ev]})
+        merged.append({'skill': canonical, 'evidence': quotes})
 
     for canon, ev in rule_items:
         if canon not in seen:
             seen.add(canon)
             merged.append({'skill': canon, 'evidence': ev})
 
-    # 重叠词去重：优先保留更长/更具体的技能（如 agile scrum 优先于 agile，
-    # javascript 优先于 java），降低规则扫描的冗余误报。
-    final_items = []
-    accepted: list[str] = []
-    for m in sorted(merged, key=lambda x: -len(x['skill'])):
-        sk = m['skill']
-        if any(sk != a and sk in a for a in accepted):
-            continue
-        accepted.append(sk)
-        final_items.append(m)
-
+    # Longest-match selection has already removed nested terms at the same
+    # position. Do not discard separate mentions of SQL or Java elsewhere.
+    final_items = sorted(merged, key=lambda x: -len(x['skill']))
     skills = [m['skill'] for m in final_items]
     evidence = {m['skill']: m['evidence'] for m in final_items}
     return {'skills': skills, 'evidence': evidence,
