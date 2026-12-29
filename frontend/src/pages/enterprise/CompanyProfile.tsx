@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Edit3, ExternalLink, ShieldCheck, ShieldOff } from 'lucide-react'
+import LeavePrompt from '../../components/LeavePrompt'
 import { EPNav } from '../../lib/NavContext'
 import { profileRequest, website } from '../../lib/profile'
 import ProfilePhoto from '../../components/ProfilePhoto'
@@ -14,7 +15,7 @@ type Verification = {status: string; credit_code?: string; review_note?: string}
 type Company = Editable & {company_logo?: string; email?: string; verification: Verification}
 
 export default function CompanyProfile() {
-  const {params,setPage} = EPNav.use()
+  const {params,setPage,beforeLeave} = EPNav.use()
   const [profile,setProfile] = useState<Company>()
   const [error,setError] = useState('')
   const [generation,reload] = useState(0)
@@ -77,6 +78,9 @@ export default function CompanyProfile() {
     }
   }
   return <div className="hire-page space-y-6">
+    <LeavePrompt guard={beforeLeave} active={!!code && !sending} title="核验信息尚未提交" stay="继续填写" leave="放弃填写">
+      离开后需重新填写统一社会信用代码。
+    </LeavePrompt>
     <header className="hire-top">
       <h1>企业信息</h1>
       <button className="hire-btn solid" onClick={open} disabled={sending}><Edit3 size={17}/>编辑信息</button>

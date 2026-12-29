@@ -3,11 +3,12 @@ import PageBoundary from './PageBoundary'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
-import { useState, lazy, type ComponentType } from 'react'
+import { useEffect, lazy, type ComponentType } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { LayoutDashboard, Briefcase, Users, TrendingUp, LogOut, Sun, Moon, User, Menu, X, MessageSquare, BarChart3 } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
-import { EPNav, type EPPage, type EPNavParams } from '../lib/NavContext'
+import { EPNav, type EPPage } from '../lib/NavContext'
+import { useEnterpriseNavigation } from '../lib/useEnterpriseNavigation'
 import './enterprise/ent-theme.css'
 
 // 企业端导航项
@@ -39,18 +40,17 @@ const pages: Record<Page, ComponentType> = {
 interface Props { onLogout: () => void }
 
 export default function EnterpriseShell({ onLogout }: Props) {
-  const [page, setPageState] = useState<Page>('dashboard')
-  const [navParams, setNavParams] = useState<EPNavParams>({})
+  const {main, ...navigation} = useEnterpriseNavigation()
+  const {page, setPage, beforeLeave} = navigation
   const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   // 未读消息数
   const unreadCount = useUnreadBadge('enterprise')
   const { theme, toggle } = useTheme()
 
-  // 带参导航
-  const setPage = (p: Page, params?: EPNavParams) => {
-    setPageState(p)
-    setNavParams(params || {})
-  }
+  useEffect(() => {
+    setMobileMenu(false)
+    setProfileOpen(false)
+  }, [page])
 
   const PageComp = pages[page]
 
@@ -128,7 +128,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
                     </button>
                     <div className="my-1 border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
                     <button
-                      onClick={onLogout}
+                      onClick={async () => { if (!beforeLeave.current || await beforeLeave.current()) onLogout() }}
                       className="flex w-full items-center gap-3 px-5 py-3 text-base transition-colors hover:bg-[var(--color-surface-container-high)]"
                       style={{ color: 'var(--color-on-surface)' }}
                     >
@@ -173,8 +173,8 @@ export default function EnterpriseShell({ onLogout }: Props) {
       </header>
 
       {/* ── 主内容区 ── */}
-      <main className="flex-1 overflow-y-auto">
-        <EPNav.Provider value={{ setPage, page, params: navParams }}>
+      <main key={page} ref={main} className="flex-1 overflow-y-auto">
+        <EPNav.Provider value={navigation}>
           <PageBoundary workspace key={page}>
             <div className="xt-screen h-full"><PageComp /></div>
           </PageBoundary>

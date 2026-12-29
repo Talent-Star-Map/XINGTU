@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Mail, RefreshCw, Search, X } from 'lucide-react'
 import ChatDialog from '../../components/ChatDialog'
 import CompareStudio, { type CompareCandidate } from '../../components/enterprise/CompareStudio'
+import { useHiringReturn } from '../../lib/useEnterpriseNavigation'
 import { EPNav } from '../../lib/NavContext'
 import { errorText, hiringApi, useHiringList } from '../../lib/management'
 import { LoadIssue, Pager, Panel } from '../../components/Management'
@@ -25,12 +26,12 @@ const modes = {all:'全部记录',high:'高匹配记录',pending:'待沟通记�
 const size = 12
 
 export default function TalentSearch() {
-  const { params, setPage } = EPNav.use()
+  const { params, setPage, remember } = EPNav.use()
   const [jobId, setJobId] = useState(params.filterJobId || 0)
   const [mode, setMode] = useState(params.activeTab === 'high' || params.activeTab === 'pending' ? params.activeTab : 'all')
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('')
-  const [page, setPageNumber] = useState(1)
+  const [query, setQuery] = useState(params.keyword || '')
+  const [filter, setFilter] = useState(params.keyword || '')
+  const [page, setPageNumber] = useState(params.listPage || 1)
   const [notice, setNotice] = useState('')
   const [problem, setProblem] = useState('')
   const [running, setRunning] = useState(false)
@@ -40,7 +41,9 @@ export default function TalentSearch() {
   const [comparing, setComparing] = useState(false)
   const runningRef = useRef(false)
   const auto = useRef(!!(params.autoCompare && params.filterJobId))
-  const top = useRef<HTMLElement>(null)
+  useEffect(() => {
+    remember?.({filterJobId:jobId,activeTab:mode,listPage:page,keyword:filter})
+  }, [remember, jobId, mode, page, filter])
 
   useEffect(() => {
     if (query.trim() === filter) return
@@ -55,6 +58,7 @@ export default function TalentSearch() {
   if (mode !== 'all') search.set('mode',mode)
   if (filter) search.set('keyword',filter)
   const {data, scope, loading, error, reload} = useHiringList<Results>('candidates?' + search)
+  const top = useHiringReturn(!loading && !error && !!data?.candidates.length)
   const jobs = data?.jobs || []
   const job = jobs.find(j => j.id === jobId)
   const waiting = running || loading || query.trim() !== filter
@@ -118,7 +122,8 @@ export default function TalentSearch() {
   }
 
   const filtered = !!filter || mode !== 'all'
-  const canRun = !blocked && jobs.some(j => j.configured)
+  const unavailable = !!jobId && !job && !!data && !loading && !error
+  const canRun = !blocked && !unavailable && jobs.some(j => j.configured)
   return <section className="hire-page" ref={top}>
     <header className="hire-top">
       <h1>人才星</h1>
@@ -127,6 +132,7 @@ export default function TalentSearch() {
       </button>}
     </header>
     {error && <LoadIssue error={error} retry={reload}/>}
+    {error && !data && (!!jobId || filtered) && <button className="hire-btn" onClick={reset}>清空筛选</button>}
     {!data && loading && <p className="hire-empty" role="status">正在读取候选人…</p>}
     {data && (blocked ? <div className="hire-empty hire-list mt-5">
       <h2>完成企业核验后即可匹配人才</h2>
@@ -139,6 +145,7 @@ export default function TalentSearch() {
       <div className="hire-tools">
         <select aria-label="筛选岗位" value={jobId} onChange={e=>changeJob(+e.target.value)}>
           <option value={0}>全部在招岗位</option>
+          {unavailable && <option value={jobId} disabled>所选岗位已不在招聘中</option>}
           {jobs.map(j => <option key={j.id} value={j.id}>{j.title} · {j.configured ? j.count + ' 人' : '待补技能'}</option>)}
         </select>
         <select aria-label="筛选记录" value={mode} onChange={e=>{setMode(e.target.value); setPageNumber(1); setDetail(undefined)}}>
@@ -171,7 +178,10 @@ export default function TalentSearch() {
       </div>}
       {!error && <div className="hire-list" aria-busy={waiting}>
         {!total && <div className="hire-empty">
-          {filtered ? <><p>没有符合筛选条件的记录</p><button className="hire-btn" onClick={reset}>查看全部</button></> :
+          {unavailable ? <>
+            <p>所选岗位已不在招聘中。可切换到其他在招岗位，保留当前搜索条件。</p>
+            <button className="hire-btn" onClick={() => changeJob(0)}>在全部岗位中查找</button>
+          </> : filtered ? <><p>没有符合筛选条件的记录</p><button className="hire-btn" onClick={reset}>查看全部</button></> :
           !canRun || (jobId && !job?.configured) ? <>
             <p>{job ? '该岗位尚未填写技能，补充后即可匹配。' : '请先为在招岗位补充技能要求。'}</p>
             <button className="hire-btn" onClick={() => setPage('jobs', {selectedJobId: job?.id})}>前往岗位管理</button>

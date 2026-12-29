@@ -3,6 +3,7 @@ import { Plus, Edit3, X, Trash2, Users } from 'lucide-react'
 import { errorText, hiringApi, useHiringList, useUnsavedChanges } from '../../lib/management'
 import { LoadIssue, Pager, Panel } from '../../components/Management'
 import { splitSkillLabels } from '../../lib/userSkills'
+import { useHiringReturn } from '../../lib/useEnterpriseNavigation'
 import { EPNav } from '../../lib/NavContext'
 
 // 岗位类型 — 字段来自后端 /api/enterprise/jobs
@@ -60,26 +61,24 @@ const tags = (raw: string) => [...new Set(splitSkillLabels(raw))]
 const validTab = (tab?: string) => FILTERS.find(f => f.key === tab)?.key || ''
 
 export default function JobManage() {
-  const { setPage, params } = EPNav.use()
+  const { setPage, params, remember } = EPNav.use()
   const [filter, setFilter] = useState(() => validTab(params.activeTab))
-  const [page, setCurrent] = useState(1)
+  const [page, setCurrent] = useState(params.listPage || 1)
   const [panel, setPanel] = useState<Overlay | null>(() => params.selectedJobId ? {type:'view', id:params.selectedJobId} : null)
   const [feedback, setFeedback] = useState<{text: string; undo?: { id: number; status: JobStatus }; failed?: boolean}>()
   const list = useHiringList<Result>(`jobs?status=${filter}&page=${page}&size=${size}`)
   const [busy, setBusy] = useState(0)
   const changing = useRef(false)
-  const top = useRef<HTMLElement>(null)
   const data = list.data
   const total = Object.values(data?.stats || {}).reduce((a, b) => a + b, 0)
   const stale = list.loading || !!list.error
   useEffect(() => {
     if (!stale && data && page > 1 && !data.jobs.length) setCurrent(Math.max(1, Math.ceil(data.total / size)))
   }, [data, page, stale])
+  const top = useHiringReturn(!stale && !!data?.jobs.length)
   useEffect(() => {
-    if (params.selectedJobId) setPanel({type:'view', id:params.selectedJobId})
-    setFilter(validTab(params.activeTab))
-    setCurrent(1)
-  }, [params.selectedJobId, params.activeTab])
+    remember?.({activeTab:filter,listPage:page})
+  }, [remember, filter, page])
 
   function close() {
     setPanel(null)

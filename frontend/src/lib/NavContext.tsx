@@ -34,6 +34,8 @@ export interface EPNavParams {
   selectedJobId?: number    // 跳转到岗位管理时锚定某个岗位
   filterJobId?: number      // 跳转到人才星时按岗位筛选
   activeTab?: string        // 激活的子 tab
+  listPage?: number
+  keyword?: string
   autoCompare?: boolean     // 跳转到人才星时自动对比该岗位候选人
 }
 
@@ -41,6 +43,9 @@ const EPNavContext = createContext<{
   setPage: (p: EPPage, params?: EPNavParams) => void
   page: EPPage
   params: EPNavParams
+  beforeLeave?: {current: (() => Promise<boolean>) | null}
+  remember?: (params: EPNavParams) => void
+  scroll?: number
 }>({ setPage: () => {}, page: 'dashboard', params: {} })
 
 export const EPNav = {

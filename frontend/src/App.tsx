@@ -60,7 +60,8 @@ export default function App() {
   const handleLogin = useCallback((role: Role) => {
     const token = localStorage.getItem('xingtu_token') || ''
     setUser({ token, role })
-  }, [])
+    if (role === 'enterprise') navigate('/', {replace: true})
+  }, [navigate])
 
   const handleLogout = useCallback(() => {
     try {
