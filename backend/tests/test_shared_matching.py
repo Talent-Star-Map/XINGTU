@@ -85,11 +85,13 @@ class SharedMatchingTests(unittest.TestCase):
             self.assertNotEqual(key,cache_fingerprint(profile,job,n=5))
 
     def test_old_candidate_record_does_not_leak_old_scores(self):
-        from routers.enterprise import _candidate_dict
+        from services.candidate_pool import _project
+        from services.match_engine import request_scorer
         person,job,_,_=fixtures()
         person.real_name='Fixture';person.username='fixture';person.target_position='Python开发'
         record=SimpleNamespace(id=9,status='pending',match_score=999,skill_match=110)
-        payload=_candidate_dict(record,person,job)
+        payload=_project(record.id,job,record.status,request_scorer()(job,person),['Python','SQL'])
+        self.assertNotIn('Fixture',str(payload))
         self.assertEqual(payload['match'],match_one(job,person)['match_score'])
         self.assertLessEqual(payload['match_breakdown']['skill'],100)
         self.assertEqual(payload['score_version'],SCORE_VERSION)

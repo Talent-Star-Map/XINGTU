@@ -1,32 +1,18 @@
-"""企业端接口 — 人才星（候选人搜索）
-
-数据来源：jobs / jobseekers / match_records 三表联查
-- jobs          : 企业发布的岗位（用于岗位下拉）
-- jobseekers    : 求职者信息（候选人基本资料）
-- match_records : 人岗匹配记录（match_score 及三维度分数）
-
-字段映射约定（前端 TalentSearch.tsx 依赖）:
-    experience  -> exp
-    match_score -> match
-    avatar_text -> av   (取 real_name 首字)
-
-@owner: 阳总&洋总（人岗匹配+企业端人才星界面）；实际由张东阳开发
-"""
-
+"""企业招聘管理、候选匹配和沟通。"""
 from fastapi import APIRouter, Query, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional
 from sqlalchemy import func, text
 import bisect
 import json
 
 from auth_guard import require_enterprise, require_admin
-from services.enterprise_verification import VerificationSubmission, submit, require_approved_enterprise
+from services.enterprise_verification import VerificationSubmission, submit, require_approved_enterprise, lock_enterprise
 from database import get_session, CrawledJob, Job, Jobseeker, MatchRecord, Message
 from services.conversations import ReadWindow, history, inbox, mark_incoming, unread_count
 from services.posting_evidence import comparable_pay, recruitment_filter
 from database import get_neo4j_driver
-from sqlalchemy import func as _func
+from services import candidate_pool
 from services.deerflow_compare import run_deep_compare
 # 库里存的是 UTC，返回前统一转北京时间（time_util.fmt）
 from time_util import fmt
@@ -36,8 +22,7 @@ from services.match_engine import (
     calibrate_weights_from_feedback,
     get_active_weights,
     WEIGHTS,
-    match_one,
-    apply_pool_normalization,
+    has_skill_overlap, split_skills,
 )
 
 router = APIRouter(prefix='/api/enterprise', tags=['enterprise'])
@@ -54,14 +39,10 @@ def _err(code: str, message: str, details=None):
     return {'success': False, 'error': {'code': code, 'message': message, 'details': details or {}}}
 
 
-def _like_escape(s: str) -> str:
-    """转义 LIKE 通配符，防止 % _ 注入"""
-    return s.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-
-
-def _own_job(session, job_id: int, eid: int) -> Job:
+def _own_job(session, job_id: int, eid: int, *, lock=False) -> Job:
     """取本企业岗位：别人的岗位一律按不存在处理，避免枚举"""
-    job = session.query(Job).filter(Job.id == job_id, Job.enterprise_id == eid, Job.managed()).first()
+    query = session.query(Job).filter(Job.id == job_id, Job.enterprise_id == eid, Job.managed())
+    job = (query.with_for_update() if lock else query).first()
     if not job:
         raise HTTPException(404, f'岗位不存在: id={job_id}')
     return job
@@ -78,173 +59,33 @@ def _own_record(session, match_record_id: int, eid: int) -> MatchRecord:
     return mr
 
 
-def _candidate_dict(mr: MatchRecord, js: Jobseeker, job: Job):
-    """组装单个候选人字典，字段名按前端约定映射（五维度版）"""
-    # 技能列表：DB 中是逗号分隔字符串，转成数组便于前端渲染
-    skills = [s.strip() for s in (js.skills or '').split(',') if s.strip()]
-    # 头像文字：优先 real_name 首字，其次 username 首字
-    name = js.real_name or js.username or '匿名'
-    av = name[0] if name else '?'
-    scores = match_one(job, js) if job else None
-    return {
-        'id': mr.id,
-        'jobseeker_id': js.id,
-        'name': name,
-        'title': js.target_position or '',
-        'skills': skills,
-        'exp': js.experience or '',
-        'salary': js.expected_salary or '',
-        'education': js.education or '',           # 学历（新增，对比面板用）
-        'city': js.target_city or js.city or '',    # 意向城市（新增，对比面板用）
-        'match': scores['match_score'] if scores else None,
-        'score_version': scores['score_version'] if scores else None,
-        'recommendation_score': scores['ranking_score'] if scores else None,
-        'av': av,
-        # 五维度分数（可能为 None，前端按需展示）
-        'match_breakdown': {
-            'skill': scores['skill_match'] if scores else None,
-            'exp': scores['exp_match'] if scores else None,
-            'edu': scores['edu_match'] if scores else None,
-            'location': scores['location_match'] if scores else None,
-            'salary': scores['salary_match'] if scores else None,
-        },
-        'match_status': mr.status or 'pending',
-        'job_title': job.title if job else '',
-    }
-
-
 @router.get('/candidates')
 def list_candidates(
-    job_id: int = Query(None, description='按岗位 ID 过滤'),
-    keyword: str = Query('', description='按姓名/技能关键字过滤'),
-    page: int = Query(1, ge=1, description='页码，从 1 开始'),
-    size: int = Query(10, ge=1, le=100, description='每页条数'),
+    job_id: int | None = Query(None, ge=1),
+    keyword: str = Query('', max_length=100, description='按候选人代号、岗位或匹配技能过滤'),
+    page: int = Query(1, ge=1),
+    size: int = Query(10, ge=1, le=100),
     ent: dict = Depends(require_enterprise),
 ):
-    """
-    人才星 — 候选人列表
-    返回结构:
-        {
-          "success": true,
-          "data": {
-            "jobs": [...],          # 当前企业的岗位下拉列表（含每个岗位的候选人数）
-            "candidates": [...],    # 当前页候选人
-            "total": int, "page": int, "size": int
-          }
-        }
-    """
     eid = ent['user_id']
-    session = get_session()
-    try:
-        # ── 1. 岗位下拉：当前企业所有岗位 + 每个岗位的候选人数（批量查，避免 N+1）──
-        from sqlalchemy import func as _func
-        jobs_query = session.query(Job).filter(Job.status == 'active', Job.enterprise_id == eid)
-        own_jobs = jobs_query.all()
-        job_ids = [j.id for j in own_jobs]
-        cnt_map = {}
-        if job_ids:
-            cnt_rows = (session.query(MatchRecord.job_id, _func.count())
-                        .filter(MatchRecord.job_id.in_(job_ids))
-                        .group_by(MatchRecord.job_id).all())
-            cnt_map = {jid: c for jid, c in cnt_rows}
-        jobs_list = [{'id': j.id, 'title': j.title, 'status': j.status, 'count': cnt_map.get(j.id, 0)}
-                     for j in own_jobs]
-
-        # ── 2. 候选人查询：match_records JOIN jobseekers ──
-        q = (session.query(MatchRecord, Jobseeker, Job)
-             .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
-             .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-             .filter(Job.enterprise_id == eid, Job.managed()))
-
-        # 按 job_id 过滤（只能看自己岗位的候选人）
-        if job_id:
+    with get_session() as session:
+        if job_id is not None:
             _own_job(session, job_id, eid)
-            q = q.filter(MatchRecord.job_id == job_id)
-
-        # 关键字过滤：匹配姓名或技能
-        if keyword:
-            kw = f'%{_like_escape(keyword)}%'
-            q = q.filter(
-                (Jobseeker.real_name.like(kw)) |
-                (Jobseeker.username.like(kw)) |
-                (Jobseeker.skills.like(kw)) |
-                (Jobseeker.target_position.like(kw))
-            )
-
-        # 按匹配度降序，NULL 排在最后
-        # 注：MySQL 不支持 NULLS LAST 语法，用 `match_score IS NULL` 实现
-        #     （IS NULL 返回 0/1，0 在前 1 在后，配合 DESC 实现非空降序 + 空值垫底）
-        q = q.order_by(
-            MatchRecord.match_score.is_(None),
-            MatchRecord.match_score.desc(),
-            MatchRecord.id.desc(),
-        )
-
-        total = q.count()
-        # 分页
-        # Old stored scores have no version column. Recompute read-only before
-        # ranking/paging so old records cannot masquerade as the shared score.
-        rows = q.all()
-        candidates = [_candidate_dict(mr, js, job) for mr, js, job in rows]
-        pools = {}
-        for candidate, (_, _, job) in zip(candidates, rows):
-            if candidate['match'] is not None:
-                pools.setdefault(job.id, []).append(candidate)
-        for pool in pools.values():
-            ranks = [{'match_score': c['match'], 'ranking_score': c['recommendation_score']} for c in pool]
-            apply_pool_normalization(ranks)
-            for candidate, rank in zip(pool, ranks):
-                candidate['recommendation_score'] = rank['ranking_score']
-        candidates.sort(key=lambda c: (-(c['recommendation_score'] if c['recommendation_score'] is not None else -1), c['id']))
-        candidates = candidates[(page - 1) * size:page * size]
-
-        return {
-            'success': True,
-            'data': {
-                'jobs': jobs_list,
-                'candidates': candidates,
-                'total': total,
-                'page': page,
-                'size': size,
-            },
-            'message': 'ok',
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        # 统一错误格式，避免泄露堆栈
-        return _err('INTERNAL_ERROR', f'查询候选人失败: {e}')
-    finally:
-        session.close()
+        return {'success': True, 'data': candidate_pool.candidates(session, eid, job_id, keyword, page, size)}
 
 
 @router.post('/run-match')
 def trigger_match(ent: dict = Depends(require_enterprise)):
-    """
-    手动触发匹配引擎 — 遍历所有 active 岗位 × 所有求职者，计算五维度分数并写入 match_records。
-    用作 demo：前端点"重新匹配"按钮即调用此接口，跑完后刷新候选人列表即可看到真实分数。
-
-    返回结构:
-        {
-          "success": true,
-          "data": {
-            "total_jobs": int, "total_seekers": int, "total_matches": int,
-            "dimensions": 5,
-            "algorithm": "TF-IDF + Gaussian + IoU + Level Mapping",
-            "sample": {job_title, seeker_name, skill, exp, edu, location, salary, total}
-          }
-        }
-    """
     try:
-        # 只跑本企业的岗位，避免一个企业触发全平台重算
         result = run_match_batch(enterprise_id=ent['user_id'])
-        return {
-            'success': True,
-            'data': result,
-            'message': f"五维度匹配完成: {result['total_matches']} 条记录已更新",
-        }
-    except Exception as e:
-        return _err('MATCH_ENGINE_ERROR', f'匹配引擎执行失败: {e}')
+        public = {key: result[key] for key in ('total_jobs', 'total_matches', 'updated', 'inserted',
+                                                'unconfigured_jobs', 'dimensions')}
+        return {'success': True, 'data': public,
+                'message': f"匹配完成，共 {result['total_matches']} 条符合要求的记录"}
+    except HTTPException:
+        raise
+    except Exception:
+        return _err('MATCH_ENGINE_ERROR', '匹配未完成，请稍后重试')
 
 
 @router.get('/match-weights')
@@ -278,7 +119,7 @@ def calibrate_match_weights(admin: dict = Depends(require_admin)):
         result = calibrate_weights_from_feedback()
         return {'success': True, 'data': result, 'message': result['message']}
     except Exception as e:
-        return _err('CALIBRATE_ERROR', f'权重校准失败: {e}')
+        return _err('CALIBRATE_ERROR', '权重校准失败，请稍后重试')
 
 
 class CompareReq(BaseModel):
@@ -306,17 +147,7 @@ def compare_candidates(req: CompareReq, ent: dict = Depends(require_enterprise))
     """
     session = get_session()
     try:
-        # 查询指定的 match_records（含关联的 jobseeker 和 job）
-        rows = (session.query(MatchRecord, Jobseeker, Job)
-                .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
-                .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-                .filter(MatchRecord.id.in_(req.ids), Job.enterprise_id == ent['user_id'], Job.managed())
-                .all())
-
-        if len(rows) < 2:
-            return _err('COMPARE_NEED_MORE', '对比至少需要 2 个候选人')
-
-        candidates = [_candidate_dict(mr, js, job) for mr, js, job in rows]
+        candidates, _ = candidate_pool.compare_inputs(session, ent['user_id'], req.ids)
 
         # ── 技能交集/差异分析 ──
         skill_sets = [set(c['skills']) for c in candidates]
@@ -357,157 +188,54 @@ def compare_candidates(req: CompareReq, ent: dict = Depends(require_enterprise))
             },
             'message': 'ok',
         }
-    except Exception as e:
-        return _err('COMPARE_ERROR', f'对比失败: {e}')
+    except HTTPException:
+        raise
+    except Exception:
+        return _err('COMPARE_ERROR', '暂时无法对比，请稍后重试')
     finally:
         session.close()
 
 
 @router.post('/candidates/deep-compare')
 def deep_compare_candidates(req: CompareReq, ent: dict = Depends(require_enterprise)):
-    """
-    候选人 AI 深度对比 — 基于 DeerFlow 编排的多 Agent 协同分析
-
-    在规则引擎对比的基础上，调用 LongCat LLM 进行语义级深度分析:
-        Agent 1「技能迁移分析师」— 可迁移能力、语义相似、技能缺口
-        Agent 2「综合决策报告师」— 排名建议、优势/劣势/风险、推荐理由
-
-    返回结构:
-        {
-          "success": true,
-          "data": {
-            "ranking": [{candidate_id, candidate_name, rank, strengths, weaknesses, risks, recommendation}],
-            "overall_summary": "整体对比总结",
-            "key_insights": ["关键洞察"],
-            "skill_analysis": {...},  // Agent 1 输出
-            "agents_trace": [...]     // Agent 执行轨迹
-          }
-        }
-    """
-    session = get_session()
+    # Release the connection before any model call. Use request-local labels
+    # so that external processors do not receive persistent identifiers.
+    with get_session() as session:
+        candidates, job = candidate_pool.compare_inputs(session, ent['user_id'], req.ids)
+    labels = {i: row for i, row in enumerate(candidates, 1)}
+    payload = [{'id': i, 'name': f'候选人{i}', 'skills': c['skills'], 'match': c['match'],
+                'match_breakdown': c['match_breakdown']} for i, c in labels.items()]
     try:
-        # 复用规则引擎的候选人数据（含五维度分数）
-        rows = (session.query(MatchRecord, Jobseeker, Job)
-                .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
-                .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-                .filter(MatchRecord.id.in_(req.ids), Job.enterprise_id == ent['user_id'], Job.managed())
-                .all())
-
-        if len(rows) < 2:
-            return _err('COMPARE_NEED_MORE', '对比至少需要 2 个候选人')
-
-        candidates = [_candidate_dict(mr, js, job) for mr, js, job in rows]
-
-        # 构造岗位信息（取第一个候选人的关联岗位）
-        first_job = rows[0][2]
-        job_info = {
-            'title': first_job.title if first_job else '未知岗位',
-            'skills_required': [s.strip() for s in (first_job.skills_required or '').split(',') if s.strip()] if first_job else [],
-            'experience': first_job.experience if first_job else '',
-            'education': first_job.education if first_job else '',
-        }
-
-        # 调用 DeerFlow 编排器
-        result = run_deep_compare(candidates, job_info)
-
-        if result['success']:
-            return {'success': True, 'data': result['data'], 'message': 'AI 深度分析完成'}
-        else:
-            return _err('DEEP_COMPARE_FAILED', result.get('error', 'AI 分析失败'), result.get('agents_trace'))
-    except Exception as e:
-        return _err('DEEP_COMPARE_ERROR', f'深度对比失败: {e}')
-    finally:
-        session.close()
+        result = run_deep_compare(payload, job)
+        if not result.get('success'):
+            return _err('DEEP_COMPARE_FAILED', 'AI 暂时不可用，仍可查看岗位维度对比')
+        data = result['data']
+        ranked = data['ranking']
+        if len(ranked) != len(labels) or {int(r['candidate_id']) for r in ranked} != labels.keys():
+            raise ValueError('Incomplete ranking')
+        for item in ranked:
+            index = int(item['candidate_id'])
+            item.update(candidate_id=labels[index]['id'], candidate_name=f"候选人{index}（{labels[index]['name']}）")
+        return {'success': True, 'data': data, 'message': 'AI 深度分析完成'}
+    except Exception:
+        return _err('DEEP_COMPARE_ERROR', 'AI 结果不完整，仍可查看岗位维度对比')
 
 
 @router.get('/dashboard')
 def dashboard(ent: dict = Depends(require_enterprise)):
-    """
-    企业仪表盘汇总数据 — 全部来自 jobs / match_records 真实表数据
-    返回结构:
-        {
-          "success": true,
-          "data": {
-            "metrics": {
-              "active_jobs": int,        # 在招岗位数
-              "total_candidates": int,   # 匹配候选人总数（去重）
-              "high_match": int,         # 高匹配度候选人数（>=85）
-              "pending_count": int       # 待处理匹配记录数
-            },
-            "recent_jobs": [             # 近期岗位（最近 5 条），含候选人数
-              {id, title, status, candidates, created_at}
-            ],
-            "match_distribution": {       # 匹配度分布
-              "high": int, "mid": int, "low": int
-            }
-          }
-        }
-    """
     eid = ent['user_id']
-    session = get_session()
-    try:
-        # 所有统计都限定在本企业岗位内，避免把别家企业的候选人数算进来
-        own_job_ids = [j.id for j in session.query(Job.id).filter(Job.enterprise_id == eid, Job.managed()).all()]
-        own_job_ids = own_job_ids or [-1]
-        # ── 指标卡数据 ──
-        active_jobs = session.query(Job).filter(Job.status == 'active', Job.enterprise_id == eid).count()
-        # 匹配候选人总数（去重 jobseeker_id）
-        total_candidates = (session.query(MatchRecord.jobseeker_id)
-                            .filter(MatchRecord.job_id.in_(own_job_ids))
-                            .distinct().count())
-        # Compute current shared scores read-only, including pre-upgrade records.
-        score_rows = (session.query(Job, Jobseeker)
-                      .join(MatchRecord, MatchRecord.job_id == Job.id)
-                      .join(Jobseeker, Jobseeker.id == MatchRecord.jobseeker_id)
-                      .filter(Job.enterprise_id == eid, Job.managed()).all())
-        fit_scores = [match_one(job, seeker)['match_score'] for job, seeker in score_rows]
-        high_match = sum(score >= 85 for score in fit_scores)
-        # 待处理沟通：独立候选人数（去重 jobseeker_id）
-        # 注：同一求职者匹配多个岗位会产生多条 pending 记录，但对 HR 而言"待联系的人"才是有意义的指标
-        pending_count = (session.query(MatchRecord.jobseeker_id)
-                         .filter(MatchRecord.status == 'pending', MatchRecord.job_id.in_(own_job_ids))
-                         .distinct().count())
-
-        # ── 近期岗位（按创建时间倒序，前 5 条，批量查候选人数）──
-        recent_jobs_rows = (session.query(Job)
-                            .filter(Job.enterprise_id == eid, Job.managed())
-                            .order_by(Job.created_at.desc())
-                            .limit(5).all())
-        rj_ids = [j.id for j in recent_jobs_rows]
-        rj_cnt_map = {}
-        if rj_ids:
-            rj_cnt_rows = (session.query(MatchRecord.job_id, _func.count())
-                           .filter(MatchRecord.job_id.in_(rj_ids))
-                           .group_by(MatchRecord.job_id).all())
-            rj_cnt_map = {jid: c for jid, c in rj_cnt_rows}
-        recent_jobs = [{
-            'id': j.id, 'title': j.title, 'status': j.status,
-            'candidates': rj_cnt_map.get(j.id, 0),
-            'created_at': j.created_at.strftime('%Y-%m-%d') if j.created_at else '',
-        } for j in recent_jobs_rows]
-
-        # ── 匹配度分布（high 已在上面算过 high_match，复用）──
-        mid = sum(60 <= score < 85 for score in fit_scores)
-        low = sum(score < 60 for score in fit_scores)
-
-        return {
-            'success': True,
-            'data': {
-                'metrics': {
-                    'active_jobs': active_jobs,
-                    'total_candidates': total_candidates,
-                    'high_match': high_match,
-                    'pending_count': pending_count,
-                },
-                'recent_jobs': recent_jobs,
-                'match_distribution': {'high': high_match, 'mid': mid, 'low': low},
-            },
-            'message': 'ok',
-        }
-    except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询仪表盘失败: {e}')
-    finally:
-        session.close()
+    with get_session() as session:
+        metrics, distribution, counts, verified = candidate_pool.summary(session, eid)
+        recent = (session.query(Job.id, Job.title, Job.status, Job.created_at)
+                  .filter(Job.enterprise_id == eid, Job.managed())
+                  .order_by(Job.created_at.desc(), Job.id.desc()).limit(5).all())
+        return {'success': True, 'data': {
+            'metrics': metrics, 'verification_required': not verified,
+            'recent_jobs': [{'id': j.id, 'title': j.title, 'status': j.status,
+                             'candidates': counts[j.id], 'created_at': fmt(j.created_at, '%Y-%m-%d')}
+                            for j in recent],
+            'match_distribution': distribution,
+        }}
 
 
 @router.get('/jobs')
@@ -531,14 +259,12 @@ def list_enterprise_jobs(
     session = get_session()
     try:
         q = session.query(Job).filter(Job.enterprise_id == ent['user_id'], Job.managed())
+        stats = dict(q.with_entities(Job.status, func.count()).group_by(Job.status).all())
         if status:
             q = q.filter(Job.status == status)
-
-        total = q.count()
+        total = stats.get(status, 0) if status else sum(stats.values())
         rows = q.order_by(Job.created_at.desc(), Job.id.desc()).offset((page - 1) * size).limit(size).all()
-        counts = dict(session.query(MatchRecord.job_id, _func.count())
-                      .filter(MatchRecord.job_id.in_([j.id for j in rows]))
-                      .group_by(MatchRecord.job_id).all()) if rows else {}
+        counts = candidate_pool.counts_for_jobs(session, ent['user_id'], rows)
         jobs = []
         for j in rows:
             cnt = counts.get(j.id, 0)
@@ -551,16 +277,16 @@ def list_enterprise_jobs(
                 'skills_required': j.skills_required or '',
                 'status': j.status or 'active',
                 'candidates': cnt,
-                'created_at': j.created_at.strftime('%Y-%m-%d') if j.created_at else '',
+                'created_at': fmt(j.created_at, '%Y-%m-%d'),
             })
 
         return {
             'success': True,
-            'data': {'jobs': jobs, 'total': total, 'page': page, 'size': size},
+            'data': {'jobs': jobs, 'stats': stats, 'total': total, 'page': page, 'size': size},
             'message': 'ok',
         }
     except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询岗位列表失败: {e}')
+        return _err('INTERNAL_ERROR', '岗位列表暂时无法加载，请重试')
     finally:
         session.close()
 
@@ -574,13 +300,29 @@ class JobCreateReq(BaseModel):
     title: str = Field(..., min_length=1, max_length=200, description='岗位名称')
     description: str = Field('', max_length=2000, description='岗位描述')
     location: str = Field('', max_length=100, description='工作城市')
-    salary_min: Optional[int] = Field(None, ge=0, description='薪资下限(K)')
-    salary_max: Optional[int] = Field(None, ge=0, description='薪资上限(K)')
+    salary_min: Optional[int] = Field(None, gt=0, le=2147483647, description='薪资下限(K)')
+    salary_max: Optional[int] = Field(None, gt=0, le=2147483647, description='薪资上限(K)')
     salary_range: str = Field('', max_length=50, description='展示用薪资字符串，如 30K-50K')
     education: str = Field('', max_length=50, description='学历要求')
     experience: str = Field('', max_length=100, description='经验要求，如 3-5年')
     skills_required: str = Field('', max_length=500, description='要求技能，逗号分隔')
     status: str = Field('active', description='状态: active/draft/closed')
+
+    @model_validator(mode='after')
+    def normalize_fields(self):
+        self.title = self.title.strip()
+        if not self.title:
+            raise ValueError('请填写岗位名称')
+        self.skills_required = ','.join(dict.fromkeys(split_skills(self.skills_required)))
+        if self.salary_min is not None and self.salary_max is not None:
+            if self.salary_max < self.salary_min:
+                raise ValueError('薪资上限不能低于下限')
+            self.salary_range = f'{self.salary_min}K-{self.salary_max}K'
+        elif self.salary_min is not None:
+            self.salary_range = f'{self.salary_min}K 以上'
+        elif self.salary_max is not None:
+            self.salary_range = f'{self.salary_max}K 以下'
+        return self
 
 
 class JobStatusReq(BaseModel):
@@ -605,8 +347,8 @@ def _job_to_dict(j: Job, candidates: Optional[int] = None) -> dict:
         'skills_required': j.skills_required or '',
         'status': j.status or 'active',
         'candidates': cnt,
-        'created_at': j.created_at.strftime('%Y-%m-%d') if j.created_at else '',
-        'updated_at': j.updated_at.strftime('%Y-%m-%d %H:%M') if j.updated_at else '',
+        'created_at': fmt(j.created_at, '%Y-%m-%d'),
+        'updated_at': fmt(j.updated_at),
     }
 
 
@@ -622,6 +364,7 @@ def create_job(req: JobCreateReq, ent: dict = Depends(require_enterprise)):
 
     session = get_session()
     try:
+        lock_enterprise(session, ent['user_id'])
         job = Job(
             enterprise_id=ent['user_id'],
             title=req.title,
@@ -641,11 +384,13 @@ def create_job(req: JobCreateReq, ent: dict = Depends(require_enterprise)):
         return {
             'success': True,
             'data': _job_to_dict(job, candidates=0),
-            'message': f'岗位「{job.title}」发布成功',
+            'message': '岗位已发布' if job.status == 'active' else '岗位已保存',
         }
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception:
         session.rollback()
-        return _err('CREATE_JOB_ERROR', f'创建岗位失败: {e}')
+        return _err('CREATE_JOB_ERROR', '未能创建岗位，请稍后重试')
     finally:
         session.close()
 
@@ -659,7 +404,7 @@ def get_job(job_id: int, ent: dict = Depends(require_enterprise)):
     session = get_session()
     try:
         job = _own_job(session, job_id, ent['user_id'])
-        cnt = session.query(MatchRecord).filter(MatchRecord.job_id == job_id).count()
+        cnt = candidate_pool.counts_for_jobs(session, ent['user_id'], [job]).get(job_id, 0)
         return {
             'success': True,
             'data': _job_to_dict(job, candidates=cnt),
@@ -668,7 +413,7 @@ def get_job(job_id: int, ent: dict = Depends(require_enterprise)):
     except HTTPException:
         raise
     except Exception as e:
-        return _err('INTERNAL_ERROR', f'查询岗位详情失败: {e}')
+        return _err('INTERNAL_ERROR', '查询岗位详情失败，请稍后重试')
     finally:
         session.close()
 
@@ -699,7 +444,7 @@ def update_job(job_id: int, req: JobCreateReq, ent: dict = Depends(require_enter
 
         session.commit()
         session.refresh(job)
-        cnt = session.query(MatchRecord).filter(MatchRecord.job_id == job_id).count()
+        cnt = candidate_pool.counts_for_jobs(session, ent['user_id'], [job]).get(job_id, 0)
         return {
             'success': True,
             'data': _job_to_dict(job, candidates=cnt),
@@ -709,7 +454,7 @@ def update_job(job_id: int, req: JobCreateReq, ent: dict = Depends(require_enter
         raise
     except Exception as e:
         session.rollback()
-        return _err('UPDATE_JOB_ERROR', f'更新岗位失败: {e}')
+        return _err('UPDATE_JOB_ERROR', '更新岗位失败，请稍后重试')
     finally:
         session.close()
 
@@ -730,7 +475,7 @@ def update_job_status(job_id: int, req: JobStatusReq, ent: dict = Depends(requir
         job.status = req.status
         session.commit()
         session.refresh(job)
-        cnt = session.query(MatchRecord).filter(MatchRecord.job_id == job_id).count()
+        cnt = candidate_pool.counts_for_jobs(session, ent['user_id'], [job]).get(job_id, 0)
         return {
             'success': True,
             'data': _job_to_dict(job, candidates=cnt),
@@ -740,24 +485,21 @@ def update_job_status(job_id: int, req: JobStatusReq, ent: dict = Depends(requir
         raise
     except Exception as e:
         session.rollback()
-        return _err('UPDATE_STATUS_ERROR', f'更新状态失败: {e}')
+        return _err('UPDATE_STATUS_ERROR', '更新状态失败，请稍后重试')
     finally:
         session.close()
 
 
 @router.delete('/jobs/{job_id}')
 def delete_job(job_id: int, ent: dict = Depends(require_enterprise)):
-    """
-    删除岗位 — 同时清理关联的匹配记录
-    供"删除"按钮调用
-    """
+    """仅删除无关联的草稿或已关闭岗位。"""
     session = get_session()
     try:
-        job = _own_job(session, job_id, ent['user_id'])
-
+        job = _own_job(session, job_id, ent['user_id'], lock=True)
         title = job.title
-        # 先删除关联的匹配记录（外键约束）
-        session.query(MatchRecord).filter(MatchRecord.job_id == job_id).delete()
+        issue = candidate_pool.removal_block(session, job)
+        if issue:
+            return _err('JOB_IN_USE', issue)
         session.delete(job)
         session.commit()
         return {
@@ -769,7 +511,7 @@ def delete_job(job_id: int, ent: dict = Depends(require_enterprise)):
         raise
     except Exception as e:
         session.rollback()
-        return _err('DELETE_JOB_ERROR', f'删除岗位失败: {e}')
+        return _err('DELETE_JOB_ERROR', '删除岗位失败，请稍后重试')
     finally:
         session.close()
 
@@ -812,6 +554,9 @@ def get_messages(match_record_id: int, ent: dict = Depends(require_enterprise),
         _own_record(session, match_record_id, ent['user_id'])
 
         data = history(session, match_record_id, page, size, latest=latest, before=before, after=after)
+        for message in data['messages']:
+            if message['sender_type'] == 'jobseeker':
+                message.pop('sender_id', None)
         return {'success': True, 'data': data, 'message': 'ok'}
     except HTTPException:
         raise
@@ -833,6 +578,14 @@ def send_message(req: SendMessageReq, ent: dict = Depends(require_enterprise)):
         mr = _own_record(session, req.match_record_id, ent['user_id'])
 
         require_approved_enterprise(session, ent['user_id'])
+        if mr.status != 'communicating':
+            target = (session.query(Job.status, Job.skills_required, Jobseeker.skills)
+                      .select_from(Job).join(Jobseeker, Jobseeker.id == mr.jobseeker_id)
+                      .filter(Job.id == mr.job_id, Job.enterprise_id == ent['user_id'])
+                      .with_for_update().first())
+            if (not target or target.status != 'active' or mr.status == 'rejected'
+                    or not has_skill_overlap(target.skills_required, target.skills)):
+                raise HTTPException(409, '当前岗位或匹配条件已变化，请刷新候选人列表')
         if not req.content.strip():
             raise HTTPException(422, '请先输入消息')
         msg = Message(
@@ -845,7 +598,7 @@ def send_message(req: SendMessageReq, ent: dict = Depends(require_enterprise)):
         session.add(msg)
 
         # 首次沟通时更新匹配状态
-        if mr.status == 'pending':
+        if mr.status != 'communicating':
             mr.status = 'communicating'
             mr.updated_at = func.now()
 
@@ -964,12 +717,7 @@ def market_graph(ent: dict = Depends(require_enterprise)):
         own_jobs = (session.query(Job)
                     .filter(Job.enterprise_id == eid, Job.status == 'active')
                     .order_by(Job.id).all())
-        own_ids = [j.id for j in own_jobs]
-        cnt_rows = ([] if not own_ids else
-                    session.query(MatchRecord.job_id, _func.count())
-                    .filter(MatchRecord.job_id.in_(own_ids))
-                    .group_by(MatchRecord.job_id).all())
-        cand_map = {jid: c for jid, c in cnt_rows}
+        cand_map = candidate_pool.counts_for_jobs(session, eid, own_jobs)
         market_rows = (session.query(CrawledJob.skill_tags, CrawledJob.salary_min, CrawledJob.salary_max)
                        .filter(recruitment_filter()).all())
         change_rows = session.execute(text(

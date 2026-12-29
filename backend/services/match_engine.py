@@ -9,7 +9,11 @@ import re
 import math
 import statistics
 from typing import List, Optional, Tuple, Dict
-from collections import Counter
+from collections import Counter, defaultdict
+from fastapi import HTTPException
+from sqlalchemy.orm import load_only
+from services.enterprise_verification import approved, require_approved_enterprise
+from services.skill_synonyms import normalize_preprocess, normalize_skill
 
 from database import get_session, Job, Jobseeker, MatchRecord
 
@@ -574,30 +578,15 @@ def calc_total_score(skill: int, exp: int, edu: int, location: int, salary: int)
     return dimensions({'skill':skill,'experience':exp,'education':edu,'location':location,'salary':salary})[1]
 
 
+def skill_keys(raw, *, aliases=False):
+    # Expand one side only: different skills may share an ambiguous abbreviation.
+    if aliases:
+        return frozenset(alias for skill in split_skills(raw) for alias in normalize_skill(skill) if alias)
+    return frozenset(filter(None, map(normalize_preprocess, split_skills(raw))))
+
+
 def has_skill_overlap(job_skills_str: str, seeker_skills_str: str) -> bool:
-    """
-    判断岗位要求技能与求职者技能是否有交集（含同义词）。
-    用作匹配引擎的门槛：无任何技能交集的岗位-求职者对不创建匹配记录。
-    """
-    from services.skill_synonyms import is_synonym
-
-    # parse_skills 返回 list，需转 set 才能用 & 求交集
-    job_set = set(parse_skills(job_skills_str))
-    seek_set = set(parse_skills(seeker_skills_str))
-    if not job_set:
-        return True  # 无门槛岗位允许所有人匹配
-
-    # 先检查直接交集
-    if job_set & seek_set:
-        return True
-
-    # 再检查同义词交集
-    for j in job_set:
-        for s in seek_set:
-            if is_synonym(j, s):
-                return True
-
-    return False
+    return not skill_keys(job_skills_str, aliases=True).isdisjoint(skill_keys(seeker_skills_str))
 
 
 def calc_adjustments(
@@ -843,149 +832,131 @@ def match_one(job: Job, seeker: Jobseeker, idf_weights: Optional[Dict[str, float
 
 # ─── 批量计算：写入 match_records 表 ──────────────────────────────────
 
+JOB_FIELDS = (Job.title, Job.skills_required, Job.salary_range, Job.salary_min, Job.salary_max,
+              Job.location, Job.experience, Job.education)
+PROFILE_FIELDS = (Jobseeker.skills, Jobseeker.experience, Jobseeker.education, Jobseeker.city,
+                  Jobseeker.target_city, Jobseeker.expected_salary)
+SCORE_FIELDS = ('match_score', 'skill_match', 'exp_match', 'edu_match', 'location_match', 'salary_match')
+
+
+def _values(row, columns):
+    return tuple(getattr(row, col.key) for col in columns)
+
+
+def request_scorer():
+    """Reuse identical inputs inside this operation only. Never cache personal data across requests."""
+    cache = {}
+
+    def compute(job, seeker):
+        key = (_values(job, JOB_FIELDS), _values(seeker, PROFILE_FIELDS))
+        if key not in cache:
+            if len(cache) >= 512:
+                cache.pop(next(iter(cache)))
+            cache[key] = match_one(job, seeker)
+        return cache[key].copy()
+
+    return compute
+
+
 def run_match_batch(job_id: Optional[int] = None, apply_pool_norm: bool = True,
                     enterprise_id: Optional[int] = None) -> dict:
-    """
-    批量执行匹配（三阶段流水线），将分数 upsert 到 match_records 表。
-
-    阶段① 全量计算: 遍历 岗位×求职者，五维度评分 + 严格化调整项
-              （技能门槛过滤在本阶段：无交集的配对直接跳过）
-    阶段② 池内归一化: 同岗位候选人池内 z-score/tanh 微调（增强池内区分度）
-    阶段③ 落库: upsert match_records — pending 记录先清后写，
-              accepted/rejected 记录保留状态、仅刷新分数
-
-    参数:
-        job_id: 指定则只算该岗位；None 算所有 active 岗位
-        apply_pool_norm: 是否执行阶段②（默认开启）
-        enterprise_id: 只算该企业的岗位（企业端手动触发时必传，避免跨租户重算）
-
-    返回: {total_jobs, total_seekers, total_matches, updated, skipped,
-           cleaned, pools_normalized, pool_stats, sample, dimensions, algorithm}
-    """
-    session = get_session()
-    try:
-        # 拉取岗位（仅 active）
-        job_q = session.query(Job).filter(Job.status == 'active')
-        if job_id:
-            job_q = job_q.filter(Job.id == job_id)
+    """Score eligible pairs from a snapshot, then merge without replacing a conversation id."""
+    with get_session() as session:
+        if enterprise_id is not None and not approved(session, enterprise_id):
+            raise HTTPException(403, '请先在企业资料中完成企业核验')
+        query = (session.query(Job).options(load_only(Job.enterprise_id, *JOB_FIELDS))
+                 .filter(Job.status == 'active'))
+        if job_id is not None:
+            query = query.filter(Job.id == job_id)
         if enterprise_id is not None:
-            job_q = job_q.filter(Job.enterprise_id == enterprise_id)
-        jobs = job_q.all()
+            query = query.filter(Job.enterprise_id == enterprise_id)
+        jobs = query.order_by(Job.id).all()
+        if enterprise_id is None:
+            allowed = {eid for eid in {j.enterprise_id for j in jobs} if approved(session, eid)}
+            jobs = [j for j in jobs if j.enterprise_id in allowed]
+        requirements = {job.id: skill_keys(job.skills_required, aliases=True) for job in jobs}
+        usable = [job for job in jobs if requirements[job.id]]
+        seekers = (session.query(Jobseeker).options(load_only(*PROFILE_FIELDS))
+                   .filter(Jobseeker.skills.isnot(None), Jobseeker.skills != '').all()) if usable else []
 
-        # 预计算 IDF 权重（TF-IDF 算法核心步骤：稀有技能价值更高）
-        idf_weights = None  # Pair scores must not depend on the other jobs in this batch.
+    by_skill = defaultdict(set)
+    people = {}
+    for person in seekers:
+        people[person.id] = person
+        for skill in skill_keys(person.skills):
+            by_skill[skill].add(person.id)
+    score = request_scorer()
+    pools = []
+    pairs = {}
+    for job in usable:
+        ids = set().union(*(by_skill.get(skill, ()) for skill in requirements[job.id]))
+        rankings = []
+        for pid in sorted(ids):
+            fit = score(job, people[pid])
+            pairs[(job.id, pid)] = {field: fit[field] for field in SCORE_FIELDS}
+            if apply_pool_norm:
+                rankings.append({'match_score': fit['match_score'], 'ranking_score': fit['ranking_score']})
+        if rankings and (info := apply_pool_normalization(rankings)):
+            pools.append(info)
 
-        # 拉取所有求职者
-        seekers = session.query(Jobseeker).all()
+    inserted = changed = 0
+    if usable:
+        # Serialize just the merge. Recheck approval and job inputs after CPU work.
+        with get_session() as session:
+            for eid in sorted({job.enterprise_id for job in usable}):
+                require_approved_enterprise(session, eid)
+            ids = [job.id for job in usable]
+            current = (session.query(Job).options(load_only(Job.enterprise_id, *JOB_FIELDS))
+                       .filter(Job.id.in_(ids), Job.status == 'active').order_by(Job.id)
+                       .with_for_update().all())
+            def snapshot(rows):
+                return [(j.id, j.enterprise_id, _values(j, JOB_FIELDS)) for j in rows]
+            if snapshot(current) != snapshot(usable):
+                raise HTTPException(409, '岗位已更新，请按最新要求重新匹配')
+            # Prevent an account removed during scoring from leaving a new
+            # orphan. Only the short write phase needs shared profile locks.
+            matched = sorted({pid for _, pid in pairs})
+            if matched:
+                profiles = (session.query(Jobseeker.id, *PROFILE_FIELDS)
+                            .filter(Jobseeker.id.in_(matched)).order_by(Jobseeker.id)
+                            .with_for_update(read=True).all())
+                if len(profiles) != len(matched) or any(
+                        row[1:] != _values(people[row.id], PROFILE_FIELDS) for row in profiles):
+                    raise HTTPException(409, '人才资料有更新，请重新匹配')
+            stored = (session.query(MatchRecord).filter(MatchRecord.job_id.in_(ids))
+                      .order_by(MatchRecord.id).with_for_update().all())
+            # A changed profile can become eligible again. Keep its record and
+            # messages, but exclude non-overlapping skills on every read.
+            existing = {(r.job_id, r.jobseeker_id): r for r in stored}
+            pending = []
+            for (jid, pid), values in pairs.items():
+                record = existing.get((jid, pid))
+                if record is None:
+                    pending.append(dict(job_id=jid, jobseeker_id=pid, status='pending', **values))
+                elif any(getattr(record, field) != value for field, value in values.items()):
+                    for field, value in values.items():
+                        setattr(record, field, value)
+                    changed += 1
+            for start in range(0, len(pending), 500):
+                session.execute(MatchRecord.__table__.insert(), pending[start:start + 500])
+            inserted = len(pending)
+            session.commit()
 
-        # 清理旧的 pending 记录（保留已处理的 accepted/rejected）
-        del_q = session.query(MatchRecord).filter(MatchRecord.status == 'pending')
-        if job_id:
-            del_q = del_q.filter(MatchRecord.job_id == job_id)
-        elif enterprise_id is not None:
-            # 只清本企业岗位下的 pending，别动别家的记录
-            del_q = del_q.filter(MatchRecord.job_id.in_([j.id for j in jobs] or [-1]))
-        deleted_count = del_q.delete(synchronize_session=False)
-
-        # ── 阶段① 全量计算：按岗位分池 ──
-        pool_by_job: Dict[int, list] = {}   # job.id -> [(job, seeker, scores), ...]
-        skipped = 0
-        for job in jobs:
-            for seeker in seekers:
-                # 门槛检查：技能无交集（含同义词）则跳过，不产生匹配记录
-                if not has_skill_overlap(job.skills_required, seeker.skills):
-                    skipped += 1
-                    continue
-                scores = match_one(job, seeker, idf_weights)
-                pool_by_job.setdefault(job.id, []).append((job, seeker, scores))
-
-        # ── 阶段② 池内归一化（同岗位池内相对排位微调）──
-        pools_normalized = 0
-        pool_stats = []
-        if apply_pool_norm:
-            for pool in pool_by_job.values():
-                info = apply_pool_normalization([scores for _, _, scores in pool])
-                if info:
-                    pools_normalized += 1
-                    pool_stats.append(info)
-
-        # ── 阶段③ upsert 落库 ──
-        updated = 0
-        sample = None
-        for pool in pool_by_job.values():
-            for job, seeker, scores in pool:
-                # upsert: 已有记录则只更新分数（保留原 status），否则新增
-                mr = session.query(MatchRecord).filter(
-                    MatchRecord.job_id == job.id,
-                    MatchRecord.jobseeker_id == seeker.id,
-                ).first()
-
-                if mr:
-                    mr.match_score = scores['match_score']
-                    mr.skill_match = scores['skill_match']
-                    mr.exp_match = scores['exp_match']
-                    mr.salary_match = scores['salary_match']
-                    mr.edu_match = scores['edu_match']
-                    mr.location_match = scores['location_match']
-                else:
-                    mr = MatchRecord(
-                        job_id=job.id,
-                        jobseeker_id=seeker.id,
-                        match_score=scores['match_score'],
-                        skill_match=scores['skill_match'],
-                        exp_match=scores['exp_match'],
-                        salary_match=scores['salary_match'],
-                        edu_match=scores['edu_match'],
-                        location_match=scores['location_match'],
-                        status='pending',
-                    )
-                    session.add(mr)
-                updated += 1
-
-                if sample is None:
-                    sample = {
-                        'job_title': job.title,
-                        'seeker_name': seeker.real_name or seeker.username,
-                        'skill': scores['skill_match'],
-                        'exp': scores['exp_match'],
-                        'edu': scores['edu_match'],
-                        'location': scores['location_match'],
-                        'salary': scores['salary_match'],
-                        'total': scores['match_score'],
-                        'base_score': scores.get('base_score'),
-                        'adjustment_total': scores.get('adjustment_total'),
-                        'adjustments': scores.get('adjustments'),
-                        'pool_z': scores.get('pool_z'),
-                        'pool_adjust': scores.get('pool_adjust'),
-                    }
-
-        session.commit()
-        return {
-            'total_jobs': len(jobs),
-            'total_seekers': len(seekers),
-            'total_matches': updated,
-            'updated': updated,
-            'skipped': skipped,
-            'cleaned': deleted_count,
-            'pools_normalized': pools_normalized,          # 实际做了归一化的岗位池数
-            'pool_stats': pool_stats[:5],                   # 池统计样例（最多展示5个）
-            'sample': sample,
-            'dimensions': 5,  # 标记当前使用五维度算法
-            'weights': dict(WEIGHTS),
-            'ranking_weights': dict(_active_weights),
-            'algorithm': 'shared person-job fit v3; enterprise ranking separate',
-        }
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
+    return {
+        'total_jobs': len(jobs), 'unconfigured_jobs': len(jobs) - len(usable),
+        'total_seekers': len(seekers), 'total_matches': len(pairs),
+        'inserted': inserted, 'updated': changed + inserted,
+        'skipped': len(jobs) * len(seekers) - len(pairs), 'cleaned': 0,
+        'pools_normalized': len(pools), 'pool_stats': pools[:5], 'sample': None,
+        'dimensions': 5, 'weights': dict(WEIGHTS), 'ranking_weights': dict(_active_weights),
+        'algorithm': 'shared person-job fit v3; enterprise ranking separate',
+    }
 
 
 # ─── CLI: python -m services.match_engine ────────────────────────────
 
 if __name__ == '__main__':
-    print('开始五维度批量匹配（v3：TF-IDF + 严格化调整 + 池内归一化）...')
+    print('开始批量匹配已核验企业的在招岗位...')
     result = run_match_batch()
     print(f"\n===== 匹配完成（{result.get('algorithm', 'unknown')}）=====")
     print(f"  岗位数:     {result['total_jobs']}")
@@ -993,8 +964,3 @@ if __name__ == '__main__':
     print(f"  匹配记录数: {result['total_matches']}")
     print(f"  被门槛过滤: {result['skipped']}")
     print(f"  池内归一化: {result.get('pools_normalized', 0)} 个岗位池")
-    if result['sample']:
-        s = result['sample']
-        print(f"\n  样本: {s['job_title']} ↔ {s['seeker_name']}")
-        print(f"        技能 {s['skill']} | 经验 {s['exp']} | 学历 {s['edu']} | 地域 {s['location']} | 薪资 {s['salary']} → 总分 {s['total']}")
-    print(f"\n  权重: 技能{result['weights']['skill']} 经验{result['weights']['exp']} 学历{result['weights']['edu']} 地域{result['weights']['location']} 薪资{result['weights']['salary']}")

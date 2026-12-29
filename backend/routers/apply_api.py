@@ -155,7 +155,7 @@ def apply_job(job_id: int, req: ApplyReq, me: dict = Depends(require_jobseeker))
 
         if req.recipient_id and req.recipient_id != ent.id:
             return _err('CHANNEL_CHANGED', '接收企业已变化，请重新确认')
-        seeker = session.query(Jobseeker).filter(Jobseeker.id == seeker_id).first()
+        seeker = session.query(Jobseeker.id).filter(Jobseeker.id == seeker_id).with_for_update(read=True).first()
         if not seeker:
             return _err('SEEKER_NOT_FOUND', '求职者账号不存在')
 

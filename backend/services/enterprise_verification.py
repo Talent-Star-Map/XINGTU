@@ -53,6 +53,15 @@ def verification_data(record, *, reviewer=False):
     return data
 
 
+def approved(session, enterprise_id):
+    """Read-only scope follows both the account and its verified company name."""
+    names = (session.query(Enterprise.company_name, EnterpriseVerification.company_name)
+             .join(EnterpriseVerification, EnterpriseVerification.enterprise_id == Enterprise.id)
+             .filter(Enterprise.id == enterprise_id, EnterpriseVerification.status == 'approved').first())
+    # MySQL's default collation can ignore case changes. Match current_verification exactly.
+    return bool(names and names[0] == names[1])
+
+
 def lock_enterprise(session, enterprise_id):
     enterprise = session.query(Enterprise).filter_by(id=enterprise_id).with_for_update().first()
     if enterprise is None:
@@ -64,7 +73,7 @@ def require_approved_enterprise(session, enterprise_id):
     enterprise = lock_enterprise(session, enterprise_id)
     record = current_verification(session, enterprise, lock=True)
     if record is None or record.status != 'approved':
-        raise HTTPException(403, '企业尚未通过平台人工核验，暂时无法站内沟通')
+        raise HTTPException(403, '企业通过平台人工核验后，才能匹配人才和发起沟通')
     return enterprise
 
 

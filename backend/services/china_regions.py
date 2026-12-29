@@ -29,6 +29,18 @@ GROUPS = {
 LOOKUP = {city: province for province, cities in GROUPS.items() for city in cities.split()}
 
 
+# Index the finite catalogue, not user-entered addresses.
+_BY_INITIAL = {}
+for _city in LOOKUP:
+    _BY_INITIAL.setdefault(_city[0], []).append(_city)
+
+
+def cities_in(value):
+    place = str(value)
+    return {city.removesuffix('市') for letter in set(place)
+            for city in _BY_INITIAL.get(letter, ()) if city in place}
+
+
 def province_for_city(value):
     city = str(value or '').strip().removesuffix('市')
     return LOOKUP.get(city)

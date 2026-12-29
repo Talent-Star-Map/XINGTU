@@ -5,6 +5,7 @@ from sqlalchemy.orm import load_only
 
 from database import Enterprise, Job, Jobseeker, MatchRecord, Message
 from services.match_engine import match_one
+from services.candidate_pool import candidate_name
 from time_util import fmt
 
 
@@ -50,7 +51,7 @@ def inbox(session, role, owner, page, size):
          .outerjoin(Message, Message.id == activity.c.latest)
          .options(load_only(Job.status, Job.title, Job.salary_min, Job.salary_max, Job.salary_range,
                             Job.experience, Job.education, Job.location, Job.skills_required),
-                  load_only(Jobseeker.real_name, Jobseeker.username, Jobseeker.skills, Jobseeker.education,
+                  load_only(Jobseeker.skills, Jobseeker.education,
                             Jobseeker.experience, Jobseeker.expected_salary, Jobseeker.city, Jobseeker.target_city))
          .filter(MatchRecord.id.in_(ids))
          .order_by(at.desc(), MatchRecord.id.desc())
@@ -63,7 +64,7 @@ def inbox(session, role, owner, page, size):
             'last_message': preview or '', 'last_time': fmt(timestamp), 'unread_count': int(unread or 0),
         }
         if role == 'enterprise':
-            name = seeker.real_name or seeker.username or '匿名'
+            name = candidate_name(record)
             item.update(candidate_name=name, candidate_av=name[0], status=status)
         else:
             item.update(company=company or '', company_av=(company or '企')[0])

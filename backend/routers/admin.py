@@ -23,6 +23,9 @@ from database import (
     get_session, verify_token,
     Jobseeker, Enterprise, Admin, Job, MatchRecord, SkillResource, LlmConfig,
 )
+from sqlalchemy import inspect, text
+from database import EnterpriseVerification, Resume
+from services.candidate_pool import removal_block
 from services.posting_evidence import recruitment_filter
 from services.learning_path import invalidate_cache as _invalidate_resource_cache
 from services.llm import (
@@ -198,20 +201,29 @@ def create_jobseeker(req: JobseekerCreateReq):
 
 @router.delete('/jobseekers/{js_id}')
 def delete_jobseeker(js_id: int):
-    """删除求职者 — 同时清理其匹配记录"""
+    """仅删除无关联的求职者账号。"""
     session = get_session()
     try:
-        js = session.query(Jobseeker).filter(Jobseeker.id == js_id).first()
+        js = session.query(Jobseeker).filter(Jobseeker.id == js_id).with_for_update().first()
         if not js:
             return _err('NOT_FOUND', f'求职者不存在: id={js_id}')
         name = js.real_name or js.username or js.email or f'id={js_id}'
-        # 先清理匹配记录外键
-        session.query(MatchRecord).filter(MatchRecord.jobseeker_id == js_id).delete()
+        linked = (session.query(MatchRecord.id).filter_by(jobseeker_id=js_id).first()
+                  or session.query(Resume.id).filter_by(user_id=js_id).first())
+        if not linked:
+            tables = inspect(session.connection()).get_table_names()
+            for table in ('diagnosis_history', 'user_skills', 'learning_progress'):
+                if table in tables and session.execute(
+                        text(f'SELECT 1 FROM {table} WHERE user_id=:uid LIMIT 1'), {'uid': js_id}).first():
+                    linked = True
+                    break
+        if linked:
+            return _err('ACCOUNT_IN_USE', '账号有关联记录，无法直接删除')
         session.delete(js); session.commit()
         return {'success': True, 'data': {'id': js_id}, 'message': f'求职者「{name}」已删除'}
     except Exception as e:
         session.rollback()
-        return _err('DELETE_ERROR', f'删除求职者失败: {e}')
+        return _err('DELETE_ERROR', '删除求职者失败，请稍后重试')
     finally:
         session.close()
 
@@ -331,25 +343,20 @@ def create_enterprise(req: EnterpriseCreateReq):
 
 @router.delete('/enterprises/{ent_id}')
 def delete_enterprise(ent_id: int):
-    """删除企业 — 同时清理其发布的岗位及关联匹配记录"""
+    """仅删除未关联岗位、沟通或核验记录的企业。"""
     session = get_session()
     try:
-        ent = session.query(Enterprise).filter(Enterprise.id == ent_id).first()
+        ent = session.query(Enterprise).filter(Enterprise.id == ent_id).with_for_update().first()
         if not ent:
             return _err('NOT_FOUND', f'企业不存在: id={ent_id}')
         name = ent.company_name or ent.username or ent.email or f'id={ent_id}'
-        # 找到该企业发布的所有岗位 id
-        job_ids = [j.id for j in session.query(Job).filter(Job.enterprise_id == ent_id).all()]
-        if job_ids:
-            # 先清理这些岗位的匹配记录
-            session.query(MatchRecord).filter(MatchRecord.job_id.in_(job_ids)).delete(synchronize_session=False)
-            # 再删岗位
-            session.query(Job).filter(Job.enterprise_id == ent_id).delete(synchronize_session=False)
+        if session.query(Job.id).filter_by(enterprise_id=ent_id).first() or session.get(EnterpriseVerification, ent_id):
+            return _err('ACCOUNT_IN_USE', '企业已关联岗位、沟通或核验记录，无法直接删除')
         session.delete(ent); session.commit()
-        return {'success': True, 'data': {'id': ent_id}, 'message': f'企业「{name}」及其岗位已删除'}
+        return {'success': True, 'data': {'id': ent_id}, 'message': f'企业「{name}」已删除'}
     except Exception as e:
         session.rollback()
-        return _err('DELETE_ERROR', f'删除企业失败: {e}')
+        return _err('DELETE_ERROR', '删除企业失败，请稍后重试')
     finally:
         session.close()
 
@@ -445,19 +452,21 @@ def list_jobs(
 
 @router.delete('/jobs/{job_id}')
 def delete_job(job_id: int):
-    """删除职位 — 同时清理关联匹配记录"""
+    """保留在招岗位和有历史记录的岗位。"""
     session = get_session()
     try:
-        job = session.query(Job).filter(Job.id == job_id, Job.managed()).first()
+        job = session.query(Job).filter(Job.id == job_id, Job.managed()).with_for_update().first()
         if not job:
             return _err('NOT_FOUND', f'职位不存在: id={job_id}')
         title = job.title
-        session.query(MatchRecord).filter(MatchRecord.job_id == job_id).delete()
+        issue = removal_block(session, job)
+        if issue:
+            return _err('JOB_IN_USE', issue)
         session.delete(job); session.commit()
         return {'success': True, 'data': {'id': job_id}, 'message': f'职位「{title}」已删除'}
     except Exception as e:
         session.rollback()
-        return _err('DELETE_ERROR', f'删除职位失败: {e}')
+        return _err('DELETE_ERROR', '删除职位失败，请稍后重试')
     finally:
         session.close()
 

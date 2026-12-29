@@ -201,10 +201,10 @@ ADJACENT_SKILLS: dict[str, list[str]] = {
 # ──────────────────────────────────────────────
 
 # 需要去掉的后缀（在 normalize 时剥离）
-_SUFFIXES = [
+_SUFFIXES = (
     "框架", "语言", "技术", "工具", "平台", "开发", "编程",
     "系统", "数据库", "服务器", "平台", "引擎",
-]
+)
 
 # 特殊大小写映射（小写 -> 正确的 Title Case）
 _CASE_MAP = {
@@ -271,21 +271,19 @@ def normalize_preprocess(skill: str) -> str:
     if not s:
         return ""
 
-    # 去版本号：Python3.11 → python, Java 8 → java, ES2020 → es
-    s = re.sub(r'[\s]*\d+(\.\d+)*\s*$', '', s)
-    # 去 "v" 前缀版本：Vue3 → vue, Node16 → node
-    s = re.sub(r'[\s]*v?\d+(\.\d+)*\s*$', '', s)
-
-    # 去常见后缀
-    for suffix in _SUFFIXES:
-        if s.endswith(suffix) and len(s) > len(suffix):
-            s = s[:-len(suffix)].strip()
-
-    # 统一分隔符：react.js → react, node.js → node
-    s = s.replace('.js', '').replace('.ts', '')
-    # 只去 - 和 _，保留空格（多词技能如 "spring boot" 需要空格）
-    s = s.replace('-', '').replace('_', '')
-
+    # The two version patterns can only match a decimal suffix. Most tags
+    # already have their canonical form; avoid running regexes on each pair.
+    if s[-1].isdecimal():
+        s = re.sub(r'[\s]*\d+(\.\d+)*\s*$', '', s)
+        s = re.sub(r'[\s]*v?\d+(\.\d+)*\s*$', '', s)
+    if s.endswith(_SUFFIXES):
+        for suffix in _SUFFIXES:
+            if s.endswith(suffix) and len(s) > len(suffix):
+                s = s[:-len(suffix)].strip()
+    if '.' in s:
+        s = s.replace('.js', '').replace('.ts', '')
+    if '-' in s or '_' in s:
+        s = s.replace('-', '').replace('_', '')
     return s
 
 
@@ -350,6 +348,10 @@ def is_synonym(s1: str, s2: str) -> bool:
     """判断两个技能名是否为同义词"""
     a = normalize_preprocess(s1)
     b = normalize_preprocess(s2)
+    return _equivalent(a, b)
+
+
+def _equivalent(a: str, b: str) -> bool:
     if not a or not b:
         return False
     if a == b:
@@ -386,12 +388,15 @@ def get_skill_popularity(skill: str, all_jobs: Optional[list[dict]] = None) -> f
 def has_adjacent_skill(skill: str, profile_skills: list[str]) -> bool:
     """用户是否掌握了邻接技能"""
     s = normalize_preprocess(skill)
+    adjacent = ADJACENT_SKILLS.get(s)
+    if not adjacent:
+        return False
     profile_set = {normalize_preprocess(x) for x in profile_skills}
-    for adj in ADJACENT_SKILLS.get(s, []):
+    for adj in adjacent:
         adj_key = normalize_preprocess(adj)
         if adj_key in profile_set:
             return True
-        if any(is_synonym(adj, ps) for ps in profile_skills):
+        if any(_equivalent(adj_key, key) for key in profile_set):
             return True
     return False
 
@@ -403,7 +408,7 @@ def best_match_in_profile(jd_skill: str, profile_skills: list[str]) -> Optional[
         ps_key = normalize_preprocess(ps)
         if not ps_key:
             continue
-        if s == ps_key or is_synonym(jd_skill, ps):
+        if _equivalent(s, ps_key):
             return ps
     return None
 
