@@ -1,4 +1,5 @@
-import { memo, useState, type RefObject } from 'react'
+import { isCompositionKey } from '../../lib/textInput'
+import { memo, useRef, useState, type RefObject } from 'react'
 import { ArrowUpRight, ChevronDown, FileCheck2, Search, Sparkles } from 'lucide-react'
 import type { CareerSession, Message } from './useCareerSession'
 import type { CareerEvent } from '../../lib/careerApi'
@@ -9,14 +10,20 @@ type Props = { disabled: boolean; session: RefObject<CareerSession>; latest?: bo
 function Jobs({ event, session, disabled }: Props & { event: CareerEvent }) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
   const jobs = event.jobs || []
   return <div className="career-jobs">
     {jobs.map((j: any) => <article key={j.job_key}>
       <h3>{j.title}</h3>
       <p>{[j.company, j.location || j.city, j.salary].filter(Boolean).join(' · ')}</p>
+      {event.changed?.length > 0 && <>
+        <p>已更新的内容有{event.changed.join('、')}。</p>
+        <p>{[j.education, j.experience, j.skills?.join('、')].filter(Boolean).join(' · ')}</p>
+      </>}
+      {j.skills?.length === 1 && <p>岗位只标注了 1 项技能，请结合招聘原文核对其他要求。</p>}
       {j.matched_skills?.length > 0
         ? <div className="career-skills">{j.matched_skills.map((s: string) => <span key={s}>{s}</span>)}</div>
-        : <p>{j.recommendation_basis}</p>}
+        : j.recommendation_basis && <p>{j.recommendation_basis}</p>}
       <div className="career-row">
         <button className="career-button" disabled={disabled}
           onClick={() => session.current.send({ text: '请针对这个岗位制作简历', job: j.job_key })}>
@@ -26,19 +33,28 @@ function Jobs({ event, session, disabled }: Props & { event: CareerEvent }) {
           title="按此岗位起草，保留原文，不调用 AI">用原文起草</a>}
         <details><summary>匹配依据<ChevronDown size={14}/></summary>
           {typeof j.fit_score === 'number' && <p>适配参考 {j.fit_score} 分，不代表录用概率。{j.missing_information?.length ? '部分资料未填写。' : ''}</p>}
-          {j.skill_gaps?.length > 0 && <p>简历尚未体现的技能 · {j.skill_gaps.join('、')}</p>}
+          {j.skill_gaps?.length > 0 && <p>现有资料尚未体现的技能 · {j.skill_gaps.join('、')}</p>}
           <p>{[j.source, j.collected_at, j.status_label].filter(Boolean).join(' · ')}</p>
           {j.source_url?.startsWith('https://') && <a href={j.source_url} target="_blank" rel="noreferrer">查看原始招聘 <ArrowUpRight size={14}/></a>}
         </details>
       </div>
     </article>)}
-    {jobs.length > 0 && <button className="career-link" aria-expanded={search} onClick={() => setSearch(!search)}>{search ? '收起搜索' : '换个岗位'}</button>}
+    {jobs.length > 0 && <button ref={opener} className="career-link" aria-expanded={search} onClick={() => setSearch(!search)}>{search ? '收起搜索' : '换个岗位'}</button>}
     {(search || !jobs.length) && <form className="career-search" onSubmit={e => {
       e.preventDefault()
       if (!query.trim() || disabled) return
       void session.current.send({ text: '查找岗位：' + query.trim(), query: query.trim() })
     }}>
-      <input aria-label="搜索岗位" value={query} maxLength={80} placeholder="输入岗位或技能" onChange={e => setQuery(e.target.value)}/>
+      <input aria-label="搜索岗位" value={query} maxLength={80} autoFocus={search} placeholder="例如 郑州 Java" onChange={e => setQuery(e.target.value)}
+        onKeyDown={e => {
+          if (isCompositionKey(e.nativeEvent) || e.repeat) {
+            if (e.key === 'Enter') e.preventDefault()
+          } else if (search && e.key === 'Escape') {
+            e.stopPropagation()
+            setSearch(false)
+            opener.current?.focus()
+          }
+        }}/>
       <button className="career-button" disabled={disabled || !query.trim()}><Search size={15}/>搜索</button>
     </form>}
     {!jobs.length && <a href={draftUrl(event.query || '')}>用已有资料起草</a>}

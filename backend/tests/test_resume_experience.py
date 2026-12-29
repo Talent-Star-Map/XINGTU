@@ -369,6 +369,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             run = self.store.create_run(self.owner, tid, None, 'resume-clarify-' + str(i), {'request':req})
             plan = {'intent':'chat', 'facts':[{'kind':'project', 'key':'图书检索','quote':draft, 'value':draft}]}
             with (patch('database.get_session', self.sessions),
+                  patch.object(workflow.career_context, 'get_target', return_value=job),
                   patch.object(workflow.career_context, 'retrieve_graph', return_value=[]),
                   patch.object(workflow.career_deerflow, 'plan_turn', AsyncMock(return_value=plan)) as planner,
                   patch.object(workflow.career_deerflow, 'supervise', AsyncMock()) as review,

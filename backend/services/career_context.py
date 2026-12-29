@@ -3,7 +3,6 @@ import json
 import re
 import hashlib
 from pathlib import Path
-from sqlalchemy import or_
 from services.career_store import CareerStore
 
 
@@ -126,10 +125,11 @@ def load_profile(user_id, store=None, stage_materials=False):
     return {'profile': profile, 'evidence': evidence, 'facts': facts}
 
 
-def job_snapshot(row):
+def job_snapshot(row, *, full=True):
     from routers.jobs import _format_job
-    result = _format_job(row)
-    result.update(job_key=f'market:{row.id}', source_url=row.source_url or '',
+    from services.posting_evidence import source_link
+    result = _format_job(row, include_description=full)
+    result.update(job_key=f'market:{row.id}', source_url=source_link(row.source_url),
                   status='unknown', status_label='库内收录，当前招聘状态未核实',
                   evidence_scope='single_job',
                   evidence_id=f'market:{row.id}:{row.crawl_time.isoformat() if row.crawl_time else "unknown"}')
@@ -138,11 +138,12 @@ def job_snapshot(row):
 
 def get_target(job_key):
     from database import get_session, CrawledJob
+    from services.posting_evidence import recruitment_filter
     if not re.fullmatch(r'market:[1-9]\d*', str(job_key)):
         raise ValueError('请选择一条实际招聘岗位，职业类别不能直接作为定制简历目标')
     session = get_session()
     try:
-        row = session.query(CrawledJob).filter(CrawledJob.id == int(job_key.split(':')[1]), CrawledJob.data_type == 1).first()
+        row = session.query(CrawledJob).filter(CrawledJob.id == int(job_key.split(':')[1]), recruitment_filter()).first()
         if not row:
             raise ValueError('该岗位已不存在，请重新选择')
         return job_snapshot(row)
@@ -150,44 +151,115 @@ def get_target(job_key):
         session.close()
 
 
-def retrieve_jobs(query, context, limit=5):
-    """Bound SQL recall, rank on actual skills. Graph IDs never become market IDs."""
-    from database import get_session, CrawledJob
-    words = list(dict.fromkeys(re.findall(r'[A-Za-z][A-Za-z0-9+#.]*|[\u4e00-\u9fff]{2,12}', query)))[:8]
-    skills = context.get('profile', {}).get('skills', [])
-    if not words:
-        words = skills[:4]
-    if not words:
-        return []
-    session = get_session()
-    try:
-        clauses = []
-        for word in words:
-            esc = word.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-            clauses += [CrawledJob.title.like('%'+esc+'%', escape='\\'), CrawledJob.skill_tags.like('%'+esc+'%', escape='\\')]
-        selection=session.query(CrawledJob).filter(CrawledJob.data_type == 1, or_(*clauses))
-        city=context.get('profile',{}).get('target_city','')
-        if city and len(city)<=20:
-            selection=selection.filter(CrawledJob.city.like('%'+city.replace('%','\\%').replace('_','\\_')+'%',escape='\\'))
-        rows = selection.order_by(CrawledJob.crawl_time.desc()).limit(100).all()
-        result = [job_snapshot(row) for row in rows]
-    finally:
-        session.close()
+def job_query_parts(query, profile):
+    """Use a separate city token for this search only. Don't split names like 北京大学."""
+    from services.china_regions import LOOKUP
+    city = str(profile.get('target_city') or '').strip().removesuffix('市')
+    query = query.strip()
+    places = {m.group().removesuffix('市') for m in re.finditer(r'[\u4e00-\u9fff]+', query)
+              if m.group().removesuffix('市') in LOOKUP}
+    if len(places) == 1:
+        city = places.pop()
+        query = re.sub(r'(?<![\u4e00-\u9fff])' + re.escape(city) + r'市?(?![\u4e00-\u9fff])', ' ', query).strip()
+    return query, city if len(city) <= 20 else ''
 
-    from services.match_analyzer import extract_profile_features,compute_match_score
-    features=extract_profile_features(skills,'skill_list')
-    basic=context.get('profile',{}).get('basic',{})
-    features.update(education=basic.get('degree',''),experience_years=basic.get('years'),target_city=city)
+
+def _job_terms(query):
+    """Match full technology names in titles and normalized families in skill tags."""
+    from services.skill_claims import forms
+    terms = {}
+    for word in re.findall(r'(?:\.NET|[A-Za-z][A-Za-z0-9+#._-]*(?:\s+v?\d+(?:\.\d+)*)?|[\u4e00-\u9fff]{2,40})', query, re.I)[:8]:
+        term = ' '.join(word.strip('-').casefold().split())
+        if not term or len(term) > 64:
+            continue
+        key = forms(term)[0]
+        variants = '|'.join(re.escape(v).replace(r'\ ', r'\s*') for v in dict.fromkeys((term, key)))
+        pattern = r'(?<![a-z0-9])(?:' + variants + r')(?![a-z0-9+#])' if term.isascii() else variants
+        terms[key] = re.compile(pattern, re.I)
+    return terms
+
+
+def _search_cards(terms, features, city):
+    from database import get_session, CrawledJob
+    from routers.jobs import _SUMMARY, _like_escape
+    from services.job_market import current_market
+    from services.skill_claims import family
+    from services.posting_evidence import recruitment_filter
+
+    # Only the public index is shared. The query and this shortlist stay in this call.
+    market = current_market()
+    if terms:
+        matches = None
+        for key, pattern in terms.items():
+            group = family(key)
+            ids = set(market.postings.get(group, ()))
+            if key != group:
+                # Narrow to compatible versions before the database card limit.
+                ids = {i for i in ids if any(tag == key or tag.startswith(key + '.')
+                                             for tag in market.versioned.get(i, ()))}
+            ids.update(i for i, fields in market.conditions.items() if pattern.search(fields.title))
+            matches = ids if matches is None else matches & ids
+            if not matches:
+                return []
+
+        def order(i):
+            fields = market.conditions[i]
+            return sum(bool(p.search(fields.title)) for p in terms.values()), fields.day, -i
+
+        candidates = sorted(matches, key=order, reverse=True)
+    elif city:
+        candidates = market.candidates(features['skills'], limit=market.total)
+    else:
+        candidates = market.shortlist(features)
+
+    if city:
+        candidates = [i for i in candidates if city in market.conditions[i].location]
+    if not candidates:
+        return []
+    with get_session() as session:
+        selection = session.query(CrawledJob).filter(recruitment_filter(), CrawledJob.id.in_(candidates[:100]))
+        if city:
+            selection = selection.filter(CrawledJob.city.like('%' + _like_escape(city) + '%', escape='\\'))
+        rows = selection.options(_SUMMARY).order_by(CrawledJob.crawl_time.desc(), CrawledJob.id).all()
+        return [job_snapshot(row, full=False) for row in rows]
+
+
+def retrieve_jobs(query, context, limit=5):
+    """Rank title and skill matches. Fetch the full JD only on an explicit selection."""
+    from services.match_analyzer import extract_profile_features, compute_match_score
+    from services.skill_claims import evidence
+    profile = context.get('profile', {})
+    query, city = job_query_parts(query, profile)
+    groups = _job_terms(query)
+    if not groups and (query.strip() or not profile.get('skills')):
+        return []
+    features = extract_profile_features(profile.get('skills', []), 'skill_list')
+    basic = profile.get('basic', {})
+    features.update(education=basic.get('degree', ''), experience_years=basic.get('years'), target_city=city)
+    result = _search_cards(groups, features, city)
+    scored = []
     for job in result:
-        analysis=compute_match_score(features,job,{}, {},result)
+        fresh_tags = evidence(job['skills'])
+        if any(key not in fresh_tags and not pattern.search(job['title']) for key, pattern in groups.items()):
+            continue
+        analysis = compute_match_score(features, job, {}, {})
         matched = [s['skill'] for s in analysis['skills']['have']]
+        # A tag can change between an index refresh and the actual card read.
+        if not matched and not groups:
+            continue
         job['matched_skills'] = matched
         job['recommendation_basis'] = '已填技能交集：' + '、'.join(matched) if matched else '符合本次检索方向，能力是否匹配还需核对'
-        job['fit_score']=analysis['overall']
-        job['score_version']=analysis.get('score_version')
-        job['missing_information']=analysis.get('missing_information',[])
-        job['skill_gaps']=[item['skill'] for item in analysis.get('skills',{}).get('miss',[])][:5]
-    return sorted(result, key=lambda x: x['fit_score'], reverse=True)[:limit]
+        job['fit_score'] = analysis['overall']
+        job['score_version'] = analysis.get('score_version')
+        job['missing_information'] = analysis.get('missing_information', [])
+        job['skill_gaps'] = [item['skill'] for item in analysis['skills']['miss']][:5]
+        scored.append(job)
+
+    def rank(job):
+        hits = sum(bool(pattern.search(job['title'])) for pattern in groups.values())
+        return hits, job['fit_score']
+
+    return sorted(scored, key=rank, reverse=True)[:limit]
 
 
 def retrieve_graph(query):

@@ -236,12 +236,33 @@ async def execute_run(owner, run_id, store=None):
             intent='create_resume' if making else plan.get('intent','chat')
             # A model-only request cannot authorize a resume write.
             if intent=='create_resume' and not making: intent='chat'
-            if request.get('source_job_key'):
-                target=await asyncio.to_thread(career_context.get_target,request['source_job_key'])
-                metadata['job_key']=target['job_key']
-                metadata['job_snapshot']=target
-            else:
-                target=metadata.get('job_snapshot')
+            target = metadata.get('job_snapshot')
+            selected = request.get('source_job_key')
+            if selected or (making and target):
+                # A previous question can be answered days later. Re-read the
+                # posting before using a saved selection to tailor a new CV.
+                try:
+                    fresh = await asyncio.to_thread(career_context.get_target, selected or target.get('job_key'))
+                except ValueError:
+                    fresh = None
+                fields = {'title': '岗位名称', 'company': '招聘企业', 'location': '工作地点', 'salary': '薪资',
+                          'skills': '技能要求', 'description': '岗位描述', 'experience': '经验要求', 'education': '学历要求'}
+                changed = []
+                if fresh and not selected:
+                    changed = [label for field, label in fields.items() if fresh.get(field) != target.get(field)]
+                if not fresh or changed:
+                    metadata.pop('job_snapshot', None)
+                    metadata.pop('job_key', None)
+                    metadata['resume_pending'] = False
+                    await asyncio.to_thread(store.update_thread, owner, run['thread_id'], metadata)
+                    cards = [{k: v for k, v in fresh.items() if k != 'description'}] if fresh else []
+                    await emit('jobs', jobs=cards, query='', making=making, by_skills=False, changed=changed)
+                    await finish('needs_input', '岗位信息有更新，请核对后重新选择。' if fresh else
+                                 '这条招聘信息已无法使用，请重新搜索岗位。已有简历不会改变。')
+                    return
+                target = fresh
+                metadata['job_key'] = fresh['job_key']
+                metadata['job_snapshot'] = fresh
             query = str(plan.get('query') or ('' if direct else message))[:180]
             if intent=='recommend_jobs' or (making and not target):
                 jobs = await asyncio.to_thread(career_context.retrieve_jobs, query, context)
@@ -259,7 +280,7 @@ async def execute_run(owner, run_id, store=None):
                     answer = ('暂时没有同名岗位，以下按你的技能推荐。' if fallback else '')
                     answer += '选好岗位后，可以让 AI 帮你定制简历，或直接用已有资料起草。' if making else '这些岗位与你的求职方向或技能相关。'
                 elif query or context['profile'].get('skills'):
-                    city = context['profile'].get('target_city') or ''
+                    _, city = career_context.job_query_parts(query, context['profile'])
                     answer = f'暂时没有找到{city}符合条件的岗位。可以换个关键词，也可以先按已有资料起草。'
                 else:
                     answer = '先告诉我想投什么岗位，例如“前端开发”。有个人资料后，我还能按你的技能推荐。'

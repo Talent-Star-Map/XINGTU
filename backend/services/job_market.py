@@ -25,6 +25,7 @@ class JobConditions(NamedTuple):
     location: str
     has_link: bool
     day: int
+    title: str = ''
 
 
 @dataclass(frozen=True)
@@ -128,12 +129,12 @@ def _scan() -> SkillMarket:
         rows = session.query(
             CrawledJob.id, CrawledJob.skill_tags, CrawledJob.experience, CrawledJob.education,
             CrawledJob.salary_min, CrawledJob.salary_max, CrawledJob.city, CrawledJob.area,
-            CrawledJob.source_url != '', CrawledJob.crawl_time,
+            CrawledJob.source_url != '', CrawledJob.crawl_time, CrawledJob.title,
         ).filter(recruitment_filter()).all()
     # No descriptions, raw URLs, individual profiles or private scores.
     conditions = {i: JobConditions(exp or '', edu or '', pay_label(low, high), ((city or '') + (area or '')).strip(),
-                                   bool(link), day.toordinal() if day else 0)
-                  for i, tags, exp, edu, low, high, city, area, link, day in rows if tags}
+                                   bool(link), day.toordinal() if day else 0, title or '')
+                  for i, tags, exp, edu, low, high, city, area, link, day, title in rows}
     return build_market(((r[0], r[1]) for r in rows), conditions)
 
 

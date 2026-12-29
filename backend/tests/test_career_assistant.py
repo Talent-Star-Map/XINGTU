@@ -125,6 +125,62 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn('推荐系统', terms('推荐系统')[1])
         self.assertEqual(terms('C++、C# 和 K8s')[1], ['C++', 'C#', 'Kubernetes'])
 
+    def test_search_and_selection_use_only_live_recruitment_rows(self):
+        from database import CrawledJob
+        from services import job_market
+        from services.career_context import retrieve_jobs, get_target
+        from services.public_snapshot import PublicSnapshot
+        engine = create_engine('sqlite://')
+        self.addCleanup(engine.dispose)
+        CrawledJob.__table__.create(engine)
+        sessions = sessionmaker(bind=engine)
+        with sessions.begin() as s:
+            s.add_all([
+                CrawledJob(id=1, title='JavaScript开发', skill_tags=['JavaScript'], city='北京'),
+                CrawledJob(id=2, title='Java后端开发', skill_tags=['Java', 'SQL'], city='郑州',
+                           job_description='服务端开发', source_url='https://example.org/posting/2'),
+                CrawledJob(id=3, title='Java开发', skill_tags=['Java'], source='ai_discovered'),
+                CrawledJob(id=4, title='Java开发', skill_tags=['Java'], data_type=2),
+                CrawledJob(id=5, title='C++开发', skill_tags=['C++'], city='北京'),
+                CrawledJob(id=6, title='SQL分析师', skill_tags=[], city='北京'),
+                CrawledJob(id=207, title='开发', skill_tags=['Python 3.11'], city='北京'),
+                *(CrawledJob(id=i, title='开发', skill_tags=['Python 2.7'], city='郑州') for i in range(8, 114)),
+            ])
+        with patch('database.get_session', sessions), patch.object(job_market, '_index', PublicSnapshot(30)):
+            def search(term, city=''):
+                return retrieve_jobs(term, {'profile': {'skills': ['SQL', 'JavaScript'], 'target_city': city}})
+
+            def ids(term, city=''):
+                return [j['id'] for j in search(term, city)]
+
+            self.assertEqual(ids('Java'), [2])
+            self.assertEqual(ids('Java后端'), [2])
+            self.assertEqual(ids('JS'), [1])
+            self.assertEqual(ids('C'), [])
+            self.assertEqual(ids('c++'), [5])
+            self.assertEqual(ids('SQL'), ids('sql'))
+            self.assertEqual(ids('sql', '郑州市'), [2])
+            self.assertEqual(ids('郑州市 Java', '北京'), [2])
+            self.assertEqual(ids('北京JS', '郑州市'), [1])
+            self.assertEqual(ids('Java 北京', '郑州市'), [])
+            self.assertEqual(ids('Python 3'), [207])
+            self.assertEqual(ids('Python3.1'), [])
+            self.assertEqual(ids('Python3.11'), [207])
+            self.assertEqual(ids('', '郑州'), [2])
+            self.assertEqual(ids('%'), [])
+            self.assertNotIn('description', search('Java')[0])
+            self.assertEqual(get_target('market:2')['description'], '服务端开发')
+            for key in ['market:3', 'market:4', 'role:1']:
+                with self.assertRaises(ValueError):
+                    get_target(key)
+            with sessions.begin() as s:
+                s.get(CrawledJob, 2).source = 'ai_discovered'
+                js = s.get(CrawledJob, 1)
+                js.title, js.skill_tags = '运营', []
+            self.assertEqual(ids('SQL'), [6])
+            self.assertEqual(ids('JavaScript'), [])
+            self.assertEqual(ids(''), [])
+
     def test_forged_quote_and_wish_cannot_be_auto_confirmed(self):
         self.assertEqual(validated_facts([{'kind':'skill','value':'Java','quote':'我会Java'}],'我想学Java'),[])
     def test_fact_guard_blocks_new_metrics_and_identity(self):
@@ -162,6 +218,33 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 response=await client.get('/api/career-assistant/threads?user_id=99')
                 self.assertEqual(response.status_code,200)
                 call.assert_called_once_with('list_threads','jobseeker:7')
+
+    async def test_resume_review_rechecks_the_pending_job_before_writing(self):
+        from services import career_workflow as workflow
+        from sqlalchemy.pool import StaticPool
+        engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
+        self.addCleanup(engine.dispose)
+        metadata.create_all(engine)
+        store = CareerStore(sessionmaker(bind=engine))
+        owner = 'jobseeker:1'
+        old = {'job_key': 'market:2', 'title': 'Java开发'}
+        for i, fresh in enumerate([None, {**old, 'title': '其他岗位', 'description': '新职责'}]):
+            tid = store.create_thread(owner)['id']
+            store.update_thread(owner, tid, {'job_key': 'market:2', 'job_snapshot': old, 'resume_pending': True})
+            run = store.create_run(owner, tid, '', f'changed-{i}', {'request': {'message': '继续'}})
+            with patch.object(workflow.career_context, 'load_profile', return_value={'profile': {'basic': {}}, 'facts': []}), \
+                 patch.object(workflow.career_context, 'get_target', side_effect=[fresh or ValueError()]) as read, \
+                 patch.object(workflow, 'save_resume') as save:
+                await workflow.execute_run(owner, run['id'], store)
+            read.assert_called_once_with('market:2')
+            save.assert_not_called()
+            state = store.get_run(owner, run['id'])
+            self.assertEqual(state['status'], 'needs_input')
+            job_event = next(x for x in state['payload']['events'] if x['event'] == 'jobs')
+            self.assertEqual(len(job_event['jobs']), i)
+            self.assertNotIn('新职责', str(job_event))
+            self.assertEqual(job_event['changed'], ['岗位名称', '岗位描述'] if fresh else [])
+            self.assertNotIn('job_snapshot', store.get_thread(owner, tid)['metadata'])
 
     async def test_material_errors_stop_before_reasoning_and_identify_the_next_step(self):
         from contextlib import ExitStack
