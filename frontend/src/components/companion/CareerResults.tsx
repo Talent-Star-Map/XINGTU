@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronDown, FileCheck2, Search, Sparkles } from 'lucide-
 import type { CareerSession, Message } from './useCareerSession'
 import type { CareerEvent } from '../../lib/careerApi'
 
-export const draftUrl = (job = '') => '#/resume-center?compose=profile&job=' + encodeURIComponent(job)
+import { draftUrl, resumeUrl } from '../../lib/resumeLinks'
 type Props = { disabled: boolean; session: RefObject<CareerSession>; latest?: boolean }
 
 function Jobs({ event, session, disabled }: Props & { event: CareerEvent }) {
@@ -79,7 +79,7 @@ export function Results({ items, session, disabled, latest = false }: Props & {i
       case 'resume_ready':
         return <div key={i} className="career-ready">
           <FileCheck2 size={24}/><div><strong>{event.title}</strong>
-            <a className="career-button" href={'#/resume-center?resumeId=' + event.resume_id}>打开这份简历 <ArrowUpRight size={16}/></a>
+            <a className="career-button" href={resumeUrl(event.resume_id)}>打开这份简历 <ArrowUpRight size={16}/></a>
           </div>
         </div>
       case 'memory_candidates':

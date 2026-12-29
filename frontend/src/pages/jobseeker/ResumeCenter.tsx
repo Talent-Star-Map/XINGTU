@@ -9,6 +9,7 @@ import ImportResumeDialog from '../../components/resume/ImportResumeDialog'
 import ShareResumeDialog from '../../components/resume/ShareResumeDialog'
 import GenerateResumeDialog from '../../components/resume/GenerateResumeDialog'
 import { JSNav } from '../../lib/NavContext'
+import { resumeUrl } from '../../lib/resumeLinks'
 import { templateName as tplName } from '../../lib/resumeTemplateNames'
 import type { EditorResume } from '../../components/resume/editor/types'
 
@@ -27,6 +28,20 @@ const classic: Template = { id: 0, name: '经典', template_key: 'classic', cate
 function cardOf(r: ResumeItem): Card {
   const {sections, ...item} = r
   return { ...item, job_title: sections.find(s => (s.section_type || s.type) === 'personal_info')?.content?.jobTitle || '' }
+}
+
+async function readCenter(path: string, parent: AbortSignal) {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  parent.addEventListener('abort', abort, { once: true })
+  const limit = setTimeout(abort, 15000)
+  try {
+    const response = await fetch('/api/resume-center/' + path, {signal: controller.signal})
+    return {ok: response.ok, data: await response.json()}
+  } finally {
+    clearTimeout(limit)
+    parent.removeEventListener('abort', abort)
+  }
 }
 
 function draftBody(r: EditorResume) {
@@ -203,10 +218,9 @@ export default function ResumeCenter() {
     const controller = list.current = new AbortController()
     setLoadError(false)
     try {
-      const response = await fetch('/api/resume-center/list?cards=1', {signal: controller.signal})
-      const data = await response.json()
+      const {ok, data} = await readCenter('list?cards=1', controller.signal)
       if (controller.signal.aborted || !active()) return
-      if (!response.ok || !data.success) throw Error()
+      if (!ok || !data.success || !Array.isArray(data.data)) throw Error()
       setResumes(data.data)
     } catch {
       if (!controller.signal.aborted && active()) setLoadError(true)
@@ -220,10 +234,10 @@ export default function ResumeCenter() {
     if (!needsTemplates || templates.length) return
     const controller = new AbortController()
     setTemplateError(false)
-    fetch('/api/resume-center/templates/list', {signal:controller.signal})
-      .then(r => r.json()).then(d => {
+    readCenter('templates/list', controller.signal)
+      .then(({ok, data: d}) => {
         if (controller.signal.aborted || !active()) return
-        if (!d.success || !d.data.length) throw Error()
+        if (!ok || !d.success || !d.data.length) throw Error()
         setTemplates(d.data)
       }).catch(() => { if (!controller.signal.aborted) setTemplateError(true) })
     return () => controller.abort()
@@ -239,6 +253,11 @@ export default function ResumeCenter() {
     clearLink()
   }
 
+  const closeImport = () => {
+    setImportOpen(false)
+    clearLink()
+  }
+
   const cancelOpen = useCallback(() => {
     detail.current?.abort()
     setOpening(0)
@@ -248,11 +267,14 @@ export default function ResumeCenter() {
   const openResume = useCallback((resume: ResumeItem, message = '') => {
     if (!active()) return
     cancelOpen()
+    setImportOpen(false)
+    setGenOpen(false)
+    setSourceJob(undefined)
     revision.current = resume.revision
     setNotice(message)
     setEditing(resume)
     setResumes(items => [cardOf(resume), ...items.filter(item => item.id !== resume.id)])
-    history.replaceState(history.state, '', '#/resume-center?resumeId=' + resume.id)
+    history.replaceState(history.state, '', resumeUrl(resume.id))
   }, [active, cancelOpen])
 
   const readResume = useCallback(async (id: number, linked = false) => {
@@ -262,14 +284,13 @@ export default function ResumeCenter() {
     const hash = location.hash
     setOpening(id)
     try {
-      const response = await fetch(`/api/resume-center/${id}`, {signal:controller.signal})
-      const data = await response.json()
+      const {ok, data} = await readCenter(String(id), controller.signal)
       if (!active() || hash !== location.hash || controller.signal.aborted) return
       if (data.error?.code === 'NOT_FOUND') {
         clearLink()
         showToast('这份简历已删除或无法访问')
         void loadAll()
-      } else if (response.ok && data.success) openResume(data.data)
+      } else if (ok && data.success) openResume(data.data)
       else throw Error()
     } catch {
       if (!controller.signal.aborted && active() && hash === location.hash) {
@@ -292,6 +313,9 @@ export default function ResumeCenter() {
       setEditing(null)
       setShareTarget(null)
       setMore(null)
+      setGenOpen(false)
+      setImportOpen(false)
+      setSourceJob(undefined)
       const query = new URLSearchParams(hash.split('?')[1] || '')
       const id = query.get('resumeId')
       if (id && /^[1-9]\d*$/.test(id)) {
@@ -302,7 +326,7 @@ export default function ResumeCenter() {
       if (query.get('compose') === 'profile') {
         setSourceJob((query.get('job') || '').slice(0, 120))
         setGenOpen(true)
-      }
+      } else if (query.get('import') === '1') setImportOpen(true)
       void loadAll()
     }
     void openLinked()
@@ -485,12 +509,12 @@ export default function ResumeCenter() {
               style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--accent-blue)' }}>
               <Video className="h-4 w-4" /> AI 视频模拟面试
             </button>
-            <button onClick={() => {cancelOpen(); setGenOpen(true)}} data-tour="dash-ai-generate"
+            <button disabled={genOpen || importOpen} onClick={() => {cancelOpen(); setGenOpen(true)}} data-tour="dash-ai-generate"
               className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5"
               style={{ background: 'var(--accent-blue)', color: '#fff' }}>
-              <Wand2 className="h-4 w-4" /> AI 生成简历
+              <Wand2 className="h-4 w-4" /> 起草简历
             </button>
-            <button onClick={() => {cancelOpen(); setImportOpen(true)}}
+            <button disabled={genOpen || importOpen} onClick={() => {cancelOpen(); setImportOpen(true)}}
               className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5 border"
               style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}
               title="上传已有的 PDF / Word 简历，自动整理成在线简历">
@@ -557,7 +581,7 @@ export default function ResumeCenter() {
           ) : filtered.length === 0 ? (
             <div className="text-center py-20">
               <FileText className="h-12 w-12 mx-auto mb-4 opacity-30" style={{ color: 'var(--color-on-surface-variant)' }} />
-              <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>{searchQuery ? '没有匹配的简历' : '还没有简历，可以「导入旧简历」「AI 生成」或从模板新建'}</p>
+              <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>{searchQuery ? '没有匹配的简历' : '还没有简历，可以「导入旧简历」「起草简历」或从模板新建'}</p>
             </div>
           ) : (
             <div className={viewMode === 'grid' ? 'cv-library' : 'cv-library cv-library-list'}>
@@ -649,6 +673,7 @@ export default function ResumeCenter() {
           onGenerated={(r, message, background) => {
             closeGenerator()
             if (background) {
+              if (loading) void loadAll()
               setResumes(items => [cardOf(r), ...items.filter(item => item.id !== r.id)])
               showToast('已保存新简历。' + message)
             } else openResume(r, message)
@@ -659,10 +684,11 @@ export default function ResumeCenter() {
       {/* ── 导入旧简历弹窗 ── */}
       {importOpen && (
         <ImportResumeDialog
-          onClose={() => setImportOpen(false)}
+          onClose={closeImport}
           onImported={(r, notice, background) => {
-            setImportOpen(false)
+            closeImport()
             if (background) {
+              if (loading) void loadAll()
               setResumes(items => [cardOf(r), ...items.filter(item => item.id !== r.id)])
               showToast(notice)
             } else openResume(r, notice)

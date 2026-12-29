@@ -55,13 +55,15 @@ export default function ImportResumeDialog({ onClose, onImported }: Props) {
     e.preventDefault()
     if (!file || pending.current) return
     const actor = localStorage.getItem('xingtu_token')
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(),120000)
     pending.current = true
     setBusy(true)
     fail('')
     try {
       const body = new FormData()
       body.append('file', file)
-      const res = await fetch('/api/resume-center/import?use_ai=' + useAI, { method: 'POST', body })
+      const res = await fetch('/api/resume-center/import?use_ai=' + useAI, { method: 'POST', body, signal: controller.signal })
       if (res.status === 413) return fail('文件过大，请压缩后重试。')
       if (res.status === 401 || res.status === 403) return fail('请登录求职者账号后重试。')
       const d = await res.json()
@@ -76,6 +78,7 @@ export default function ImportResumeDialog({ onClose, onImported }: Props) {
     } catch {
       fail('未收到导入结果。请先到简历列表查看是否已保存，再决定是否重试。')
     } finally {
+      clearTimeout(timeout)
       pending.current = false
       setBusy(false)
     }
@@ -100,12 +103,14 @@ export default function ImportResumeDialog({ onClose, onImported }: Props) {
               onClick={() => chooser.current?.click()}
               onDragOver={e => { e.preventDefault(); drag(true) }}
               onDragLeave={() => drag(false)}
-              onDrop={e => { e.preventDefault(); drag(false); pick(e.dataTransfer.files[0]) }}>
+              onDrop={e => { e.preventDefault(); drag(false)
+                if (e.dataTransfer.files.length !== 1) { fail('请每次选择一份简历。'); return }
+                pick(e.dataTransfer.files[0]) }}>
               {file ? <FileText size={25}/> : <Upload size={25}/>}
               <strong>{file?.name || '选择简历文件'}</strong>
               <small>{file ? Math.ceil(file.size / 1024) + ' KB · 重新选择' : 'PDF、Word、TXT 或图片 · 最大 12\u00a0MB'}</small>
             </button>
-            <small className="block">原件会保存在个人附件中，导入后另建一份可编辑的简历。</small>
+            <small className="block">原件保存在简历附件中，识别内容可用于匹配和智能助手。导入后会另建一份可编辑的简历。</small>
             {file && <>
               {/\.pdf$/i.test(file.name) &&
                 <small className="block">扫描版 PDF 最多识别前 3 页。</small>}
@@ -120,8 +125,8 @@ export default function ImportResumeDialog({ onClose, onImported }: Props) {
           {error && <p role="alert">{error}</p>}
           <div>
             <p role="status">{busy ? '收起后会继续导入' : file ? useAI ? 'AI 辅助识别' : '基础识别' : '一次导入一份'}</p>
-            {busy ? <button type="button" onClick={dismiss}><Loader2 size={16} className="animate-spin"/>后台导入</button>
-              : <button type="submit" disabled={!file}>开始导入</button>}
+            {busy ? <button key="hide" type="button" onClick={dismiss}><Loader2 size={16} className="animate-spin"/>后台导入</button>
+              : <button key="submit" type="submit" disabled={!file}>开始导入</button>}
           </div>
         </footer>
       </form>

@@ -120,6 +120,7 @@ class GenerateReq(BaseModel):
     years_of_experience: int | None = Field(None, ge=0, le=80, description='累计工作年限，未知时留空')
     introduction: str = Field('', max_length=1500, description='只补充到本份简历的经历原文')
     include_years: bool = True
+    source_revision: str | None = Field(None, description='起草前预览的资料版本')
     source_resume_id: int | None = Field(None, ge=0, description='预览时的简历来源，0 代表仅使用账号资料')
     selected_skills: list[str] | None = Field(None, description='本次技能栏的完整选择，空列表表示清空')
     skills: list[str] = Field([], description='补充技能（会与账号资料里的技能合并）')
@@ -128,7 +129,12 @@ class GenerateReq(BaseModel):
     language: str = Field('zh', description='语言 zh/en')
     template_key: str = Field('classic', description='模板 key')
     # 是否让模型润色措辞：用户自主选择，关闭则直接使用资料原文
-    polish: bool = Field(True, description='AI 润色（只改措辞，不改事实）')
+    polish: bool = Field(False, description='AI 润色（只改措辞，不改事实）')
+
+
+def _source_revision(profile):
+    # 标识用户刚刚看到的来源。相同简历 ID 下的内容以及账号资料都可能在别处更新。
+    return hashlib.sha256(json.dumps(profile, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 @router.get('/generate-context')
@@ -141,7 +147,7 @@ def generate_context(token: str = Depends(request_token)):
     session = get_session()
     try:
         profile = collect_profile(session, user_id, for_generation=True, include_learning=False)
-        return {'success': True, 'data': profile_preview(profile)}
+        return {'success': True, 'data': {**profile_preview(profile), 'sourceRevision': _source_revision(profile)}}
     finally:
         session.close()
 
@@ -160,7 +166,8 @@ def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
     finally:
         session.close()
 
-    if req.source_resume_id is not None and req.source_resume_id != (profile['source_resume']['id'] or 0):
+    if ((req.source_resume_id is not None and req.source_resume_id != (profile['source_resume']['id'] or 0))
+            or (req.source_revision is not None and req.source_revision != _source_revision(profile))):
         return _err('SOURCE_CHANGED', '可用的简历资料已变化，请刷新资料后重新确认。')
     req.job_title = req.job_title.strip()
     if not req.job_title or len(req.job_title) > 120:
@@ -372,7 +379,7 @@ def resume_import(
     if len(content) > _IMPORT_MAX_BYTES:
         raise HTTPException(400, '文件不能超过 12MB')
 
-    from services.resume_attachments import remember_filename
+    from services.resume_attachments import remember_filename, save_extraction
     from services.resume_parser import parse_resume
 
     try:
@@ -433,11 +440,8 @@ def resume_import(
         path = Path(_IMPORT_DIR) / f'{user_id}_import_{uuid4().hex}.{ext}'
         path.write_bytes(content)
         remember_filename(path, filename)
-        Path(str(path) + '.json').write_text(json.dumps({
-            **data, 'filename': filename, 'parsed_at': datetime.now().isoformat(),
-            'source': 'resume-center-import',
-        }, ensure_ascii=False), encoding='utf-8')
-    except OSError:
+        save_extraction(path, filename, {'success': True, 'data': {**data, 'source': 'resume-center-import'}})
+    except (OSError, HTTPException):
         warnings.append('可编辑版本已保存，匹配时可能需要重新上传原件。')
 
     payload['import_meta'] = {

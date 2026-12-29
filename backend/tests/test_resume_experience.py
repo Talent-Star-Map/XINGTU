@@ -489,7 +489,8 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, payload)
 
     def test_full_skill_selection_and_blank_inputs(self):
-        req = center.GenerateReq(job_title='后端实习', selected_skills=[], polish=False)
+        req = center.GenerateReq(job_title='后端实习', selected_skills=[])
+        self.assertFalse(req.polish)
         self.assertEqual(center.resume_generate(req, '2')['error']['code'], 'NEED_MATERIAL')
         r = center.resume_generate(req, '1')
         sections = {sec['section_type']: sec['content'] for sec in r['data']['sections']}
@@ -497,6 +498,22 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('SQL', sections['summary']['text'])
         self.assertNotIn('应届', sections['summary']['text'])
         self.assertNotIn('_xingtu_generated', str(r))
+
+    def test_preflight_blocks_changes_inside_same_source_before_generation(self):
+        def save(text):
+            center.resume_save(resume_id, center.SaveSectionsReq(sections=[
+                {'section_type':'summary', 'title':'简介', 'content':{'text':text}}]), '1')
+
+        resume_id = center.resume_create(center.CreateReq(title='原件'), '1')['data']['id']
+        save('第一次确认的项目')
+        ctx = center.generate_context('1')['data']
+        req = center.GenerateReq(job_title='测试', source_resume_id=resume_id, source_revision=ctx['sourceRevision'],
+                                 polish=False)
+        save('另一窗口的项目')
+        with patch.object(center, 'build_resume_from_profile', side_effect=AssertionError('must wait for confirmation')):
+            self.assertEqual(center.resume_generate(req, '1')['error']['code'], 'SOURCE_CHANGED')
+        req.source_revision = center.generate_context('1')['data']['sourceRevision']
+        self.assertTrue(center.resume_generate(req, '1')['success'])
 
     def test_blank_and_renamed_generated_versions_do_not_erase_source(self):
         saved = center.resume_create(center.CreateReq(title='原稿'), '1')['data']

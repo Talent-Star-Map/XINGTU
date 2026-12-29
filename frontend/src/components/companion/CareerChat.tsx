@@ -6,7 +6,8 @@ import {
 import CareerMemoryFact from './CareerMemoryFact'
 import { petAsset } from '../../lib/companion'
 import { useCareerSession } from './useCareerSession'
-import { draftUrl, MessageRow, Results } from './CareerResults'
+import { draftUrl } from '../../lib/resumeLinks'
+import { MessageRow, Results } from './CareerResults'
 import './career-chat.css'
 
 const prompts = [
