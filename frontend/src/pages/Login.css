@@ -1,17 +1,15 @@
-.role-select .scroll-area{transition:opacity .4s ease,filter .4s ease}
-.role-select[data-auth-route="login"] .scroll-area{opacity:0;filter:blur(8px);pointer-events:none}
+.role-select .scroll-area{transition:opacity var(--xt-brief) var(--xt-ease)}
+.role-select[data-auth-route="login"] .scroll-area{opacity:0;pointer-events:none}
 .role-select .auth-overlay{
-  position:absolute;inset:0;z-index:5;overflow:auto;overscroll-behavior:contain;
+  position:absolute;inset:66px 0 0;z-index:5;overflow:auto;overscroll-behavior:contain;
   opacity:var(--auth-reveal,0);visibility:hidden;pointer-events:none;
-  scroll-padding:88px 0 28px;
-  -webkit-mask-image:linear-gradient(to bottom,transparent 66px,#000 88px);
-  mask-image:linear-gradient(to bottom,transparent 66px,#000 88px);
+  scroll-padding:12px 0 20px;
 }
 .role-select[data-auth-route="login"] .auth-overlay{visibility:visible}
 .role-select[data-auth-route="login"][data-auth-ready="true"] .auth-overlay{pointer-events:auto}
 .role-select .auth-stage{
   min-height:100%;display:flex;align-items:center;justify-content:center;
-  padding:108px 24px 48px;box-sizing:border-box;
+  padding:42px 24px 48px;box-sizing:border-box;
 }
 .role-select .auth-wrap{position:relative;width:min(100%,480px)}
 .role-select .auth-back{
@@ -25,7 +23,7 @@
   --auth-muted:#BAC5D9;--auth-placeholder:#96A5BE;
   position:relative;padding:22px 40px 36px;border-radius:28px;
   background:linear-gradient(145deg,rgba(14,20,40,.35),rgba(12,18,36,.14));
-  box-shadow:inset 0 0 0 1px var(--line),0 16px 70px rgba(0,0,0,.055);
+  outline:1px solid var(--line);
   color:var(--ink);isolation:isolate;
 }
 .role-select .auth-panel[data-role="enterprise"]{--auth-accent:#A8D7D9;--auth-accent-ink:#0B222A}
@@ -52,7 +50,7 @@
 .role-select .auth-tabs button[aria-pressed="true"]::after{
   content:"";position:absolute;left:4px;right:4px;bottom:-1px;height:1px;
   background:linear-gradient(90deg,transparent,var(--auth-accent),transparent);
-  box-shadow:0 0 7px color-mix(in srgb,var(--auth-accent) 40%,transparent);
+
 }
 .role-select .auth-fields{display:flex;flex-direction:column;gap:18px}
 .role-select .auth-label{display:block;margin-bottom:8px;font-size:14px;font-weight:500;color:var(--auth-muted)}
@@ -61,7 +59,7 @@
   width:100%;min-width:0;box-sizing:border-box;height:52px;padding:0 16px;
   border:1px solid var(--line);border-radius:12px;background:rgba(5,10,24,.28);
   color:var(--ink);font:inherit;font-size:16px;font-weight:500;outline:none;
-  transition:border-color .2s,box-shadow .2s;
+  transition:border-color var(--xt-brief),box-shadow var(--xt-brief);
 }
 .role-select[data-role-theme="light"] .auth-input{background:rgba(255,255,255,.36)}
 .role-select .auth-input::placeholder{color:var(--auth-placeholder);font-weight:400}
@@ -74,25 +72,63 @@
 .role-select .auth-eye svg{width:17px;height:17px}
 .role-select .auth-code-row{display:flex;gap:10px}
 .role-select .auth-code-row .auth-input-wrap{flex:1}
-.role-select .auth-code-send{border:1px solid var(--line2);border-radius:12px;padding:0 16px;background:transparent;color:var(--ink);font-size:14px;font-weight:500;cursor:pointer}
+.role-select .auth-code-send{width:105px;font-variant-numeric:tabular-nums;white-space:nowrap;border:1px solid var(--line2);border-radius:12px;padding:0 16px;background:transparent;color:var(--ink);font-size:14px;font-weight:500;cursor:pointer}
 .role-select .auth-remember{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--auth-muted);cursor:pointer}
 .role-select .auth-remember input{accent-color:var(--auth-accent);width:14px;height:14px;flex:none}
 .role-select .auth-submit{
   height:52px;width:100%;border:1px solid color-mix(in srgb,var(--auth-accent) 65%,transparent);
   border-radius:12px;color:var(--auth-accent-ink);background:var(--auth-accent);
   font-size:16px;font-weight:600;letter-spacing:.16em;cursor:pointer;
-  box-shadow:0 0 24px color-mix(in srgb,var(--auth-accent) 9%,transparent);
-  transition:filter .2s,box-shadow .2s;
+
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  transition:filter var(--xt-brief),box-shadow var(--xt-brief);
 }
-.role-select .auth-submit:hover{filter:brightness(1.08);box-shadow:0 0 28px color-mix(in srgb,var(--auth-accent) 18%,transparent)}
-.role-select .auth-submit svg{width:18px;height:18px;margin:auto}
+.role-select .auth-submit:enabled:hover{filter:brightness(1.08);box-shadow:0 0 28px color-mix(in srgb,var(--auth-accent) 18%,transparent)}
+.role-select .auth-submit svg{width:18px;height:18px}
 .role-select .auth-panel button:disabled{opacity:.55;cursor:wait}
-.role-select .auth-error{font-size:13px;line-height:1.6;color:var(--accent-red);background:var(--accent-red-dim);border-radius:9px;padding:8px 10px;margin-bottom:18px}
+.role-select .auth-label>span{display:block;font-size:12px;color:var(--auth-muted)}
+.role-select .auth-action{margin-top:-10px}
+.role-select .auth-feedback{
+  min-height:26px;display:grid;align-content:start;line-height:1.5;font-size:13px;
+  color:var(--auth-muted);padding-bottom:5px;overflow-wrap:anywhere;
+}
+.role-select .auth-error{color:#ffb7b7}
+.role-select[data-role-theme=light] .auth-error{color:#99243e}
+.role-select .auth-code-send:disabled{cursor:default}
+.role-select :is(.auth-code,.auth-remember,.auth-error){animation:xt-fade var(--xt-brief) var(--xt-ease)}
+.role-select .auth-tabs button[aria-pressed="true"]::after{animation:xt-fade var(--xt-brief) var(--xt-ease)}
+@media(min-width:410px){
+  .role-select .auth-label>span{display:inline;margin-left:10px}
+}
 @media(max-width:520px){
-  .role-select .auth-stage{padding:108px 22px 38px;align-items:safe center}
+  .role-select .auth-stage{align-items:safe center}
   .role-select .auth-panel{padding:18px 23px 28px;border-radius:24px}
 }
-@media(prefers-reduced-motion:reduce){
-  .role-select .scroll-area{transition:none}
-  .role-select[data-auth-route="login"] .scroll-area{filter:none}
+@media(max-height:870px), (max-width:520px) {
+  .role-select .auth-stage{padding:20px 16px 22px}
+  .role-select .auth-panel{padding-block:12px 24px}
+  .role-select .auth-heading{margin:0 0 10px}
+  .role-select .auth-heading h2{font-size:22px}
+  .role-select .auth-heading p{margin-top:2px}
+  .role-select .auth-emblem{display:none}
+  .role-select .auth-back{margin-bottom:0}
+  .role-select .auth-tabs{margin-bottom:14px}
+  .role-select .auth-fields{gap:12px}
+  .role-select .auth-label{margin-bottom:4px}
+  .role-select .auth-input,.role-select .auth-submit{height:46px}
+  .role-select .auth-action{margin-top:-4px}
+  .role-select .auth-code-send{width:92px;padding:0 6px}
+}
+@media(max-height:635px) {
+  .role-select .auth-stage{padding-block:8px 16px}
+  .role-select .auth-panel{padding:8px 16px 14px}
+  .role-select .auth-back{display:flex;width:fit-content;min-height:40px}
+  .role-select .auth-heading{position:absolute;inset:8px 16px auto auto;display:flex;height:40px;align-items:center;gap:8px}
+  .role-select .auth-heading h2{font-size:17px}
+  .role-select .auth-heading p{margin:0;font-size:12px}
+  .role-select .auth-tabs{margin-bottom:10px}
+  .role-select .auth-tabs button{min-height:40px;padding-bottom:6px}
+}
+@media(max-width:309px) and (max-height:635px) {
+  .role-select .auth-heading{position:static;justify-content:center}
 }

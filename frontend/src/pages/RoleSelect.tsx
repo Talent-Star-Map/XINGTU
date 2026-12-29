@@ -21,6 +21,7 @@ export default function RoleSelect() {
   const statement = useRef<HTMLDivElement>(null)
   const entranceGroup = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [awayFromEntries, setAwayFromEntries] = useState(false)
 
   useLayoutEffect(() => {
     const html = document.documentElement
@@ -48,6 +49,7 @@ export default function RoleSelect() {
       const start = Math.max(height * .06, bottom - height + 64)
       const progress = Math.max(0, Math.min(1, (area.scrollTop - start) / Math.max(1, height * .28)))
       const eased = progress * progress * (3 - 2 * progress)
+      setAwayFromEntries(progress === 1)
       links.forEach(link => {
         link.style.setProperty('--entry-opacity', String(1 - eased))
         link.style.setProperty('--entry-blur', `${eased * 7}px`)
@@ -70,6 +72,7 @@ export default function RoleSelect() {
   function backToTop(event: React.MouseEvent<HTMLAnchorElement>) {
     if (isLogin) return
     event.preventDefault()
+    viewport.current?.querySelector<HTMLElement>('.nav .brand')?.focus({ preventScroll:true })
     scrollArea.current?.scrollTo({ top: 0 })
   }
 
@@ -78,6 +81,7 @@ export default function RoleSelect() {
       <canvas className="scene" ref={canvas} aria-hidden="true" />
       <header className={scrolled && !isLogin ? 'nav scrolled' : 'nav'}>
         <Link className="brand" to="/" onClick={backToTop}><BrandLogo /></Link>
+        {awayFromEntries && !isLogin && <Link className="entry-return" to="/" onClick={backToTop}>选择身份</Link>}
         <button className="icon-btn" type="button" onClick={toggle}
           aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>
           {theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}

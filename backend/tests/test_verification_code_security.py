@@ -1,5 +1,6 @@
 """验证码接口离线回归：内存数据库、模拟邮件，不访问实际邮箱或云数据库。"""
 import contextlib
+from datetime import datetime, timedelta, timezone
 import io
 import os
 from pathlib import Path
@@ -43,7 +44,8 @@ class VerificationCodeSecurityTests(unittest.TestCase):
 
     def test_send_failure_never_returns_or_logs_code_and_preserves_previous_code(self):
         with self.sessions() as session:
-            session.add(VerifyCode(target='test@example.com', code='111111'))
+            session.add(VerifyCode(target='test@example.com', code='111111',
+                                    created_at=datetime.now(timezone.utc) - timedelta(minutes=2)))
             session.commit()
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(auth.secrets, 'choice', return_value='6'), \
@@ -64,7 +66,8 @@ class VerificationCodeSecurityTests(unittest.TestCase):
 
     def test_success_saves_delivered_code_without_returning_it(self):
         with self.sessions() as session:
-            session.add(VerifyCode(target='test@example.com', code='111111'))
+            session.add(VerifyCode(target='test@example.com', code='111111',
+                                    created_at=datetime.now(timezone.utc) - timedelta(minutes=2)))
             session.commit()
         with patch.object(auth.secrets, 'choice', return_value='6'), patch.object(auth, 'send_email') as send:
             response = client.post('/api/auth/send-code', json={'account': 'test@example.com'})
@@ -83,7 +86,7 @@ class VerificationCodeSecurityTests(unittest.TestCase):
 
     def test_database_failure_does_not_send_code(self):
         from unittest.mock import MagicMock
-        session = MagicMock()
+        session = MagicMock(wraps=self.sessions())
         session.flush.side_effect = RuntimeError('storage unavailable')
         with patch.object(auth, 'get_session', return_value=session), patch.object(auth, 'send_email') as send:
             response = client.post('/api/auth/send-code', json={'account': 'test@example.com'})
@@ -91,6 +94,23 @@ class VerificationCodeSecurityTests(unittest.TestCase):
         send.assert_not_called()
         session.rollback.assert_called_once()
         session.close.assert_called_once()
+
+    def test_immediate_resend_preserves_delivered_code(self):
+        with patch.object(auth, 'send_email') as send:
+            first = client.post('/api/auth/send-code', json={'account': ' test@example.com '})
+            self.assertEqual(first.status_code, 200)
+            delivered = self.stored_codes()
+            again = client.post('/api/auth/send-code', json={'account': 'test@example.com'})
+            self.assertEqual(again.status_code, 429)
+            self.assertGreater(int(again.headers['Retry-After']), 0)
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(delivered, self.stored_codes())
+
+    def test_no_open_transaction_during_smtp(self):
+        with self.sessions() as session, patch.object(auth, 'get_session', return_value=session):
+            with patch.object(auth, 'send_email', side_effect=lambda *_: self.assertFalse(session.in_transaction())):
+                result = client.post('/api/auth/send-code', json={'account': 'test@example.com'})
+            self.assertEqual(result.status_code, 200)
 
     def test_smtp_connection_has_timeout(self):
         with patch.object(auth.smtplib, 'SMTP_SSL') as smtp:

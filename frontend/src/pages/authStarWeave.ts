@@ -8,6 +8,8 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t
 export function createAuthStarWeave(viewport: HTMLDivElement, ctx: CanvasRenderingContext2D) {
   let amount = viewport.dataset.authRoute === 'login' ? 1 : 0
   let from = amount, target = amount, started = 0
+  let duration = 1
+  const overlay = viewport.querySelector<HTMLElement>('.auth-overlay')
   let points: Point[] = []
   let center: Point = { x: 0, y: 0 }
   let outer: DOMRect | null = null
@@ -45,7 +47,8 @@ export function createAuthStarWeave(viewport: HTMLDivElement, ctx: CanvasRenderi
     const rect = relative(panel.getBoundingClientRect(), b)
     outer = rect
     const mark = panel.querySelector<HTMLElement>('[data-auth-emblem]')
-    emblem = mark ? relative(mark.getBoundingClientRect(), b) : null
+    const markRect = mark?.getBoundingClientRect()
+    emblem = markRect?.width ? relative(markRect, b) : null
     fields = Array.from(panel.querySelectorAll<HTMLElement>('[data-auth-field]')).map(e => relative(e.getBoundingClientRect(), b))
     center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     points = perimeter(rect, 16, 6)
@@ -53,14 +56,19 @@ export function createAuthStarWeave(viewport: HTMLDivElement, ctx: CanvasRenderi
   }
   function update(time: number, reduced: boolean) {
     const next = viewport.dataset.authRoute === 'login' ? 1 : 0
-    if (next !== target) { from = amount; target = next; started = time }
-    amount = reduced ? target : mix(from, target, smooth((time - started) / 1400))
+    if (next !== target) {
+      from = amount
+      target = next
+      started = time
+      duration = Math.max(1, Math.abs(target - from) * (target ? 220 : 160))
+    }
+    amount = reduced || time >= started + duration ? target : mix(from, target, smooth((time - started) / duration))
     if (amount > 0 || target) geometry()
-    const reveal = smooth((amount - .63) / .30)
-    viewport.style.setProperty('--auth-reveal', String(reveal))
-    viewport.dataset.authReady = String(target === 1 && reveal > .995)
-    const overlay = viewport.querySelector<HTMLElement>('.auth-overlay')
-    if (overlay) overlay.inert = target !== 1 || reveal < .995
+    const reveal = smooth((amount - .34) / .58)
+    const ready = target === 1 && reveal > .88
+    if (overlay && overlay.style.opacity !== String(reveal)) overlay.style.opacity = String(reveal)
+    if (viewport.dataset.authReady !== String(ready)) viewport.dataset.authReady = String(ready)
+    if (overlay && overlay.inert === ready) overlay.inert = !ready
     if (target === 0 && amount < .001) {
       outer = null; points = []
     }
@@ -122,5 +130,5 @@ export function createAuthStarWeave(viewport: HTMLDivElement, ctx: CanvasRenderi
   function nodeOpacity(core: boolean) {
     return core ? 1 - smooth((amount - .70) / .30) : 1 - smooth((amount - .84) / .16)
   }
-  return { update, morph, draw, backgroundOpacity, nodeOpacity }
+  return { update, morph, draw, backgroundOpacity, nodeOpacity, moving: () => amount !== target }
 }

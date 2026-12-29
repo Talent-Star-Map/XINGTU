@@ -10,6 +10,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from services.resume_attachments import owned_path, cached_data, metadata, remember_filename, word_pdf, pdf_page, EXTENSIONS
 from pathlib import Path
 from pydantic import BaseModel
+from contextlib import contextmanager
+import hashlib
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 from database import create_user, get_user_by_login, create_token, verify_token, get_session, get_user_model_by_role, Jobseeker, Enterprise, VerifyCode
 from services.enterprise_verification import current_verification, verification_data
 import bcrypt, secrets, re, smtplib, uuid
@@ -52,19 +56,87 @@ def send_email(to, code):
     msg['Subject'] = f'星图验证码：{code}'; msg['From'] = SMTP_USER; msg['To'] = to
     with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=10) as s: s.login(SMTP_USER, SMTP_PASS); s.send_message(msg)
 
+RESEND_SECONDS = 60
+CODE_LIFETIME = 600
+
+
+def _registration_email(value):
+    email = value.strip()
+    if (len(email) > 200 or not re.fullmatch(
+            r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", email)
+            or '..' in email or email.startswith('.') or '.@' in email):
+        raise HTTPException(400, '请输入有效的邮箱地址')
+    return email
+
+
+@contextmanager
+def _recipient_session(session, email):
+    """Only serialize the short check/insert for this recipient across API workers."""
+    engine = session.get_bind()
+    if engine.dialect.name != 'mysql':
+        yield session
+        return
+    key = 'xingtu.mail.' + hashlib.sha256(email.lower().encode()).hexdigest()[:48]
+    # MySQL named locks belong to the connection. Keep it checked out through
+    # commit and release the lock on that same connection before returning it.
+    with engine.connect() as connection:
+        with Session(bind=connection) as writer:
+            if writer.scalar(select(func.get_lock(key, 2))) != 1:
+                raise TimeoutError('Verification request busy')
+            try:
+                yield writer
+            finally:
+                writer.rollback()
+                try:
+                    connection.execute(select(func.release_lock(key)))
+                except Exception:
+                    connection.invalidate()
+                    raise
+
+
 @router.post('/send-code')
 def send_code(req: SendCodeReq):
-    if '@' not in req.account: raise HTTPException(400, '目前仅支持邮箱注册')
-    code = ''.join(secrets.choice('0123456789') for _ in range(6))
+    email = _registration_email(req.account)
     session = get_session()
+    reserved = None
     try:
-        session.query(VerifyCode).filter(VerifyCode.target == req.account).delete()
-        session.add(VerifyCode(target=req.account, code=code))
-        session.flush()
-        send_email(req.account, code)
+        # Reserve without issuing a usable code or holding a connection during SMTP.
+        with _recipient_session(session, email) as writer:
+            last = writer.query(VerifyCode.created_at, func.now()).filter_by(
+                target=email).order_by(VerifyCode.id.desc()).first()
+            if last and last[0] is not None:
+                remaining = RESEND_SECONDS - int((last[1] - last[0]).total_seconds())
+                if remaining > 0:
+                    return JSONResponse(status_code=429, headers={'Retry-After': str(remaining)}, content={
+                        'success': False, 'message': '请稍后再获取验证码', 'retry_after': remaining,
+                    })
+            claim = VerifyCode(target=email, code='')
+            writer.add(claim)
+            writer.flush()
+            claim_id = claim.id
+            writer.commit()
+            reserved = claim_id
+
+        code = ''.join(secrets.choice('0123456789') for _ in range(6))
+        send_email(email, code)
+
+        sent = session.query(VerifyCode).filter_by(id=claim_id, code='').update({
+            VerifyCode.code: code, VerifyCode.created_at: func.now(),
+        })
+        if not sent:
+            raise RuntimeError('Registration message was superseded')
+        old = session.scalars(select(VerifyCode.id).where(VerifyCode.target == email, VerifyCode.id < claim_id)).all()
+        if old:
+            session.query(VerifyCode).filter(VerifyCode.id.in_(old)).delete(synchronize_session=False)
         session.commit()
     except Exception:
         session.rollback()
+        if reserved is not None:
+            try:
+                session.query(VerifyCode).filter_by(id=reserved, code='').delete()
+                session.commit()
+            except Exception:
+                session.rollback()  # A stranded reservation expires with the resend cooldown.
         return JSONResponse(status_code=503, content={
             'success': False, 'message': '验证码发送失败，请稍后重试',
         })
@@ -72,27 +144,45 @@ def send_code(req: SendCodeReq):
         session.close()
     return {'success': True, 'message': '验证码已发送到邮箱'}
 
+
 @router.post('/register')
 def register(req: RegisterReq):
-    if not req.account or '@' not in req.account: raise HTTPException(400, '请输入有效的邮箱')
-    if len(req.password) < 8: raise HTTPException(400, '密码至少8位')
-    if not re.search(r'[a-z]', req.password): raise HTTPException(400, '密码需包含小写字母')
-    if not re.search(r'[A-Z]', req.password): raise HTTPException(400, '密码需包含大写字母')
-    if not re.search(r'\d', req.password): raise HTTPException(400, '密码需包含数字')
-    session = get_session()
-    vc = session.query(VerifyCode).filter(VerifyCode.target == req.account).order_by(VerifyCode.id.desc()).first()
-    session.close()
-    if not vc or vc.code != req.code: raise HTTPException(400, '验证码错误')
+    email = _registration_email(req.account)
+    if req.role not in ('jobseeker', 'enterprise'):
+        raise HTTPException(400, '请选择求职者或企业入口')
+    if len(req.username) > 100:
+        raise HTTPException(400, '用户名过长')
+    if len(req.password) < 8 or len(req.password.encode()) > 72:
+        raise HTTPException(400, '密码至少 8 位，最长 72 字节')
+    if not all(re.search(pattern, req.password) for pattern in ('[a-z]', '[A-Z]', '[0-9]')):
+        raise HTTPException(400, '密码需包含大小写字母和数字')
+    code = req.code.strip()
+    if not re.fullmatch(r'[0-9]{6}', code):
+        raise HTTPException(400, '请输入 6 位验证码')
+    with get_session() as session:
+        vc = session.query(VerifyCode.id, VerifyCode.code, VerifyCode.created_at, func.now()).filter(
+            VerifyCode.target == email, VerifyCode.code != '').order_by(VerifyCode.id.desc()).first()
+        if not vc or vc.created_at is None or (vc[3] - vc.created_at).total_seconds() >= CODE_LIFETIME:
+            raise HTTPException(400, '请重新获取验证码，有效期为 10 分钟')
+        if vc.code != code:
+            raise HTTPException(400, '验证码错误，请核对最新邮件')
+        code_id = vc.id
     try:
-        create_user(email=req.account, phone=None, password=req.password, role=req.role, username=req.username)
-    except ValueError as e: raise HTTPException(400, str(e))
-    return {'success': True, 'message': '注册成功，请登录'}
+        user = create_user(email=email, phone=None, password=req.password, role=req.role,
+                           username=req.username, verification_id=code_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    token = create_token(user['id'], user['role'])
+    return {'success': True, 'message': '注册成功', 'data': {**user, 'token': token}}
+
 
 @router.post('/login')
 def login(req: LoginReq):
-    user = get_user_by_login(req.account)
+    if req.role not in ('', 'jobseeker', 'enterprise'):
+        raise HTTPException(400, '请使用对应的登录入口')
+    user = get_user_by_login(req.account.strip(), req.role)
     if not user: raise HTTPException(400, '账号未注册')
-    if not bcrypt.checkpw(req.password.encode(), user['password'].encode()): raise HTTPException(400, '密码错误')
+    if len(req.password.encode()) > 72 or not bcrypt.checkpw(req.password.encode(), user['password'].encode()): raise HTTPException(400, '密码错误')
     if req.role and user['role'] != req.role:
         raise HTTPException(400, f'该账号不是{ "求职者" if req.role == "jobseeker" else "企业" }账户，请切换入口登录')
     token = create_token(user['id'], user['role'])
@@ -105,11 +195,11 @@ class AdminLoginReq(BaseModel):
 @router.post('/admin/login')
 def admin_login(req: AdminLoginReq):
     """管理员登录入口：仅允许 admins 表中的账号登录"""
-    user = get_user_by_login(req.account)
+    user = get_user_by_login(req.account.strip(), 'admin')
     # 必须命中管理员账号，否则拒绝（防止求职者/企业账号通过此接口登录管理员端）
     if not user or user['role'] != 'admin':
         raise HTTPException(400, '管理员账号不存在或账号类型错误')
-    if not bcrypt.checkpw(req.password.encode(), user['password'].encode()):
+    if len(req.password.encode()) > 72 or not bcrypt.checkpw(req.password.encode(), user['password'].encode()):
         raise HTTPException(400, '密码错误')
     token = create_token(user['id'], 'admin')
     return {'success': True, 'data': {k: v for k, v in user.items() if k != 'password'} | {'token': token}}

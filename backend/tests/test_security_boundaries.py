@@ -111,7 +111,8 @@ class VerificationCodeTests(unittest.TestCase):
 
     def test_send_failure_does_not_leak_or_persist_new_code(self):
         with self.session_factory() as session:
-            session.add(VerifyCode(target='test@example.com', code='111111'))
+            session.add(VerifyCode(target='test@example.com', code='111111',
+                                   created_at=datetime.now(timezone.utc) - timedelta(minutes=2)))
             session.commit()
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(auth.secrets, 'choice', return_value='6'), \

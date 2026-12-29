@@ -245,24 +245,27 @@ export function mountRoleSelectGalaxy(
 
   let pointerId: number | null = null
   viewport.addEventListener('pointermove', e => {
-    if (reduced || e.pointerType !== 'mouse') return
+    if (reduced || viewport.dataset.authRoute === 'login' || e.pointerType !== 'mouse') return
     const bounds = viewport.getBoundingClientRect()
     mx = e.clientX - bounds.left
     my = e.clientY - bounds.top
     tpx = (mx / W - .5) * 80
     tpy = (my / H - .5) * 50
+    wake(430)
     if (pointerId !== e.pointerId) return
 
-    yawVel = (e.clientX - dragX) * .0045
-    pitchVel = (e.clientY - dragY) * .003
+    const dx = (e.clientX - dragX) * .0045
+    const dy = (e.clientY - dragY) * .003
+    yawVel = Math.max(-.05, Math.min(.05, dx))
+    pitchVel = Math.max(-.03, Math.min(.03, dy))
     dragX = e.clientX
     dragY = e.clientY
-    rotYaw += yawVel
-    rotPitch = Math.max(-.55, Math.min(.55, rotPitch + pitchVel))
+    rotYaw += dx
+    rotPitch = Math.max(-.55, Math.min(.55, rotPitch + dy))
   }, options)
 
   viewport.addEventListener('pointerdown', e => {
-    if (reduced || e.pointerType !== 'mouse' || e.button !== 0) return
+    if (reduced || viewport.dataset.authRoute === 'login' || e.pointerType !== 'mouse' || e.button !== 0) return
     const target = e.target
     if (!(target instanceof Element) || target.closest('a, button, input, label, .auth-panel, .block, .feats, .foot')) return
     pointerId = e.pointerId
@@ -279,6 +282,7 @@ export function mountRoleSelectGalaxy(
     if (pointerId !== null && viewport.hasPointerCapture(pointerId)) {
       viewport.releasePointerCapture(pointerId)
     }
+    if (pointerId !== null && !events.signal.aborted) wake(450)
     pointerId = null
     dragging = false
     viewport.classList.remove('dragging')
@@ -290,6 +294,7 @@ export function mountRoleSelectGalaxy(
   viewport.addEventListener('pointerleave', () => {
     tpx = tpy = 0
     mx = my = -1e4
+    if (!reduced && viewport.dataset.authRoute !== 'login') wake(380)
   }, options)
 
   const FOCAL = 1000, CAM = 1380;        /* CAM 拉远，把外围的小星图也收进画面 */
@@ -495,29 +500,28 @@ export function mountRoleSelectGalaxy(
 
   const readingAreas = Array.from(viewport.querySelectorAll<HTMLElement>('.hero h1, .hero .lede, .cards, .admin, .nav'));
 
-  function frame(t: number) {
-    if (!W || !H) return;
-    const time = reduced ? 2600 : t;
-    const light = viewport.dataset.roleTheme === 'light';
-    const ft = focusT();
-    const authAmount = auth.update(t, reduced);
+  let sceneTime = 0
+  function frame(t: number, elapsed: number) {
+    if (!W || !H) return
+    const time = reduced ? 2600 : sceneTime
+    const light = viewport.dataset.roleTheme === 'light'
+    const ft = focusT()
+    const authAmount = auth.update(t, reduced)
+    const follow = 1 - Math.exp(-elapsed / 80)
+    px += (tpx * (1 - ft * .5) - px) * follow
+    py += (tpy * (1 - ft * .5) - py) * follow
 
-    px += (tpx * (1 - ft * .5) - px) * .045;
-    py += (tpy * (1 - ft * .5) - py) * .045;
-
-    if (reduced) { rotY = .3; tiltX = -.1; }
-    else if (!dragging) {
-      /* 松手后惯性衰减；自然摆动始终存在，手动旋转叠加其上 */
-      yawVel *= .94; pitchVel *= .94;
-      rotYaw += yawVel;
-      rotPitch += pitchVel;
-      rotPitch = Math.max(-.55, Math.min(.55, rotPitch));
-
-      rotY = Math.sin(time * .000038) * .42 + rotYaw;
-      tiltX = -0.09 + Math.sin(time * .00005) * .045 + rotPitch;
-    } else {
-      rotY = Math.sin(time * .000038) * .42 + rotYaw;
-      tiltX = -0.09 + Math.sin(time * .00005) * .045 + rotPitch;
+    if (reduced) { rotY = .3; tiltX = -.1 }
+    else {
+      if (!dragging) {
+        const decay = Math.exp(-elapsed / 88)
+        rotYaw += yawVel * (1 - decay) * 5
+        rotPitch = Math.max(-.55, Math.min(.55, rotPitch + pitchVel * (1 - decay) * 5))
+        yawVel *= decay
+        pitchVel *= decay
+      }
+      rotY = Math.sin(time * .000038) * .42 + rotYaw
+      tiltX = -0.09 + Math.sin(time * .00005) * .045 + rotPitch
     }
 
     const focal = FOCAL * (1 + ft * .10) * Math.min(1, W / 640) * Math.max(1, Math.min(1.42, H / 900));
@@ -561,7 +565,7 @@ export function mountRoleSelectGalaxy(
     /* 悬停进度平滑过渡 */
     galaxies.forEach(g => {
       const target = hoverId === g.id ? 1 : 0;
-      hoverAmt[g.id] = (hoverAmt[g.id] || 0) + (target - (hoverAmt[g.id] || 0)) * .10;
+      hoverAmt[g.id] = (hoverAmt[g.id] || 0) + (target - (hoverAmt[g.id] || 0)) * follow;
     });
 
     /* 主图的中心（用于画光晕） */
@@ -716,22 +720,50 @@ export function mountRoleSelectGalaxy(
     ctx.globalAlpha = 1;
   }
 
+  // A static background costs no frames. Advance scene time only while moving,
+  // independently of route time so returning to an idle tab cannot teleport stars.
+  let movingUntil = 0, previous = 0
   function tick(time: number) {
     animationFrame = 0
-    frame(time)
-    if (!reduced) animationFrame = requestAnimationFrame(tick)
+    if (document.hidden || events.signal.aborted) return
+    const elapsed = previous ? Math.min(34, Math.max(0, time - previous)) : 16
+    sceneTime += elapsed
+    frame(time, elapsed)
+    if (!reduced && (time < movingUntil || (W && H && auth.moving()))) {
+      previous = time
+      refresh()
+    } else previous = 0
   }
 
   function refresh() {
-    if (!animationFrame) animationFrame = requestAnimationFrame(tick)
+    if (!animationFrame && !document.hidden && !events.signal.aborted) animationFrame = requestAnimationFrame(tick)
   }
+  function wake(duration: number) {
+    if (!reduced) movingUntil = Math.max(movingUntil, performance.now() + duration)
+    refresh()
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      endDrag()
+      cancelAnimationFrame(animationFrame)
+      previous = animationFrame = movingUntil = 0
+    } else refresh()
+  }, options)
 
   const observer = new ResizeObserver(() => {
     resize()
     refresh()
   })
   observer.observe(viewport)
-  const themeObserver = new MutationObserver(refresh)
+  const themeObserver = new MutationObserver(changes => {
+    if (changes.some(change => change.attributeName === 'data-auth-route')) {
+      endDrag()
+      mx = my = -1e4
+      tpx = tpy = 0
+      movingUntil = 0
+      refresh()
+    } else refresh()
+  })
   themeObserver.observe(viewport, { attributes: true, attributeFilter: ['data-role-theme', 'data-auth-route'] })
   const authObserver = new ResizeObserver(refresh)
   const authContent = viewport.querySelector('.auth-overlay')
@@ -754,13 +786,14 @@ export function mountRoleSelectGalaxy(
       endDrag()
       mx = my = -1e4
       px = py = tpx = tpy = 0
+      yawVel = pitchVel = movingUntil = 0
       for (const id of Object.keys(hoverAmt)) delete hoverAmt[id]
     }
     refresh()
   }, options)
 
   resize()
-  refresh()
+  wake(viewport.dataset.authRoute === 'login' ? 0 : 360)
   return () => {
     events.abort()
     observer.disconnect()

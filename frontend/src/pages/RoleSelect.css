@@ -10,7 +10,7 @@ html[data-auth-layout="true"]{zoom:1}
 .role-select{
     --ink:#F2F5FB;
     --closing-surface:#05070D;
-    --ink2:#A2AEC5;
+    --ink2:#C1CDE2;
     --ink3:#66718A;
     --line:rgba(255,255,255,.10);
     --line2:rgba(255,255,255,.20);
@@ -22,7 +22,7 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select[data-role-theme="light"]{
     --ink:#0B1019;
     --closing-surface:#F6F8FC;
-    --ink2:#4C5669;
+    --ink2:#414C61;
     --ink3:#8B95A7;
     --line:rgba(11,16,25,.10);
     --line2:rgba(11,16,25,.22);
@@ -71,7 +71,7 @@ html[data-auth-layout="true"]{zoom:1}
     display:flex;align-items:center;justify-content:space-between;
     padding:0 clamp(20px,4vw,52px);
     border-bottom:1px solid transparent;
-    transition:background .35s,border-color .35s,backdrop-filter .35s;
+    transition:background-color var(--xt-brief) var(--xt-ease),border-color var(--xt-brief) var(--xt-ease);
   }
   .role-select .nav.scrolled{
     background:color-mix(in srgb,#05070E 66%,transparent);
@@ -82,6 +82,10 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select[data-role-theme="light"] .nav.scrolled{background:rgba(247,249,253,.74)}
   .role-select .brand{display:flex;align-items:center;gap:10px;font-size:15.5px;font-weight:600;letter-spacing:.06em}
   .role-select .brand .mark{width:23px;height:23px;overflow:visible;color:var(--ink)}
+  .role-select .entry-return{
+    margin-left:auto;display:inline-flex;min-height:44px;align-items:center;color:var(--ink);
+    padding-inline:10px;font-size:14px;font-weight:500;animation:xt-fade var(--xt-brief) var(--xt-ease);
+  }
   .role-select .icon-btn{
     width:36px;height:36px;display:grid;place-items:center;border-radius:10px;
     background:transparent;border:1px solid transparent;color:var(--ink2);
@@ -129,7 +133,7 @@ html[data-auth-layout="true"]{zoom:1}
     width:clamp(308px,21.4vw,440px);padding:24px 24px 23px;border-radius:18px;text-align:left;
     background:transparent;border:1px solid transparent;
     display:flex;flex-direction:column;position:relative;overflow:hidden;
-    transition:transform .36s cubic-bezier(.22,.7,.3,1);
+    transition:transform var(--xt-brief) var(--xt-ease);
   }
   .role-select .card:nth-child(2){--entry-rgb:170,216,221}
   .role-select[data-role-theme="light"] .card{--entry-rgb:95,83,151}
@@ -137,7 +141,7 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select .card::before{
     content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
     background:radial-gradient(ellipse at 37% 43%,rgba(var(--entry-rgb),.075),transparent 70%);
-    opacity:.6;transition:opacity .45s ease;
+    opacity:.6;transition:opacity var(--xt-brief) var(--xt-ease);
   }
   .role-select .card:hover{transform:translateY(-3px)}
   .role-select .card:is(:hover,:focus-visible)::before{opacity:1}
@@ -145,9 +149,9 @@ html[data-auth-layout="true"]{zoom:1}
     position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
     color:rgb(var(--entry-rgb));opacity:.5;
     filter:brightness(1) drop-shadow(0 0 0px rgba(var(--entry-rgb),0));
-    transition:opacity .45s ease,filter .45s ease;
+    transition:opacity var(--xt-brief) var(--xt-ease),filter var(--xt-brief) var(--xt-ease);
   }
-  .role-select .entry-orbit path{transition:stroke-width .45s ease}
+  .role-select .entry-orbit path{transition:stroke-width var(--xt-brief) var(--xt-ease)}
   .role-select .card:is(:hover,:focus-visible) .entry-orbit{
     opacity:1;filter:brightness(1.65) drop-shadow(0 0 3px rgba(var(--entry-rgb),.65));
   }
@@ -156,7 +160,7 @@ html[data-auth-layout="true"]{zoom:1}
     position:relative;display:inline-flex;width:18px;height:18px;flex:none;
     color:rgb(var(--entry-rgb));
     filter:drop-shadow(0 0 4px rgba(var(--entry-rgb),.6));
-    transition:filter .4s ease;
+    transition:filter var(--xt-brief) var(--xt-ease);
   }
   .role-select .entry-star::before{
     content:"";position:absolute;inset:-13px;pointer-events:none;
@@ -167,7 +171,7 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select .card-top{display:flex;align-items:center;justify-content:space-between;position:relative;z-index:1}
   .role-select .card-title{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600}
   .role-select .card-title svg{width:18px;height:18px}
-  .role-select .card-arrow{width:16px;height:16px;color:var(--ink3);transition:transform .36s,color .36s}
+  .role-select .card-arrow{width:16px;height:16px;color:var(--ink3);transition:transform var(--xt-brief) var(--xt-ease),color var(--xt-brief)}
   .role-select .card:hover .card-arrow{transform:translateX(4px);color:var(--accent)}
   .role-select .card-desc{margin-top:11px;font-size:13.5px;color:var(--ink2);line-height:1.7;position:relative;z-index:1}
 
@@ -196,7 +200,7 @@ html[data-auth-layout="true"]{zoom:1}
     letter-spacing:-.02em;line-height:1.35;
     color:var(--ink);
   }
-  .role-select .statement h2 span{display:block;color:var(--ink3);font-size:.56em;letter-spacing:.02em;margin-top:10px;font-weight:400}
+  .role-select .statement h2 span{display:block;color:var(--ink2);font-size:.56em;letter-spacing:.02em;margin-top:10px;font-weight:400}
   .role-select .statement p{
     margin-top:22px;font-size:14px;color:var(--ink2);
     line-height:1.95;letter-spacing:.01em;
@@ -245,30 +249,21 @@ html[data-auth-layout="true"]{zoom:1}
     position:relative;z-index:2;
     max-width:1240px;margin:0 auto;padding:110px clamp(20px,4vw,52px) 56px;
     display:flex;align-items:center;justify-content:space-between;gap:16px;
-    font-size:12.5px;color:var(--ink3);flex-wrap:wrap;
+    font-size:12.5px;color:var(--ink2);flex-wrap:wrap;
   }
   .role-select .foot .brand{font-size:13px}
 
   /* ═══════ 入场 ═══════ */
-  .role-select .rise{opacity:0;transform:translateY(16px);animation:role-select-rise 1s cubic-bezier(.22,.7,.3,1) forwards}
+  .role-select .rise{opacity:0;transform:translateY(6px);animation:role-select-rise var(--xt-enter) var(--xt-ease) forwards}
   @keyframes role-select-rise{to{opacity:1;transform:none}}
-  .role-select .d1{animation-delay:.05s}
-  .role-select .d2{animation-delay:.15s}
-  .role-select .d3{animation-delay:.27s}
-  .role-select .d4{animation-delay:.4s}
-  .role-select .d5{animation-delay:.52s}
-
-  .role-select .mark .n{transform-box:fill-box;transform-origin:center;animation:role-select-node-pulse 5.2s ease-in-out infinite}
-  .role-select .mark .n2{animation-delay:-1.7s}
-  .role-select .mark .n3{animation-delay:-3.3s}
-  .role-select .mark .n4{animation-delay:-4.4s}
-  @keyframes role-select-node-pulse{0%,100%{opacity:.5}50%{opacity:1}}
-
+  .role-select .d2{animation-delay:25ms}
+  .role-select .d3{animation-delay:45ms}
+  .role-select .d4{animation-delay:65ms}
+  .role-select .d5{animation-delay:85ms}
 
   @media (prefers-reduced-motion:reduce){
     .role-select :is(.cards,.admin){filter:none}
     .role-select .rise{animation:none;opacity:1;transform:none}
-    .role-select .mark .n{animation:none}
   }
 
   @media (max-width:900px){

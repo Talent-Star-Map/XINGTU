@@ -418,56 +418,54 @@ def init_db():
 def get_session():
     return SessionLocal()
 
-def create_user(email, phone, password, role, username=''):
+def create_user(email, phone, password, role, username='', *, verification_id=None):
     import bcrypt
+    from sqlalchemy.exc import IntegrityError
     hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-    session = get_session()
-    try:
-        if role == 'enterprise':
-            user = Enterprise(
-                email=email, phone=phone,
-                username=username or (email or phone or '').split('@')[0],
-                password=hashed
-            )
-        else:
-            user = Jobseeker(
-                email=email, phone=phone,
-                username=username or (email or phone or '').split('@')[0],
-                password=hashed
-            )
-        session.add(user); session.commit()
-        return {'id': user.id, 'email': user.email, 'phone': user.phone,
-                'username': user.username, 'role': role}
-    except Exception as e:
-        session.rollback()
-        if 'Duplicate' in str(e): raise ValueError('邮箱或手机号已注册')
-        raise
-    finally:
-        session.close()
+    with get_session() as session:
+        if verification_id is not None:
+            used = session.query(VerifyCode).filter_by(id=verification_id, target=email).delete()
+            if used != 1:
+                raise ValueError('验证码已失效，请重新获取')
+        model = get_user_model_by_role(role)
+        user = model(email=email, phone=phone, password=hashed,
+                     username=username or (email or phone or '').split('@')[0])
+        session.add(user)
+        try:
+            session.flush()
+            data = dict(id=user.id, email=user.email, phone=user.phone, username=user.username, role=role)
+            session.commit()
+            return data
+        except IntegrityError as exc:
+            session.rollback()
+            if 'Duplicate' in str(exc.orig) or 'UNIQUE constraint failed' in str(exc.orig):
+                raise ValueError('邮箱或手机号已注册，请直接登录') from exc
+            raise
 
-def get_user_by_login(login):
-    session = get_session()
-    try:
-        user = session.query(Jobseeker).filter(
-            (Jobseeker.email == login) | (Jobseeker.phone == login)
-        ).first()
-        if user:
-            return dict(id=user.id, email=user.email, phone=user.phone,
-                        username=user.username, password=user.password, role='jobseeker')
-        user = session.query(Enterprise).filter(
-            (Enterprise.email == login) | (Enterprise.phone == login)
-        ).first()
-        if user:
-            return dict(id=user.id, email=user.email, phone=user.phone,
-                        username=user.username, password=user.password, role='enterprise')
-        # 管理员只允许邮箱登录，无手机号字段
-        user = session.query(Admin).filter(Admin.email == login).first()
-        if user:
-            return dict(id=user.id, email=user.email, phone=None,
-                        username=user.username or '管理员', password=user.password, role='admin')
-        return None
-    finally:
-        session.close()
+
+def get_user_by_login(login, role=''):
+    # A person can manage an employer and a personal account with the same email.
+    if role == 'admin':
+        models = [('admin', Admin)]
+    else:
+        models = [('jobseeker', Jobseeker), ('enterprise', Enterprise)]
+        if role == 'enterprise':
+            models.reverse()
+    with get_session() as session:
+        for identity, model in models:
+            fields = [model.id, model.email, model.username, model.password]
+            match = model.email == login
+            if identity != 'admin':
+                fields.append(model.phone)
+                if '@' not in login:
+                    match = model.phone == login
+            row = session.query(*fields).filter(match).first()
+            if row:
+                return dict(id=row.id, email=row.email, phone=getattr(row, 'phone', None),
+                            username=row.username or ('管理员' if identity == 'admin' else ''),
+                            password=row.password, role=identity)
+    return None
+
 
 def get_user_model_by_role(role):
     """根据 role 返回对应的模型类"""
