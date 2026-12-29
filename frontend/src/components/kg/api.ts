@@ -5,8 +5,8 @@
 
 const TOKEN = () => localStorage.getItem('xingtu_token') || ''
 
-async function getJson<T = any>(url: string): Promise<T> {
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${TOKEN()}` } })
+async function getJson<T = any>(url: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(url, { signal, headers: { Authorization: `Bearer ${TOKEN()}` } })
   if (!r.ok) throw new Error(`${url} → ${r.status}`)
   const j = await r.json()
   if (!j.success) throw new Error(j.message || 'API error')
@@ -39,7 +39,7 @@ export const kgApi = {
   removeAttachment: (id: string) => fetch(`/api/kg/chat/attachments/${encodeURIComponent(id)}`, {
     method: 'DELETE', headers: { Authorization: `Bearer ${TOKEN()}` },
   }),
-  personalGraph: () => getJson('/api/kg/personal/graph'),
+  personalGraph: (signal?: AbortSignal) => getJson('/api/kg/personal/graph', signal),
   overview: () => getJson('/api/kg/jobs/overview'),
   catalog: (includeUnverified = false, techStack = '', level = '') => {
     const p = new URLSearchParams({ include_unverified: String(includeUnverified) })

@@ -59,7 +59,7 @@ export default function MySkillGraph() {
   } as const
 
   return (
-    <div className="max-w-[1440px] mx-auto px-6 py-8">
+    <div className="max-w-[1440px] mx-auto px-3 py-4 sm:px-6 sm:py-8">
       <div className="flex gap-8">
         <div className="hidden xl:block"><ProfileSidebar /></div>
 
@@ -67,7 +67,7 @@ export default function MySkillGraph() {
           {/* ── 3D 能力星系 ── */}
           <PersonalExperienceGraph onOpenResume={() => setPage('resume-center')} />
           {/* ── 已掌握技能 ── */}
-          <section className="rounded-2xl border p-8" style={sectionStyle}>
+          <section className="rounded-2xl border p-4 sm:p-8" style={sectionStyle}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
                 已掌握技能 · {skillCount}
@@ -91,7 +91,7 @@ export default function MySkillGraph() {
           </section>
 
           {/* ── 最近诊断 ── */}
-          <section className="rounded-2xl border p-8" style={sectionStyle}>
+          <section className="rounded-2xl border p-4 sm:p-8" style={sectionStyle}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
                 诊断记录 · {historyCount ?? '—'}
@@ -124,7 +124,7 @@ export default function MySkillGraph() {
           </section>
 
           {/* ── 待补齐技能 ── */}
-          <section className="rounded-2xl border p-8" style={sectionStyle}>
+          <section className="rounded-2xl border p-4 sm:p-8" style={sectionStyle}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
                 最近待补技能{!pending && missingSorted.length > 0 ? ` · ${missingSorted.length}` : ''}

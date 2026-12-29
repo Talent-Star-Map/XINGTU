@@ -6,15 +6,17 @@
   --xt-ease: cubic-bezier(.2,0,0,1);
   --xt-exit: cubic-bezier(.4,0,1,1);
 }
+@keyframes xt-settle {from {transform:translateY(5px);} to {transform:none;}}
 @keyframes xt-in {from {opacity:0; transform:translateY(4px);} to {opacity:1;transform:none;}}
 @keyframes xt-fade {from {opacity:0;} to {opacity:1;}}
 @keyframes xt-check {from {opacity:.2; transform:scale(.9);} to {opacity:1; transform:none;}}
 @media screen and (prefers-reduced-motion:no-preference) {
   .xt-stat {display:inline-block;animation:xt-fade var(--xt-brief) var(--xt-ease);}
   .xt-screen:not([hidden]) {animation:xt-fade var(--xt-brief) var(--xt-ease);}
-  .xt-pop, dialog[open], .xt-mobile-menu, .editor-export ul, .editor-health > div, .editor-notice {
+  .xt-pop, .xt-mobile-menu, .editor-export ul, .editor-health > div, .editor-notice {
     animation:xt-in var(--xt-enter) var(--xt-ease);
   }
+  dialog[open] {animation:xt-settle var(--xt-brief) var(--xt-ease);}
   dialog[open]::backdrop {animation:xt-fade var(--xt-brief) var(--xt-ease);}
   .save-state[data-state=saved] svg, .compose-skills [aria-pressed=true] svg {animation:xt-check var(--xt-brief) var(--xt-ease);}
   :where(button, a, input, textarea, select, summary) {

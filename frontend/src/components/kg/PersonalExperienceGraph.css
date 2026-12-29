@@ -59,7 +59,18 @@
 .peg-directory button{font-size:11px;padding:5px 8px;text-align:left;border:1px solid var(--peg-line);background:var(--peg-panel);color:var(--peg-text);border-radius:4px}
 .peg-directory button>span{color:var(--peg-muted);font-size:10px;margin-right:7px}
 .peg-state{padding:45px 28px;min-height:180px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px;color:var(--peg-muted);font-size:13px;text-align:center}
-.peg-state button{background:none;border:0;color:var(--peg-accent)}
+.peg-state button,.peg-refresh button{background:none;border:0;color:var(--peg-accent)}
+.peg-refresh{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:0 24px 14px;color:var(--peg-muted);font-size:13px}
+.peg-loading{min-height:650px}
+.peg-detail,.peg-directory{overflow-wrap:anywhere}
+@media(max-width:760px){
+  .peg-loading{min-height:780px}
+  .peg-shell .peg-header{padding:18px 16px 14px}
+  .peg-shell .peg-summary{padding-inline:16px}
+  .peg-shell .peg-header .peg-tools{flex-wrap:wrap;justify-content:flex-start}
+  .peg-shell .peg-tools button,.peg-shell .peg-zoom button{min-height:34px;min-width:34px}
+  .peg-shell .peg-header .peg-tools button:has(span){padding:0 7px}
+}
 .peg-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;padding:30px;color:var(--peg-muted);text-align:center}
 @media(max-width:1100px){.peg-body{grid-template-columns:minmax(0,1fr) 230px}.peg-header{padding:22px}.peg-detail{padding:22px 16px}}
 @media(max-width:760px){.peg-body{grid-template-columns:1fr}.peg-stage{min-height:390px}.peg-detail{border-left:0;border-top:1px solid var(--peg-line);max-height:340px}.peg-header{padding:20px 17px;align-items:flex-start;gap:8px}.peg-header h2{font-size:19px}.peg-tools{flex-wrap:wrap;justify-content:flex-end;max-width:76px}.peg-tools button{width:29px;height:29px}.peg-summary{padding:0 17px 16px;gap:11px}.peg-source{max-width:100%;margin-left:0;width:100%}.peg-viewport .peg-label{max-width:130px}.peg-bottom{align-items:flex-start;flex-direction:column}.peg-footer{padding:12px 17px}.peg-legend{gap:10px}}
