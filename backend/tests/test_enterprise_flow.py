@@ -36,6 +36,36 @@ class HiringJourney(unittest.TestCase):
     def fetch(self, path, **query):
         return client.get(path, headers=self.auth, params=query).json()['data']
 
+    def test_photo_validation_and_single_company_update(self):
+        from pathlib import Path
+        from io import BytesIO
+        from tempfile import TemporaryDirectory
+        from PIL import Image, PngImagePlugin
+        from routers import auth
+        with TemporaryDirectory() as root, patch.object(auth, 'UPLOAD_DIR', root):
+            directory = Path(root, 'avatars')
+            directory.mkdir()
+            def upload(data, headers=self.auth):
+                return client.post('/api/auth/avatar', headers=headers, files={'file': ('a.png', data, 'image/png')})
+            self.assertEqual(upload(b'not image data').status_code, 400)
+            self.assertEqual(upload(b'a' * (5 * 1024 * 1024 + 1)).status_code, 413)
+            self.assertFalse(list(directory.iterdir()))
+            image = BytesIO()
+            meta = PngImagePlugin.PngInfo()
+            meta.add_text('secret', 'do not publish')
+            Image.new('RGB', (1024, 512)).save(image, format='PNG', pnginfo=meta)
+            for role, uid in [('enterprise', self.eid), ('jobseeker', self.uid)]:
+                who = header(role, uid)
+                url = upload(image.getvalue(), who).json()['data']['url']
+                with Image.open(directory / url.split('/')[-1]) as result:
+                    self.assertEqual(result.size, (768, 384))
+                    self.assertNotIn('secret', result.info)
+                profile = client.get('/api/auth/profile', headers=who).json()['data']
+                self.assertEqual(profile['avatar'], url)
+                if role == 'enterprise':
+                    self.assertEqual(profile['company_logo'], url)
+                    self.assertEqual(profile['verified'], 1)
+
     def test_recompute_preserves_score_contract_status_and_conversation(self):
         job = self.create(skills='Python；SQL，Python')
         self.assertEqual(job['skills_required'], 'Python,SQL')
@@ -106,11 +136,25 @@ class HiringJourney(unittest.TestCase):
             self.assertEqual([row['id'] for row in compare('compare')['data']['candidates']], selected)
             ai.return_value = {'success': True, 'data': {'ranking': [{'candidate_id': 1}]}}
             self.assertFalse(compare('deep-compare')['success'])
-            ai.return_value = {'success': True, 'data': {'ranking': [{'candidate_id': 2}, {'candidate_id': 1}]}}
-            self.assertEqual([r['candidate_id'] for r in compare('deep-compare')['data']['ranking']], selected[::-1])
+            items = [{'candidate_id': i, 'recommendation': '如何验证？', 'private': 'discard'} for i in (2, 1)]
+            def respond(items):
+                ai.return_value = {'success': True, 'data': {'overall_summary': '对比', 'ranking': items}}
+                return compare('deep-compare')
+            for bad in ({'candidate_id': 1}, {'candidate_id': 2.1}, {'strengths': 'text'}, {'recommendation': ' '}):
+                self.assertFalse(respond([{**items[0], **bad}, items[1]])['success'])
+            result = respond(items)['data']['ranking']
+            self.assertEqual([r['candidate_id'] for r in result], selected)
+            self.assertNotIn('private', result[0])
+            self.assertEqual(result[0]['strengths'], [])
             payload = ai.call_args.args[0]
             self.assertEqual([c['id'] for c in payload], [1, 2])
             self.assertFalse(any(k in str(payload) for k in ('Confidential', 'DoNotDisplay', 'PrivateCity', '17K')))
+
+        from services import deerflow_compare
+        with patch.object(deerflow_compare, '_call_llm', return_value='invalid') as model:
+            self.assertFalse(compare('deep-compare')['success'])
+            self.assertEqual(model.call_count, 1)
+            self.assertNotIn('Confidential', model.call_args.args[1])
 
     def test_posting_and_linked_accounts_are_preserved(self):
         for body in ({'title': '  '}, {'title': '岗位', 'salary_min': 30, 'salary_max': 15}):

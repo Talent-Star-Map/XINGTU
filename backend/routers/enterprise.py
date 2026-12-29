@@ -13,7 +13,7 @@ from services.conversations import ReadWindow, history, inbox, mark_incoming, un
 from services.posting_evidence import comparable_pay, recruitment_filter
 from database import get_neo4j_driver
 from services import candidate_pool
-from services.deerflow_compare import run_deep_compare
+from services.deerflow_compare import Comparison, run_deep_compare
 # 库里存的是 UTC，返回前统一转北京时间（time_util.fmt）
 from time_util import fmt
 # services 模块已迁移到 services/ 子目录
@@ -62,6 +62,7 @@ def _own_record(session, match_record_id: int, eid: int) -> MatchRecord:
 @router.get('/candidates')
 def list_candidates(
     job_id: int | None = Query(None, ge=1),
+    mode: str = Query('', pattern='^(high|pending)?$'),
     keyword: str = Query('', max_length=100, description='按候选人代号、岗位或匹配技能过滤'),
     page: int = Query(1, ge=1),
     size: int = Query(10, ge=1, le=100),
@@ -71,7 +72,7 @@ def list_candidates(
     with get_session() as session:
         if job_id is not None:
             _own_job(session, job_id, eid)
-        return {'success': True, 'data': candidate_pool.candidates(session, eid, job_id, keyword, page, size)}
+        return {'success': True, 'data': candidate_pool.candidates(session, eid, job_id, keyword, page, size, mode)}
 
 
 @router.post('/run-match')
@@ -209,13 +210,16 @@ def deep_compare_candidates(req: CompareReq, ent: dict = Depends(require_enterpr
         result = run_deep_compare(payload, job)
         if not result.get('success'):
             return _err('DEEP_COMPARE_FAILED', 'AI 暂时不可用，仍可查看岗位维度对比')
-        data = result['data']
+        data = Comparison.model_validate(result['data']).model_dump()
         ranked = data['ranking']
-        if len(ranked) != len(labels) or {int(r['candidate_id']) for r in ranked} != labels.keys():
-            raise ValueError('Incomplete ranking')
-        for item in ranked:
-            index = int(item['candidate_id'])
-            item.update(candidate_id=labels[index]['id'], candidate_name=f"候选人{index}（{labels[index]['name']}）")
+        by_id = {r['candidate_id']: r for r in ranked}
+        if len(ranked) != len(labels) or by_id.keys() != labels.keys():
+            raise ValueError('Incomplete comparison')
+        # Preserve the recruiter's selection order, regardless of model order.
+        data['ranking'] = [
+            {**by_id[i], 'candidate_id': row['id'], 'candidate_name': f"候选人{i} · {row['name']}"}
+            for i, row in labels.items()
+        ]
         return {'success': True, 'data': data, 'message': 'AI 深度分析完成'}
     except Exception:
         return _err('DEEP_COMPARE_ERROR', 'AI 结果不完整，仍可查看岗位维度对比')

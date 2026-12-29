@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Building, Globe, Users, Tag, MapPin, X, Loader2, ShieldCheck, ShieldOff, Star } from 'lucide-react'
+import { ProfileImage } from './ProfilePhoto'
+import { website } from '../lib/profile'
+import { Globe, Users, Tag, MapPin, X, Loader2, ShieldCheck, ShieldOff, Star } from 'lucide-react'
 
 interface Props {
   companyName: string
@@ -51,11 +53,7 @@ export default function CompanyCard({ companyName, onClose }: Props) {
           <button onClick={onClose} className="absolute right-4 top-4 p-2 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }}><X className="h-5 w-5" /></button>
           <div className="flex items-center gap-4">
             <div className="w-20 h-20 rounded-xl overflow-hidden border flex items-center justify-center shrink-0" style={{ borderColor: data?.verified >= 1 ? 'var(--color-primary)' : 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
-              {data?.company_logo ? (
-                <img src={data.company_logo.startsWith('http') ? data.company_logo : `http://localhost:8083${data.company_logo}`} alt="" className="w-full h-full object-cover" />
-              ) : (
-                <Building className="h-8 w-8" style={{ color: 'var(--color-on-surface-variant)' }} />
-              )}
+              <ProfileImage src={data?.company_logo}/>
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -94,8 +92,8 @@ export default function CompanyCard({ companyName, onClose }: Props) {
           )}
 
           <div className="grid grid-cols-2 gap-2 text-sm">
-            {data?.company_website && (
-              <div className="flex items-center gap-2"><Globe className="h-4 w-4 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }} /><a href={data.company_website} target="_blank" rel="noopener noreferrer" className="hover:underline truncate" style={{ color: 'var(--color-primary)' }}>公司官网</a></div>
+            {website(data?.company_website) && (
+              <div className="flex items-center gap-2"><Globe className="h-4 w-4 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }} /><a href={website(data.company_website)} target="_blank" rel="noopener noreferrer" className="hover:underline truncate" style={{ color: 'var(--color-primary)' }}>公司官网</a></div>
             )}
             {data?.city && <div className="flex items-center gap-2"><MapPin className="h-4 w-4 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }} /><span style={{ color: 'var(--color-on-surface-variant)' }}>{data.city}</span></div>}
             <div className="flex items-center gap-2"><Tag className="h-4 w-4 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }} /><span style={{ color: data?.industry ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)', fontStyle: data?.industry ? 'normal' : 'italic' }}>{data?.industry || '未填写'}</span></div>

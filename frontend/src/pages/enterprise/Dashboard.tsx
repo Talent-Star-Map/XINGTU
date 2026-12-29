@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { useHiringList } from './hiring'
+import { LoadIssue } from './HiringControls'
 import { ArrowRight, Loader2, Briefcase, Users, TrendingUp, MessageSquare, BarChart3, Rocket, Search } from 'lucide-react'
 import { EPNav } from '../../lib/NavContext'
 
 interface DashboardData {
+  verification_required: boolean
   metrics: {
     active_jobs: number
     total_candidates: number
@@ -31,57 +32,22 @@ const STATUS_MAP: Record<string, { label: string, color: string, bg: string }> =
 }
 
 const METRIC_COLORS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b']
-const METRIC_ICONS = [Briefcase, Users, TrendingUp, MessageSquare]
 
 export default function Dashboard() {
   const { setPage } = EPNav.use()
-  const [data, setData] = useState<DashboardData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  const load = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const r = await fetch('/api/enterprise/dashboard')
-      const d = await r.json()
-      if (d.success) setData(d.data)
-      else setError(d.error?.message || '加载失败')
-    } catch {
-      setError('网络错误')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => { load() }, [])
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full gap-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-        <Loader2 className="h-4 w-4 animate-spin" />
-        <span className="text-sm">加载中</span>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="p-8">
-        <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: 'var(--accent-red)', background: 'var(--accent-red-dim)', color: 'var(--accent-red-strong)' }}>
-          {error}
-        </div>
-      </div>
-    )
-  }
-
-  if (!data) return null
+  const {data, loading, error, reload} = useHiringList<DashboardData>('dashboard')
+  if (error) return <LoadIssue error={error} retry={reload}/>
+  if (loading || !data) return <div role="status" className="max-w-6xl mx-auto px-6 py-8 h-full">
+    <div className="flex items-center gap-2 text-sm text-[var(--color-on-surface-variant)]">
+      <Loader2 size={16} className="animate-spin"/>正在读取工作台…
+    </div>
+  </div>
 
   const metrics = [
-    { label: '在招职位', value: data.metrics.active_jobs, icon: Briefcase, action: () => setPage('jobs') },
+    { label: '在招职位', value: data.metrics.active_jobs, icon: Briefcase, action: () => setPage('jobs', {activeTab:'active'}) },
     { label: '匹配候选人', value: data.metrics.total_candidates, icon: Users, action: () => setPage('talent') },
-    { label: '高匹配人才', value: data.metrics.high_match, icon: TrendingUp, action: () => setPage('talent') },
-    { label: '待沟通', value: data.metrics.pending_count, icon: MessageSquare, action: () => setPage('talent') },
+    { label: '高匹配记录', value: data.metrics.high_match, icon: TrendingUp, action: () => setPage('talent', {activeTab:'high'}) },
+    { label: '待沟通人数', value: data.metrics.pending_count, icon: MessageSquare, action: () => setPage('talent', {activeTab:'pending'}) },
   ]
 
   const distributions = [
@@ -89,7 +55,7 @@ export default function Dashboard() {
     { label: '中匹配 (60-84)', val: data.match_distribution.mid, color: 'var(--color-primary)' },
     { label: '低匹配 (<60)', val: data.match_distribution.low, color: 'var(--color-on-surface-variant)' },
   ]
-  const totalDist = distributions.reduce((s, d) => s + d.val, 0) || 1
+  const totalDist = distributions.reduce((s, d) => s + d.val, 0)
 
   const shortcuts = [
     { label: '人才星', desc: '查看匹配的候选人', page: 'talent' as const, icon: Search, color: '#3b82f6' },
@@ -101,7 +67,7 @@ export default function Dashboard() {
   return (
     <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
       {/* 头部渐变横幅 */}
-      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
+      <section
         className="relative overflow-hidden rounded-2xl p-6" style={{ background: 'linear-gradient(135deg, var(--color-primary-fixed) 0%, var(--color-surface-container-lowest) 100%)' }}>
         <div className="absolute top-0 right-0 w-48 h-48 rounded-full blur-3xl opacity-20" style={{ background: 'var(--color-primary)' }} />
         <div className="absolute bottom-0 left-0 w-32 h-32 rounded-full blur-3xl opacity-10" style={{ background: 'var(--accent-purple)' }} />
@@ -111,22 +77,23 @@ export default function Dashboard() {
             <span className="text-xs font-medium" style={{ color: 'var(--color-primary)' }}>企业工作台</span>
           </div>
           <h1 className="text-2xl font-extrabold" style={{ color: 'var(--color-on-surface)' }}>欢迎回来，<span className="gradient-text">HR</span></h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>基于多源异构数据与知识图谱，精准定位你的招聘方向</p>
+          {data.verification_required ? <button className="hire-btn link mt-2" onClick={() => setPage('company')}>
+            完成企业核验，开启人才匹配 <ArrowRight size={15}/>
+          </button> : <p className="text-sm mt-1" style={{color:'var(--color-on-surface-variant)'}}>
+            {data.metrics.active_jobs ? '匹配基于在招岗位的技能要求，候选人数按人去重。' : '新建岗位并填写技能要求，即可开始匹配。'}
+          </p>}
         </div>
-      </motion.div>
+      </section>
 
       {/* 核心指标卡片 */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {metrics.map((m, i) => {
           const Icon = m.icon
           const color = METRIC_COLORS[i]
           return (
-            <motion.div key={m.label}
-              initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.08 }}
-              whileHover={{ scale: 1.02, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
-              onClick={m.action}
-              className="rounded-2xl border p-5 cursor-pointer transition-all shadow-sm"
+            <button key={m.label}
+              onClick={data.verification_required && i > 0 ? () => setPage('company') : m.action}
+              className="xt-interactive text-left rounded-2xl border p-3 sm:p-5 shadow-sm"
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>{m.label}</span>
@@ -134,12 +101,8 @@ export default function Dashboard() {
                   <Icon className="h-4 w-4" style={{ color }} />
                 </div>
               </div>
-              <p className="text-3xl font-bold tabular-nums" style={{ color }}>{m.value}</p>
-              <div className="mt-3 h-1 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-                <motion.div className="h-full rounded-full" style={{ background: `linear-gradient(90deg, ${color}, ${color}aa)` }}
-                  initial={{ width: 0 }} animate={{ width: '60%' }} transition={{ duration: 0.8, delay: i * 0.1 }} />
-              </div>
-            </motion.div>
+              <p className={data.verification_required && i > 0 ? 'text-base' : 'text-2xl font-bold tabular-nums'} style={{ color }}>{data.verification_required && i > 0 ? '待核验' : m.value}</p>
+            </button>
           )
         })}
       </div>
@@ -147,33 +110,29 @@ export default function Dashboard() {
       {/* 快捷功能卡片 */}
       <div>
         <h2 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>快捷功能</h2>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {shortcuts.map((item, i) => {
             const Icon = item.icon
             return (
-              <motion.button key={item.label}
-                initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.3 + i * 0.06 }}
-                whileHover={{ scale: 1.02, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
-                whileTap={{ scale: 0.98 }}
+              <button key={item.label}
                 onClick={() => setPage(item.page)}
-                className="rounded-2xl border p-5 text-left transition-all shadow-sm"
+                className="xt-interactive rounded-2xl border p-3 sm:p-5 text-left shadow-sm"
                 style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
                 <div className="h-10 w-10 rounded-xl flex items-center justify-center mb-3" style={{ background: `${item.color}15` }}>
                   <Icon className="h-5 w-5" style={{ color: item.color }} />
                 </div>
                 <p className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>{item.label}</p>
                 <p className="text-xs mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>{item.desc}</p>
-              </motion.button>
+              </button>
             )
           })}
         </div>
       </div>
 
       {/* 双栏：近期岗位 + 匹配分布 */}
-      <div className="grid grid-cols-5 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
         {/* 近期岗位 */}
-        <div className="col-span-3 rounded-2xl border p-5 shadow-sm" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
+        <div className="lg:col-span-3 min-w-0 rounded-2xl border p-3 sm:p-5 shadow-sm" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>近期岗位</h2>
             <button onClick={() => setPage('jobs')}
@@ -187,28 +146,25 @@ export default function Dashboard() {
               {data.recent_jobs.map((job, i) => {
                 const st = STATUS_MAP[job.status] || STATUS_MAP['active']
                 return (
-                  <motion.div key={job.id}
-                    initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.4 + i * 0.05 }}
-                    whileHover={{ scale: 1.01, boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}
+                  <button key={job.id}
                     onClick={() => setPage('jobs', { selectedJobId: job.id })}
-                    className="flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all"
+                    className="xt-interactive w-full text-left flex items-center gap-2 justify-between p-3 rounded-xl"
                     style={{ background: 'var(--color-surface)' }}>
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="text-xs tabular-nums w-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>{String(i + 1).padStart(2, '0')}</span>
+                      <span className="hidden sm:block text-xs tabular-nums w-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>{String(i + 1).padStart(2, '0')}</span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium truncate" style={{ color: 'var(--color-on-surface)' }}>{job.title}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded-lg font-medium" style={{ background: st.bg, color: st.color }}>{st.label}</span>
+                          <span className="shrink-0 text-xs px-2 py-0.5 rounded-lg font-medium" style={{ background: st.bg, color: st.color }}>{st.label}</span>
                         </div>
                         <p className="text-[10px] mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>{job.created_at}</p>
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-lg font-bold tabular-nums" style={{ color: 'var(--color-primary)' }}>{job.candidates}</p>
-                      <p className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>候选人</p>
-                    </div>
-                  </motion.div>
+                    {job.status === 'active' && !data.verification_required && <div className="text-right shrink-0">
+                      <p className="text-lg font-bold tabular-nums" style={{ color:'var(--color-primary)' }}>{job.candidates}</p>
+                      <p className="text-xs" style={{color:'var(--color-on-surface-variant)'}}>候选人</p>
+                    </div>}
+                  </button>
                 )
               })}
             </div>
@@ -218,10 +174,10 @@ export default function Dashboard() {
         </div>
 
         {/* 匹配度分布 */}
-        <div className="col-span-2 rounded-2xl border p-5 shadow-sm" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
+        <div className="lg:col-span-2 min-w-0 rounded-2xl border p-3 sm:p-5 shadow-sm" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
           <h2 className="text-sm font-bold mb-4" style={{ color: 'var(--color-on-surface)' }}>匹配度分布</h2>
           <div className="space-y-5">
-            {distributions.map((item, i) => (
+            {!totalDist ? <p className="hire-sub">{data.verification_required ? '核验通过后可查看分布' : '暂时没有匹配记录'}</p> : distributions.map(item => (
               <div key={item.label}>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>{item.label}</span>
@@ -233,19 +189,13 @@ export default function Dashboard() {
                   </span>
                 </div>
                 <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-                  <motion.div className="h-full rounded-full"
-                    initial={{ width: 0 }}
-                    animate={{ width: `${item.val / totalDist * 100}%` }}
-                    transition={{ duration: 0.6, delay: 0.5 + i * 0.1 }}
-                    style={{ background: item.color }} />
+                  <div className="xt-measure h-full rounded-full" style={{transform:`scaleX(${item.val / totalDist})`,background:item.color}}/>
                 </div>
               </div>
             ))}
-            <div className="pt-4 border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-              <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                总计 <span className="font-bold" style={{ color: 'var(--color-on-surface)' }}>{totalDist}</span> 位候选人
-              </p>
-            </div>
+            {totalDist > 0 && <p className="text-sm pt-4 border-t" style={{borderColor:'var(--color-outline-variant)'}}>
+              总计 {totalDist} 条人岗匹配记录
+            </p>}
           </div>
         </div>
       </div>

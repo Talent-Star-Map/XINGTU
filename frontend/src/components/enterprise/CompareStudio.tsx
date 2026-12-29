@@ -1,12 +1,4 @@
-/**
- * CompareStudio — 人才星候选人对比(雷达 + 维度记分板)
- *
- * 设计取舍(调研结论):
- *  - 雷达图只表达"形状/均衡度",不承担精确读数;每个顶点都标数字会让 4 人以上变成噪声
- *  - 系列超过 5 人时雷达只画匹配度前 5,完整分数交给右侧表格
- *  - 颜色全部走主题 token(亮/暗自适应),不使用硬编码 hex
- *  - 默认低透明填充,悬停某一人选再提亮其多边形,其余淡化
- */
+/** The radar previews one person or up to five profiles. The table always includes everyone. */
 import { useMemo, useState } from 'react'
 
 export interface CompareCandidate {
@@ -51,18 +43,17 @@ const pointAt = (i: number, radius: number): [number, number] => {
 }
 
 export default function CompareStudio({ candidates }: { candidates: CompareCandidate[] }) {
-  const [activeIdx, setActiveIdx] = useState<number | null>(null)
-
-  const ranks = useMemo(() => {
-    const sorted = [...candidates].sort((a, b) => (b.match ?? -1) - (a.match ?? -1))
-    return new Map(sorted.map((c, i) => [c.id, i + 1]))
-  }, [candidates])
-
-  // 雷达最多画 5 条系列,按匹配度取前 5(颜色仍按原始序号,保持与其它区块一致)
+  const [pinned, pin] = useState<number | null>(null)
+  const [preview, setPreview] = useState<number | null>(null)
+  const activeIdx = pinned ?? preview
   const shown = useMemo(() => {
     if (candidates.length <= 5) return candidates
-    return [...candidates].sort((a, b) => (b.match ?? -1) - (a.match ?? -1)).slice(0, 5)
-  }, [candidates])
+    const first = [...candidates].sort((a,b) => (b.match ?? -1) - (a.match ?? -1)).slice(0,5)
+    if (activeIdx !== null && candidates[activeIdx] && !first.includes(candidates[activeIdx])) {
+      return [candidates[activeIdx]]
+    }
+    return first
+  }, [candidates,activeIdx])
 
   const bestByDim = useMemo(() => {
     const best: Record<string, number | null> = {}
@@ -96,7 +87,7 @@ export default function CompareStudio({ candidates }: { candidates: CompareCandi
           <div className="space-y-1.5">
             {candidates.map((c, idx) => (
               <div key={c.id} className="flex items-center gap-2 text-[11px]">
-                <span className="w-16 truncate" style={{ color: 'var(--color-on-surface)' }}>{c.name}</span>
+                <span className="w-24" style={{ color: 'var(--color-on-surface)' }}>{c.name}</span>
                 <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container)' }}>
                   <div className="h-full rounded-full"
                        style={{ width: `${Math.min(100, Math.max(0, c.match ?? 0))}%`, background: compareColor(idx), opacity: 0.85 }} />
@@ -110,7 +101,7 @@ export default function CompareStudio({ candidates }: { candidates: CompareCandi
         </div>
         <div className="flex items-baseline justify-between mb-3">
           <h3 className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>五维匹配</h3>
-          <span className="text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>悬停人选可高亮</span>
+          <span className="text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>{pinned == null ? '点选人选可高亮' : '再次点选可取消'}</span>
         </div>
         <svg
           viewBox={`0 0 ${SIZE} ${SIZE}`}
@@ -165,9 +156,7 @@ export default function CompareStudio({ candidates }: { candidates: CompareCandi
             return (
               <g
                 key={c.id}
-                style={{ opacity: dimmed ? 0.16 : 1, transition: 'opacity 160ms ease' }}
-                onMouseEnter={() => setActiveIdx(idx)}
-                onMouseLeave={() => setActiveIdx(null)}
+                style={{ opacity: dimmed ? 0.16 : 1, transition: 'opacity var(--xt-brief) var(--xt-ease)' }}
               >
                 <polygon
                   points={pts.map((p) => p.join(',')).join(' ')}
@@ -195,11 +184,12 @@ export default function CompareStudio({ candidates }: { candidates: CompareCandi
             return (
               <button
                 key={c.id}
-                onMouseEnter={() => setActiveIdx(idx)}
-                onMouseLeave={() => setActiveIdx(null)}
-                onFocus={() => setActiveIdx(idx)}
-                onBlur={() => setActiveIdx(null)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs transition-colors"
+                type="button"
+                aria-pressed={pinned === idx}
+                onClick={() => {pin(pinned === idx ? null : idx); setPreview(null)}}
+                onPointerEnter={e => {if (e.pointerType === 'mouse') setPreview(idx)}}
+                onPointerLeave={() => setPreview(null)}
+                className="flex min-h-10 items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs transition-colors"
                 style={{
                   borderColor: on ? color : 'var(--color-outline-variant)',
                   background: on ? 'var(--color-surface-container)' : 'transparent',
@@ -217,7 +207,7 @@ export default function CompareStudio({ candidates }: { candidates: CompareCandi
         </div>
         {candidates.length > 5 && (
           <p className="text-[11px] mt-2 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>
-            雷达显示匹配度前 5 人,完整得分见右表
+            雷达默认显示前 5 人，可点选其他人单独查看。
           </p>
         )}
       </div>
@@ -228,72 +218,36 @@ export default function CompareStudio({ candidates }: { candidates: CompareCandi
           <h3 className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>维度得分</h3>
           <span className="text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>每维最高分加粗</span>
         </div>
-        <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--color-outline-variant)' }}>
-          <table className="w-full text-xs">
+        <div className="rounded-lg border" style={{ borderColor: 'var(--color-outline-variant)' }}>
+          <table className="w-full text-xs text-center tabular-nums table-fixed">
             <thead>
-              <tr style={{ background: 'var(--color-surface-container-low)' }}>
-                <th className="text-left font-normal px-3 py-2" style={{ color: 'var(--color-on-surface-variant)' }}>维度</th>
-                {candidates.map((c, idx) => (
-                  <th
-                    key={c.id}
-                    className="text-right font-normal px-3 py-2"
-                    onMouseEnter={() => setActiveIdx(idx)}
-                    onMouseLeave={() => setActiveIdx(null)}
-                    style={{ background: activeIdx === idx ? 'var(--color-surface-container)' : 'transparent' }}
-                  >
-                    <div className="flex items-center justify-end gap-1.5">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: compareColor(idx) }} />
-                      <span className="truncate max-w-[88px]" style={{ color: 'var(--color-on-surface)' }}>{c.name}</span>
-                      <span className="tabular-nums text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        #{ranks.get(c.id)}
-                      </span>
-                    </div>
-                  </th>
-                ))}
+              <tr className="bg-[var(--color-surface-container-low)]">
+                <th scope="col" className="text-left font-normal p-2 w-[31%]">人选</th>
+                {DIMS.map(d => <th key={d.key} scope="col" className="font-normal py-2">{d.label}</th>)}
               </tr>
             </thead>
             <tbody>
-              {DIMS.map((d) => (
-                <tr key={d.key} className="border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                  <td className="px-3 py-2" style={{ color: 'var(--color-on-surface-variant)' }}>{d.label}</td>
-                  {candidates.map((c, idx) => {
-                    const v = c.match_breakdown[d.key]
-                    const isBest = v != null && v === bestByDim[d.key]
-                    return (
-                      <td key={c.id} className="px-3 py-2"
-                          onMouseEnter={() => setActiveIdx(idx)}
-                          onMouseLeave={() => setActiveIdx(null)}
-                          style={{ background: activeIdx === idx ? 'var(--color-surface-container-low)' : 'transparent' }}>
-                        <div className="flex items-center justify-end gap-2">
-                          <span className="tabular-nums"
-                                style={{
-                                  color: 'var(--color-on-surface)',
-                                  fontWeight: isBest ? 700 : 400,
-                                }}>
-                            {v != null ? Math.round(v) : '—'}
-                          </span>
-                          <span className="w-10 h-1 rounded-full overflow-hidden shrink-0" style={{ background: 'var(--color-surface-container)' }}>
-                            <span className="block h-full rounded-full"
-                                  style={{ width: `${Math.min(100, Math.max(0, v ?? 0))}%`, background: compareColor(idx), opacity: isBest ? 1 : 0.55 }} />
-                          </span>
-                        </div>
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
-              <tr className="border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                <td className="px-3 py-2" style={{ color: 'var(--color-on-surface-variant)' }}>领先维度</td>
-                {candidates.map((c) => {
-                  const n = leadCount.get(c.id) ?? 0
-                  return (
-                    <td key={c.id} className="px-3 py-2 text-right tabular-nums"
-                        style={{ color: n > 0 ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)' }}>
-                      {n} 项
-                    </td>
-                  )
+              {candidates.map((c, idx) => <tr key={c.id}
+                className="border-t border-[var(--color-outline-variant)]"
+                onPointerEnter={e=>{if(e.pointerType === 'mouse') setPreview(idx)}}
+                onPointerLeave={()=>setPreview(null)}
+                style={{background:activeIdx === idx ? 'var(--color-surface-container-low)' : undefined}}>
+                <th scope="row" className="px-1.5 py-2 text-left font-normal">
+                  <span className="block">{c.name}</span>
+                  <span className="text-[var(--color-on-surface-variant)] text-[11px]">领先 {leadCount.get(c.id)} 项</span>
+                </th>
+                {DIMS.map(d => {
+                  const value = c.match_breakdown[d.key]
+                  const best = value != null && value === bestByDim[d.key]
+                  return <td key={d.key} className="py-2">
+                    <span className={best ? 'font-bold' : 'font-normal'}>{value == null ? '—' : Math.round(value)}</span>
+                    <span className="block mx-auto mt-1 w-3/4 h-1 rounded-full overflow-hidden bg-[var(--color-surface-container)]">
+                      <span className="block h-full rounded-full" style={{width:`${Math.min(100,Math.max(0,value ?? 0))}%`,
+                        background:compareColor(idx),opacity:best ? 1 : .58}}/>
+                    </span>
+                  </td>
                 })}
-              </tr>
+              </tr>)}
             </tbody>
           </table>
         </div>

@@ -1,12 +1,13 @@
 import { useEffect, useState, useRef } from 'react'
 import {
   User, Loader2, Edit3, Mail, Phone, MapPin, GraduationCap, Briefcase, Target,
-  Save, CheckCircle, AlertCircle, X, Camera, Upload, Plus, Trash2, ExternalLink,
+  Save, CheckCircle, AlertCircle, X, Upload, Plus, Trash2, ExternalLink,
   Link2, Star, Building, FileText, Activity, Code2, Globe,
 } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
 import { latestResume } from '../../lib/userSkills'
+import ProfilePhoto from '../../components/ProfilePhoto'
 import ProfileSidebar from '../../components/ProfileSidebar'
 import {
   WorkSection, EducationSection, ProjectsSection, SkillsSection,
@@ -33,13 +34,10 @@ export default function ProfileHome() {
   const [saved, setSaved] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [projects, setProjects] = useState<Project[]>([])
-  const [avatarUploading, setAvatarUploading] = useState(false)
   // 简历内容（工作/教育/项目/技能）：与简历中心读同一份数据，字段天然对齐
   const [resume, setResume] = useState<{ id: any; title: string; sections: any[] } | null>(null)
   const [resumeLoading, setResumeLoading] = useState(true)
   const [resumeError, setResumeError] = useState('')
-  const [avatarError, setAvatarError] = useState(false)
-  const avatarRef = useRef<HTMLInputElement>(null)
   const resumeRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { fetchProfile(); fetchResume() }, [])
@@ -108,16 +106,6 @@ export default function ProfileHome() {
     setSaving(false); setTimeout(() => setSaved(false), 3000)
   }
 
-  const uploadAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]; if (!file) return
-    setAvatarUploading(true)
-    const fd = new FormData(); fd.append('file', file)
-    const r = await fetch(`/api/auth/avatar`, { method: 'POST', body: fd })
-    const d = await r.json()
-    if (d.success) fetchProfile()
-    setAvatarUploading(false)
-  }
-
   const uploadResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; if (!file) return
     const fd = new FormData(); fd.append('file', file)
@@ -181,24 +169,8 @@ export default function ProfileHome() {
           {/* ── 头部资料卡片（GitHub 风格） ── */}
           <section className="rounded-2xl border p-8" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
             <div className="flex items-start gap-6 flex-wrap">
-              {/* 头像 */}
-              <div className="relative shrink-0 group">
-                <div className="w-28 h-28 rounded-full overflow-hidden border-4 shadow-sm" style={{ borderColor: 'var(--color-surface)' }}>
-                  {p.avatar && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(p.avatar) && !avatarError ? (
-                    <img src={p.avatar} onError={() => setAvatarError(true)} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center" style={{ background: 'var(--color-surface-variant)' }}>
-                      <span className="text-3xl font-bold" style={{ color: 'var(--color-on-surface-variant)' }}>{(name || '?').slice(0, 1)}</span>
-                    </div>
-                  )}
-                </div>
-                <button onClick={() => avatarRef.current?.click()} disabled={avatarUploading}
-                  className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <Camera className="h-6 w-6 text-white" />
-                </button>
-                <input ref={avatarRef} type="file" accept="image/*" onChange={uploadAvatar} hidden />
-              </div>
-
+              <ProfilePhoto src={p.avatar} initial={(name || '?').slice(0,1)}
+                onSave={url => setP((old: any) => ({...old,avatar:url}))}/>
               <div className="flex-1 min-w-0">
                 <div className="flex items-start justify-between flex-wrap gap-3">
                   <div>

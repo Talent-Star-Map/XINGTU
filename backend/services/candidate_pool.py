@@ -83,7 +83,7 @@ def _project(record, job, status, scores, skills):
     }
 
 
-def candidates(session, eid, job_id, keyword, page, size):
+def candidates(session, eid, job_id, keyword, page, size, mode=''):
     jobs = active_jobs(session, eid)
     verified = approved(session, eid)
     selected = [j for j in jobs if job_id is None or j.id == job_id]
@@ -105,6 +105,8 @@ def candidates(session, eid, job_id, keyword, page, size):
         apply_pool_normalization([row[0] for row in pool])
         tags = [(name, set(normalize_skill(name))) for name in split_skills(pool[0][2].skills_required)]
         for fit, record, job, status, keys in pool:
+            if (mode == 'high' and fit['match_score'] < 85) or (mode == 'pending' and status != 'pending'):
+                continue
             skills = [name for name, aliases in tags if not keys.isdisjoint(aliases)]
             if query and not any(query in text.casefold() for text in [candidate_name(record), job.title, *skills]):
                 continue

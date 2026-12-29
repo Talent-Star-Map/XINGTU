@@ -1,509 +1,228 @@
-import { useEffect, useState, useRef } from 'react'
-import {
-  Building, Loader2, Edit3, Mail, Globe, Users, Tag, MapPin,
-  Save, CheckCircle, AlertCircle, X, Camera, ExternalLink, ShieldCheck, ShieldOff,
-} from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Edit3, ExternalLink, ShieldCheck, ShieldOff } from 'lucide-react'
 import { EPNav } from '../../lib/NavContext'
+import { profileRequest, website } from '../../lib/profile'
+import ProfilePhoto from '../../components/ProfilePhoto'
+import { Panel, LoadIssue } from './HiringControls'
+import { errorText, hiringApi, useHiringList, useUnsavedChanges } from './hiring'
 
-// ── 工具函数 ──
-function df(val: string | null | undefined, fb = '未填写'): string { return val?.trim() || fb }
-function hasVal(val: any): boolean { return val != null && val !== '' && val.toString().trim() ? true : false }
-
-// 必填字段校验
-const requiredFields = ['company_name', 'industry', 'company_size', 'company_desc']
-const industryOpts = ['人工智能', '互联网/电商', '企业服务/SaaS', '金融科技', '教育培训', '医疗健康', '硬件/芯片', '游戏', '汽车/出行', '其他']
-const sizeOpts = ['少于15人', '15-50人', '50-150人', '150-500人', '500-2000人', '2000人以上']
+const industries = ['人工智能','互联网/电商','企业服务/SaaS','金融科技','教育培训','医疗健康','硬件/芯片','游戏','汽车/出行','其他']
+const sizes = ['少于15人','15-50人','50-150人','150-500人','500-2000人','2000人以上']
+const fields = ['company_name','industry','company_size','company_desc','company_benefits','company_website','city'] as const
+type Editable = Record<typeof fields[number],string>
+type Verification = {status: string; credit_code?: string; review_note?: string}
+type Company = Editable & {company_logo?: string; email?: string; verification: Verification}
 
 export default function CompanyProfile() {
-  const { setPage } = EPNav.use()
-  const [p, setP] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [stats, setStats] = useState<any>(null)
-  const [modal, setModal] = useState(false)
-  const [form, setForm] = useState<any>({})
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [errors, setErrors] = useState<string[]>([])
-  const logoRef = useRef<HTMLInputElement>(null)
-  const [logoUploading, setLogoUploading] = useState(false)
-  const [creditCode, setCreditCode] = useState('')
-  const [submittingVerification, setSubmittingVerification] = useState(false)
-  const [verificationError, setVerificationError] = useState('')
+  const {params,setPage} = EPNav.use()
+  const [profile,setProfile] = useState<Company>()
+  const [error,setError] = useState('')
+  const [generation,reload] = useState(0)
+  const [editing,setEditing] = useState(false)
+  const [saved,setSaved] = useState('')
+  const [code,setCode] = useState('')
+  const [issue,setIssue] = useState('')
+  const [sending,setSending] = useState(false)
+  const verifyBlock = useRef<HTMLElement>(null)
+  const lock = useRef(false)
+  const jobs = useHiringList<{stats:Record<string,number>;total:number}>('jobs?size=1')
 
-  useEffect(() => { fetchProfile() }, [])
-
-  const fetchProfile = () => {
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) { setLoading(false); return }
-    fetch(`/api/auth/profile`).then(r => r.json()).then(d => {
-      if (d.success) { setP(d.data); fetchStats(d.data.company_name) }
-      setLoading(false)
-    }).catch(() => setLoading(false))
-  }
-
-  const fetchStats = (companyName?: string) => {
-    const name = companyName || p?.company_name
-    if (!name) return
-    fetch(`/api/jobs/stats?company=${encodeURIComponent(name)}`).then(r => r.json()).then(d => {
-      if (d.success) setStats(d.data)
-    }).catch(() => { })
-  }
-
-  const openModal = () => {
-    setForm({
-      company_name: p.company_name || '', industry: p.industry || '',
-      company_size: p.company_size || '', company_desc: p.company_desc || '',
-      company_website: p.company_website || '', company_benefits: p.company_benefits || '',
-    })
-    setErrors([]); setSaved(false); setModal(true)
-  }
-
-  const h = (k: string, v: string) => setForm((prev: any) => ({ ...prev, [k]: v }))
-
-  const save = async () => {
-    const missing = requiredFields.filter(k => !form[k]?.trim())
-    if (missing.length > 0) { setErrors(missing); setTimeout(() => setErrors([]), 4000); return }
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) return
-    setSaving(true); setSaved(false); setErrors([])
-    const r = await fetch(`/api/auth/profile`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form)
-    })
-    const d = await r.json()
-    if (d.success) { setSaved(true); fetchProfile(); setTimeout(() => setModal(false), 800) }
-    setSaving(false); setTimeout(() => setSaved(false), 3000)
-  }
-
-  const uploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]; if (!file) return
-    const token = localStorage.getItem('xingtu_token')
-    if (!token) return
-    setLogoUploading(true)
-    const fd = new FormData(); fd.append('file', file)
-    const r = await fetch('/api/auth/avatar', { method: 'POST', body: fd, headers: { Authorization: `Bearer ${token}` } })
-    const d = await r.json()
-    if (d.success) {
-      await fetch('/api/auth/profile', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ company_logo: d.data.url })
-      })
-      fetchProfile()
+  useEffect(() => {
+    const controller = new AbortController()
+    const {signal} = controller
+    profileRequest<Company>('profile',{signal})
+      .then(data => {if (!signal.aborted) setProfile(data)})
+      .catch(e => {if (!signal.aborted) setError(e.message)})
+    return () => controller.abort()
+  },[generation])
+  const ready = !!profile
+  useEffect(() => {
+    if (ready && params.activeTab === 'verification') {
+      verifyBlock.current?.focus({preventScroll:true})
+      verifyBlock.current?.scrollIntoView({block:'center'})
     }
-    setLogoUploading(false)
-  }
+  },[ready,params.activeTab])
 
-  const submitVerification = async (event: React.FormEvent) => {
+  if (!profile) return <div className="hire-page">
+    {error ? <LoadIssue error={error} retry={() => {setError(''); reload(n=>n+1)}}/> : <p role="status">正在读取企业信息…</p>}
+  </div>
+
+  const {verification,company_name:name} = profile
+  const approved = verification.status === 'approved'
+  const pending = verification.status === 'pending'
+  const rejected = verification.status === 'rejected'
+  const label = approved ? '已通过核验' : pending ? '等待审核' : rejected ? '审核未通过' : '待核验'
+  const homepage = website(profile.company_website)
+  const required = fields.slice(0,4).filter(k => !profile[k]?.trim())
+  const benefits = [...new Set(profile.company_benefits?.split(/[,，、]/).map(s => s.trim()).filter(Boolean))]
+  function open() {
+    setEditing(true)
+    setSaved('')
+  }
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    setSubmittingVerification(true)
-    setVerificationError('')
+    if (lock.current) return
+    lock.current = true
+    setSending(true)
+    setIssue('')
     try {
-      const response = await fetch('/api/enterprise/verification', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credit_code: creditCode.trim() }),
-      })
-      const result = await response.json()
-      if (!response.ok || !result.success) {
-        throw new Error(typeof result.detail === 'string' ? result.detail : '提交失败，请重试')
-      }
-      setP((previous: any) => ({ ...previous, verification: result.data, verified: Number(result.data.status === 'approved') }))
-      setCreditCode('')
-    } catch (error) {
-      setVerificationError(error instanceof Error ? error.message : '提交失败，请重试')
+      const next = await hiringApi<Verification>('verification',{method:'POST',body:JSON.stringify({credit_code:code})})
+      setProfile(prev => prev && {...prev,verification:next})
+      setCode('')
+    } catch (e) {
+      setIssue(errorText(e))
     } finally {
-      setSubmittingVerification(false)
+      lock.current = false
+      setSending(false)
     }
   }
-
-  if (loading) return (
-    <div className="flex items-center justify-center h-full gap-2.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-      <Loader2 className="h-5 w-5 animate-spin" />
-      <span className="text-base">加载中</span>
-    </div>
-  )
-  if (!p) return <div className="text-center py-24 text-base" style={{ color: 'var(--color-on-surface-variant)' }}>请先登录</div>
-
-  const verification = p.verification
-  const verificationStatus = verification?.status
-  const VerificationIcon = verificationStatus === 'approved' ? ShieldCheck : ShieldOff
-  const verificationLabel = verificationStatus === 'approved' ? '平台人工核验' :
-    verificationStatus === 'pending' ? '待审核' : verificationStatus === 'rejected' ? '未通过' : '未认证'
-  const filledCount = requiredFields.filter(k => hasVal(p[k])).length
-  const pct = Math.round((filledCount / requiredFields.length) * 100)
-  const qichachaUrl = p.company_name ? `https://www.qcc.com/web/search?key=${encodeURIComponent(p.company_name)}` : '#'
-  const tianyanchaUrl = p.company_name ? `https://www.tianyancha.com/search?key=${encodeURIComponent(p.company_name)}` : '#'
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    padding: '10px 14px',
-    borderRadius: '8px',
-    border: '1px solid var(--color-outline-variant)',
-    background: 'var(--color-surface)',
-    color: 'var(--color-on-surface)',
-    fontSize: '14px',
-    outline: 'none',
-  }
-
-  // 岗位统计 — 行布局而非卡片
-  const statsList = stats && stats.total > 0 ? [
-    { label: '在招', val: stats.active, clickable: true },
-    { label: '已关闭', val: stats.closed },
-    { label: '草稿', val: stats.draft },
-    { label: '总计', val: stats.total, clickable: true },
-  ] : []
-
-  return (
-    <div className="h-full overflow-y-auto">
-      <div className="px-14 py-12 space-y-12">
-        {/* ── 顶部工具栏 ── */}
-        <header className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight" style={{ color: 'var(--color-on-surface)' }}>企业信息</h1>
-            <p className="text-base mt-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-              资料完整度 {pct}% · {filledCount}/{requiredFields.length} 项必填
-            </p>
-          </div>
-          <button
-            onClick={openModal}
-            className="flex items-center gap-2 h-12 px-5 rounded-lg text-base font-medium transition-colors"
-            style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}
-          >
-            <Edit3 className="h-5 w-5" /> 编辑信息
-          </button>
-        </header>
-
-        {/* ── 完整度提示条（仅 < 50% 时显示）── */}
-        {pct < 50 && (
-          <div className="rounded-lg border px-6 py-5 flex items-center justify-between" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-low)' }}>
-            <p className="text-base" style={{ color: 'var(--color-on-surface-variant)' }}>
-              完善企业信息可提升可信度与曝光率
-            </p>
-            <button onClick={openModal} className="text-base font-medium" style={{ color: 'var(--color-primary)' }}>
-              立即完善 →
-            </button>
-          </div>
-        )}
-
-        {/* ── 公司头部 — 列布局，无大卡片 ── */}
-        <section className="flex items-start gap-10 pb-10 border-b" style={{ borderColor: 'var(--color-outline-variant)' }}>
-          {/* Logo + 上传 */}
-          <div className="relative shrink-0 group">
-            <div className="w-28 h-28 rounded-lg overflow-hidden border flex items-center justify-center"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
-              {p.company_logo ? (
-                <img src={p.company_logo.startsWith('http') ? p.company_logo : `http://localhost:8083${p.company_logo}`} alt="" className="w-full h-full object-cover" />
-              ) : (
-                <Building className="h-12 w-12" style={{ color: 'var(--color-on-surface-variant)' }} />
-              )}
-            </div>
-            <button
-              onClick={() => logoRef.current?.click()}
-              disabled={logoUploading}
-              className="absolute inset-0 flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"
-              style={{ background: 'var(--color-scrim, rgba(0,0,0,0.4))' }}
-            >
-              {logoUploading ? <Loader2 className="h-6 w-6 text-white animate-spin" /> : <Camera className="h-6 w-6 text-white" />}
-            </button>
-            <input ref={logoRef} type="file" accept="image/*" onChange={uploadLogo} hidden />
-          </div>
-
-          {/* 公司名称 + 认证 + 标签 */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-3 flex-wrap mb-4">
-              <h2 className="text-3xl font-bold tracking-tight" style={{ color: 'var(--color-on-surface)' }}>
-                {df(p.company_name, '未命名企业')}
-              </h2>
-              <span className="flex items-center gap-1.5 text-sm px-2.5 py-1 rounded-lg font-medium"
-                style={{
-                  background: 'var(--color-surface-container-high)',
-                  color: 'var(--color-on-surface-variant)'
-                }}>
-                <VerificationIcon className="h-4 w-4" /> {verificationLabel}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5 mb-4">
-              {p.industry && (
-                <span className="text-sm px-2.5 py-1 rounded-lg font-medium" style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface-variant)' }}>
-                  {p.industry}
-                </span>
-              )}
-              {p.company_size && (
-                <span className="text-sm px-2.5 py-1 rounded-lg font-medium" style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface-variant)' }}>
-                  {p.company_size}
-                </span>
-              )}
-            </div>
-            {p.company_website && (
-              <div className="flex items-center gap-2.5 text-base">
-                <Globe className="h-5 w-5" style={{ color: 'var(--color-on-surface-variant)' }} />
-                <a href={p.company_website} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: 'var(--color-primary)' }}>
-                  {p.company_website}
-                </a>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* ── 岗位统计 — 行布局 ── */}
-        {statsList.length > 0 && (
-          <section>
-            <h3 className="text-base font-medium uppercase tracking-wider mb-6" style={{ color: 'var(--color-on-surface-variant)' }}>岗位统计</h3>
-            <div className="grid grid-cols-4 border-y" style={{ borderColor: 'var(--color-outline-variant)' }}>
-              {statsList.map((s, i) => (
-                <div
-                  key={s.label}
-                  onClick={() => s.clickable && setPage('jobs')}
-                  className={`py-7 px-3 ${i < 3 ? 'border-r' : ''} ${s.clickable ? 'cursor-pointer hover:bg-[var(--color-surface-container-low)]' : ''} transition-colors`}
-                  style={{ borderColor: 'var(--color-outline-variant)' }}
-                >
-                  <p className="text-4xl font-semibold tabular-nums" style={{ color: 'var(--color-on-surface)' }}>{s.val}</p>
-                  <p className="text-base mt-2" style={{ color: 'var(--color-on-surface-variant)' }}>{s.label}</p>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* ── 双栏：基本信息 + 认证/福利 ── */}
-        <section className="grid grid-cols-3 gap-12">
-          {/* 左栏：公司简介 + 基本信息 */}
-          <div className="col-span-2 space-y-12">
-            {/* 公司简介 */}
-            <div>
-              <h3 className="text-base font-medium uppercase tracking-wider mb-5" style={{ color: 'var(--color-on-surface-variant)' }}>公司简介</h3>
-              {hasVal(p.company_desc) ? (
-                <p className="text-lg leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--color-on-surface)' }}>{p.company_desc}</p>
-              ) : (
-                <p className="text-base italic" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  点击右上角"编辑信息"添加公司简介
-                </p>
-              )}
-            </div>
-
-            {/* 基本信息 — 列对齐 */}
-            <div>
-              <h3 className="text-base font-medium uppercase tracking-wider mb-5" style={{ color: 'var(--color-on-surface-variant)' }}>基本信息</h3>
-              <div className="space-y-4">
-                <InfoRow icon={Building} label="公司名称" value={p.company_name} />
-                <InfoRow icon={Tag} label="所属行业" value={p.industry} />
-                <InfoRow icon={Users} label="公司规模" value={p.company_size} />
-                <InfoRow icon={Globe} label="公司官网" value={p.company_website} link />
-                <InfoRow icon={Mail} label="联系邮箱" value={p.email} />
-                <InfoRow icon={MapPin} label="所在城市" value={p.city || p.target_city} />
-              </div>
-            </div>
-          </div>
-
-          {/* 右栏：认证 + 福利 */}
-          <div className="space-y-12">
-            {/* 企业认证 */}
-            <div>
-              <h3 className="text-base font-medium uppercase tracking-wider mb-5" style={{ color: 'var(--color-on-surface-variant)' }}>企业认证</h3>
-              <div className="space-y-3">
-                <p className="text-sm" role="status">{verificationLabel}</p>
-                {verificationStatus === 'pending' && <p className="text-sm">已提交 {verification.credit_code}，请等待管理员人工核对工商登记与企业授权。</p>}
-                {verificationStatus === 'approved' && <p className="text-sm">平台管理员已人工核对工商登记和企业授权。</p>}
-                {verificationStatus === 'rejected' && <p className="text-sm">审核意见：{verification.review_note}</p>}
-                {verificationStatus !== 'pending' && verificationStatus !== 'approved' && (
-                  <form onSubmit={submitVerification} className="space-y-3">
-                    <p className="text-sm">请填写与营业执照一致的企业全称，再提交统一社会信用代码。管理员会通过企业账号联系方式核对授权。</p>
-                    <label className="block text-sm">
-                      统一社会信用代码
-                      <input required maxLength={18} minLength={18} value={creditCode}
-                        onChange={event => setCreditCode(event.target.value.toUpperCase())}
-                        className="mt-1" style={inputStyle} />
-                    </label>
-                    <button type="submit" disabled={!p.company_name?.trim() || submittingVerification}
-                      className="rounded-md border px-4 py-2 text-sm disabled:opacity-50">
-                      {submittingVerification ? '提交中…' : '提交核验'}
-                    </button>
-                    {verificationError && <p role="alert" className="text-sm text-red-600">{verificationError}</p>}
-                  </form>
-                )}
-              </div>
-              {/* 第三方查询入口 */}
-              {p.company_name && (
-                <div className="mt-5 pt-5 border-t space-y-2" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                  <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>可通过以下入口查询企业信息，认证由平台管理员人工审核。</p>
-                  <a href={qichachaUrl} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center justify-between w-full px-4 py-2.5 rounded-md text-sm transition-colors hover:bg-[var(--color-surface-container-low)]"
-                    style={{ color: 'var(--color-on-surface-variant)' }}>
-                    <span className="flex items-center gap-2"><ExternalLink className="h-4 w-4" /> 查询企查查</span>
-                    <span>{p.company_name}</span>
-                  </a>
-                  <a href={tianyanchaUrl} target="_blank" rel="noopener noreferrer"
-                    className="flex items-center justify-between w-full px-4 py-2.5 rounded-md text-sm transition-colors hover:bg-[var(--color-surface-container-low)]"
-                    style={{ color: 'var(--color-on-surface-variant)' }}>
-                    <span className="flex items-center gap-2"><ExternalLink className="h-4 w-4" /> 查询天眼查</span>
-                    <span>{p.company_name}</span>
-                  </a>
-                </div>
-              )}
-            </div>
-
-            {/* 公司福利 */}
-            <div>
-              <h3 className="text-base font-medium uppercase tracking-wider mb-5" style={{ color: 'var(--color-on-surface-variant)' }}>公司福利</h3>
-              {p.company_benefits?.trim() ? (
-                <div className="flex flex-wrap gap-2.5">
-                  {p.company_benefits.split(/[,，、]/).filter(Boolean).map((b: string) => (
-                    <span key={b} className="px-3 py-1.5 rounded-lg text-base font-medium"
-                      style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface-variant)' }}>
-                      {b.trim()}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-base italic" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  点击"编辑信息"添加福利标签
-                </p>
-              )}
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {/* ═══ 编辑弹窗 ═══ */}
-      <AnimatePresence>
-        {modal && (
-          <Modal onClose={() => setModal(false)} title="编辑企业信息">
-            <div className="space-y-5">
-              {errors.length > 0 && (
-                <div className="flex items-center gap-2.5 rounded-lg border px-4 py-3" style={{ borderColor: 'var(--accent-red)', background: 'var(--accent-red-dim)' }}>
-                  <AlertCircle className="h-5 w-5 shrink-0" style={{ color: 'var(--accent-red)' }} />
-                  <p className="text-sm" style={{ color: 'var(--accent-red)' }}>
-                    请填写必填项：{errors.map(k => ({ company_name: '公司名称', industry: '所属行业', company_size: '公司规模', company_desc: '公司简介' })[k] || k).join('、')}
-                  </p>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-4">
-                <FormField label="公司名称" required>
-                  <input value={form.company_name || ''} onChange={e => h('company_name', e.target.value)} placeholder="如：字节跳动" className="form-input" />
-                </FormField>
-                <FormField label="所属行业" required>
-                  <select value={form.industry || ''} onChange={e => h('industry', e.target.value)} className="form-input">
-                    <option value="" disabled>请选择行业</option>
-                    {industryOpts.map(o => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </FormField>
-                <FormField label="公司规模" required>
-                  <select value={form.company_size || ''} onChange={e => h('company_size', e.target.value)} className="form-input">
-                    <option value="" disabled>请选择规模</option>
-                    {sizeOpts.map(o => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </FormField>
-                <FormField label="公司官网">
-                  <input value={form.company_website || ''} onChange={e => h('company_website', e.target.value)} placeholder="https://www.example.com" className="form-input" />
-                </FormField>
-              </div>
-
-              <FormField label="公司简介" required>
-                <textarea value={form.company_desc || ''} onChange={e => h('company_desc', e.target.value)} rows={4} placeholder="介绍公司业务方向、技术栈、团队氛围..." className="form-input" />
-              </FormField>
-
-              <FormField label="公司福利（逗号分隔）">
-                <input value={form.company_benefits || ''} onChange={e => h('company_benefits', e.target.value)} placeholder="五险一金, 双休, 弹性工作, 年终奖" className="form-input" />
-                {form.company_benefits?.trim() && (
-                  <div className="flex flex-wrap gap-2 mt-2.5">
-                    {form.company_benefits.split(/[,，、]/).filter(Boolean).map((b: string) => (
-                      <span key={b} className="px-2.5 py-1 rounded-lg text-sm font-medium" style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface-variant)' }}>{b.trim()}</span>
-                    ))}
-                  </div>
-                )}
-              </FormField>
-
-              <div className="flex justify-end gap-3 pt-3">
-                <button onClick={() => setModal(false)} className="px-5 py-2.5 rounded-lg text-base font-medium border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>取消</button>
-                <button
-                  onClick={save}
-                  disabled={saving}
-                  className="px-5 py-2.5 rounded-lg text-base font-semibold disabled:opacity-60 flex items-center gap-2"
-                  style={{ background: saved ? 'var(--accent-green)' : 'var(--color-primary)', color: 'var(--color-on-primary)' }}
-                >
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <CheckCircle className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-                  {saved ? '已保存' : '保存'}
-                </button>
-              </div>
-            </div>
-          </Modal>
-        )}
-      </AnimatePresence>
-
-      <style>{`
-        .form-input {
-          width: 100%;
-          padding: 10px 14px;
-          border-radius: 8px;
-          border: 1px solid var(--color-outline-variant);
-          background: var(--color-surface);
-          color: var(--color-on-surface);
-          font-size: 14px;
-          outline: none;
-          transition: border-color 0.2s;
-        }
-        .form-input:focus {
-          border-color: var(--color-primary);
-        }
-      `}</style>
-    </div>
-  )
-}
-
-// ─── 通用弹窗 ───
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'var(--color-scrim)' }}
-    >
-      <motion.div
-        initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
-        onClick={e => e.stopPropagation()}
-        className="rounded-2xl border w-full max-w-2xl max-h-[85vh] overflow-y-auto"
-        style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
-      >
-        <div className="flex items-center justify-between px-6 py-5 border-b sticky top-0 z-10" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-          <div>
-            <h2 className="text-lg font-bold" style={{ color: 'var(--color-on-surface)' }}>{title}</h2>
-            <p className="text-sm mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-              <span style={{ color: 'var(--accent-red)' }}>*</span> 为必填项
-            </p>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--color-surface-container-high)]">
-            <X className="h-5 w-5" style={{ color: 'var(--color-on-surface-variant)' }} />
-          </button>
+  return <div className="hire-page space-y-6">
+    <header className="hire-top">
+      <h1>企业信息</h1>
+      <button className="hire-btn solid" onClick={open} disabled={sending}><Edit3 size={17}/>编辑信息</button>
+    </header>
+    <section className="flex gap-4 items-start">
+      <ProfilePhoto src={profile.company_logo} onSave={url => setProfile(prev => prev && {...prev,company_logo:url})}/>
+      <div className="min-w-0 space-y-2">
+        <h2 className="text-xl font-semibold">{name || '待填写企业全称'}</h2>
+        <div className="hire-tags">
+          {[profile.industry,profile.company_size,profile.city].map((v,i) => v && <span key={i}>{v}</span>)}
         </div>
-        <div className="p-6">{children}</div>
-      </motion.div>
-    </motion.div>
-  )
+        {homepage ? <a className="text-[var(--color-primary)]" target="_blank" rel="noopener noreferrer" href={homepage}>
+          {profile.company_website} <ExternalLink className="inline" size={14}/></a> : profile.company_website}
+        <p className="hire-sub">{profile.email}</p>
+        <p className="hire-sub" role="status">{saved || (required.length ? `已填写 ${4-required.length} / 4 项必填信息` : '必填信息已填写')}</p>
+      </div>
+    </section>
+    <section aria-label="岗位统计">
+      {jobs.error ? <LoadIssue error={jobs.error} retry={jobs.reload}/> :
+        <div className="hire-list grid grid-cols-2 sm:grid-cols-4 py-2" aria-busy={jobs.loading}>
+          {[['active','招聘中'],['closed','已关闭'],['draft','草稿'],['','全部岗位']].map(([key,text]) =>
+            <button key={key} onClick={() => setPage('jobs',{activeTab:key})}
+              className="rounded-xl p-3 hover:bg-[var(--color-surface-container-low)]">
+              <strong className="block text-2xl text-[var(--color-primary)] tabular-nums">
+                {jobs.data ? key ? jobs.data.stats[key] || 0 : jobs.data.total : '—'}
+              </strong>{text}
+            </button>)}
+        </div>}
+    </section>
+    <div className="grid items-start gap-6 md:grid-cols-2">
+      <section ref={verifyBlock} tabIndex={-1} aria-label="企业核验" className="hire-list p-5 space-y-3">
+        <div className="hire-top">
+          <h2>企业核验</h2>
+          <span className="hire-actions" role="status">{approved ? <ShieldCheck size={17}/> : <ShieldOff size={17}/>}{label}</span>
+        </div>
+        {approved ? <p>管理员已核对工商登记和企业授权。</p> : pending ?
+          <p>已提交 {verification.credit_code}，管理员将通过企业账号联系方式核对授权。</p> :
+          <form onSubmit={submit} className="space-y-3">
+            {rejected && <p>审核意见　{verification.review_note}</p>}
+            <p className="hire-sub">核验后可匹配候选人。请确认企业全称与营业执照一致，管理员将核对工商登记和企业授权。</p>
+            {!name?.trim() ? <button className="hire-btn link" type="button" onClick={open}>先填写企业全称</button> :
+              <>
+                <label className="block">统一社会信用代码
+                  <input required minLength={18} pattern="[A-Z0-9]{18}" maxLength={32} autoComplete="off" disabled={sending}
+                    className="w-full mt-2 border rounded-lg px-3 py-2 border-[var(--color-outline-variant)]"
+                    value={code} onChange={e=>{setCode(e.target.value.replace(/\s/g,'').toUpperCase());setIssue('')}}/>
+                </label>
+                {issue && <p role="alert" className="text-[var(--color-error)]">{issue}</p>}
+                <button disabled={sending} className="hire-btn link">{sending ? '正在提交…' : '提交核验'}</button>
+              </>}
+          </form>}
+        {name && <div className="hire-actions">
+          {[['企查查','https://www.qcc.com/web/search?key='],['天眼查','https://www.tianyancha.com/search?key=']].map(([site,prefix]) =>
+            <a key={site} className="hire-btn" target="_blank" rel="noopener noreferrer" href={prefix+encodeURIComponent(name)}>
+              {site}查询 <ExternalLink size={14}/>
+            </a>)}
+        </div>}
+      </section>
+      <section className="space-y-3 py-2">
+        <h2 className="hire-name">公司简介</h2>
+        {profile.company_desc ? <p className="whitespace-pre-line leading-relaxed">{profile.company_desc}</p> :
+          <button className="hire-btn link" onClick={open} disabled={sending}>添加公司简介</button>}
+        <h2 className="hire-name pt-3">公司福利</h2>
+        {benefits.length ? <div className="hire-tags">{benefits.map(tag => <span key={tag}>{tag}</span>)}</div> :
+          <button className="hire-btn link" onClick={open} disabled={sending}>添加福利</button>}
+      </section>
+    </div>
+    {editing && <CompanyEditor profile={profile} onClose={()=>setEditing(false)} onSave={(changes) => {
+      const renamed = changes.company_name !== undefined && changes.company_name !== name
+      setProfile(prev => prev && {...prev, ...changes, ...(renamed ? {verification:{status:'unsubmitted'}} : {})})
+      if (renamed) {setCode(''); setIssue('')}
+      setSaved(renamed && (approved || pending) ? '名称已更新，请重新提交企业核验' : '企业信息已保存')
+      setEditing(false)
+    }}/>}
+  </div>
 }
 
-// ─── 信息行（只读）───
-function InfoRow({ icon: Icon, label, value, link }: { icon: any; label: string; value?: string; link?: boolean }) {
-  return (
-    <div className="flex items-center gap-3.5">
-      <Icon className="h-4 w-4 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }} />
-      <span className="text-sm w-24 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }}>{label}</span>
-      <span className="text-base" style={{ color: value ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)', fontStyle: value ? 'normal' : 'italic' }}>
-        {value ? (link ? <a href={value} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: 'var(--color-primary)' }}>{value}</a> : value) : '未填写'}
-      </span>
-    </div>
-  )
-}
-
-// ─── 表单字段 ───
-function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
-  return (
-    <div>
-      <label className="block text-sm mb-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-        {label}{required && <span style={{ color: 'var(--accent-red-strong)' }}> *</span>}
-      </label>
-      {children}
-    </div>
-  )
+function CompanyEditor({profile,onClose,onSave}: {
+  profile: Company; onClose: () => void; onSave: (changes: Partial<Editable>) => void
+}) {
+  const [form,setForm] = useState(() => Object.fromEntries(fields.map(k=>[k,profile[k] || ''])) as Editable)
+  const [saving,setSaving] = useState(false)
+  const [discard,setDiscard] = useState(false)
+  const [error,setError] = useState('')
+  const lock = useRef(false)
+  const dirty = fields.filter(k => form[k] !== (profile[k] || ''))
+  useUnsavedChanges(!!dirty.length)
+  const rename = dirty.includes('company_name') && form.company_name.trim() !== profile.company_name &&
+    ['approved','pending'].includes(profile.verification.status)
+  const close = () => dirty.length ? setDiscard(true) : onClose()
+  function bind(k: keyof Editable) {
+    return {value:form[k], onChange:(event:React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+      setForm({...form,[k]:event.target.value})
+      setError('')
+    }}
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (lock.current) return
+    if (fields.slice(0,4).some(k=>!form[k].trim())) return setError('请补全必填信息，内容不能全为空格')
+    if (dirty.includes('company_website') && form.company_website.trim() && !website(form.company_website)) {
+      return setError('请输入有效的官网地址，例如 https://example.com')
+    }
+    const changes = Object.fromEntries(dirty.map(k=>[k,form[k].trim()]))
+    setSaving(true)
+    setError('')
+    lock.current = true
+    try {
+      await profileRequest('profile',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes)})
+      onSave(changes)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '未能保存，请重试')
+    } finally {
+      setSaving(false)
+      lock.current = false
+    }
+  }
+  return <Panel title="编辑企业信息" busy={saving} onClose={close}>
+    <form onSubmit={save}>
+      <fieldset className="hire-fields" disabled={saving}>
+        <label className="span-full">企业全称（必填）<input required {...bind('company_name')} maxLength={200}/></label>
+        {rename && <p role="status" className="span-full text-[var(--color-error)]">更改名称会使现有核验失效。重新通过核验后才能匹配候选人。</p>}
+        {([['industry','所属行业',industries],['company_size','公司规模',sizes]] as const).map(([key,label,opts]) =>
+          <label key={key}>{label}（必填）
+            <select required {...bind(key)}><option value="">请选择</option>
+              {[...new Set([...opts,form[key]])].filter(Boolean).map(opt=><option key={opt}>{opt}</option>)}
+            </select>
+          </label>)}
+        <label className="span-full">公司简介（必填）<textarea required rows={4} {...bind('company_desc')} maxLength={1000}/></label>
+        <label>所在城市<input {...bind('city')} maxLength={50}/></label>
+        <label>公司官网<input {...bind('company_website')} inputMode="url" maxLength={500}/></label>
+        <label className="span-full">公司福利<input {...bind('company_benefits')} maxLength={500} placeholder="用逗号或顿号分隔"/></label>
+      </fieldset>
+      <footer className="hire-footer">
+        {error && <p role="alert" className="hire-issue">{error}</p>}
+        <div className="hire-actions end">
+          <button className="hire-btn" type="button" onClick={close} disabled={saving}>取消</button>
+          <button className="hire-btn solid" disabled={saving || !dirty.length}>{saving ? '正在保存…' : rename ? '确认更名' : '保存修改'}</button>
+        </div>
+      </footer>
+    </form>
+    {discard && <Panel title="修改尚未保存" onClose={()=>setDiscard(false)}>
+      <div className="hire-body"><p>离开会丢失刚才的修改。</p><div className="hire-actions end">
+        <button className="hire-btn" onClick={onClose}>放弃修改</button>
+        <button className="hire-btn solid" onClick={()=>setDiscard(false)}>继续编辑</button>
+      </div></div>
+    </Panel>}
+  </Panel>
 }

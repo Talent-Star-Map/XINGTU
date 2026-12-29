@@ -167,27 +167,53 @@ def update_profile(req: ProfileUpdate, token: str = Depends(request_token)):
     session.commit(); session.close()
     return {'success': True, 'message': '保存成功'}
 
-import os, shutil
+import os
 
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), '..', 'uploads')
 os.makedirs(os.path.join(UPLOAD_DIR, 'avatars'), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_DIR, 'resumes'), exist_ok=True)
 
 @router.post('/avatar')
-async def upload_avatar(file: UploadFile = File(...), token: str = Depends(request_token)):
-    try: payload = verify_token(token)
-    except ValueError as e: raise HTTPException(401, str(e))
-    ext = file.filename.split('.')[-1].lower() if '.' in (file.filename or '') else 'png'
-    if ext not in ('png', 'jpg', 'jpeg', 'webp'): raise HTTPException(400, '仅支持 png/jpg/jpeg/webp')
-    name = f"{payload['user_id']}_{uuid.uuid4().hex[:8]}.{ext}"
-    path = os.path.join(UPLOAD_DIR, 'avatars', name)
-    with open(path, 'wb') as f: shutil.copyfileobj(file.file, f)
+def upload_avatar(file: UploadFile = File(...), token: str = Depends(request_token)):
+    from io import BytesIO
+    from PIL import Image, ImageOps
+
+    try:
+        payload = verify_token(token)
+    except ValueError as e:
+        raise HTTPException(401, str(e))
+    limit = 5 * 1024 * 1024
+    raw = file.file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(413, '请选择不超过 5 MB 的图片')
+    # Store a bounded, single-frame image. Never publish the original file or GPS metadata.
+    try:
+        with Image.open(BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP']) as src:
+            if src.width * src.height > 16000000:
+                raise HTTPException(413, '图片像素过多，请缩小到 1600 万像素以内')
+            src.thumbnail((768, 768), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(src).convert('RGBA' if src.format != 'JPEG' else 'RGB')
+            image.info.clear()
+            stream = BytesIO()
+            ext = 'png' if image.mode == 'RGBA' else 'jpg'
+            if ext == 'png':
+                image.save(stream, format='PNG')
+            else:
+                image.save(stream, format='JPEG', quality=90)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise HTTPException(400, '图片读取失败，请选择完整的 PNG、JPG 或 WebP 图片')
+    name = f"{uuid.uuid4().hex}.{ext}"
     url = f'/uploads/avatars/{name}'
-    session = get_session()
-    Model = get_user_model_by_role(payload['role'])
-    user = session.query(Model).filter(Model.id == payload['user_id']).first()
-    if user: user.avatar = url
-    session.commit(); session.close()
+    with get_session() as session:
+        user = session.get(get_user_model_by_role(payload['role']), payload['user_id'])
+        if user is None:
+            raise HTTPException(404, '用户不存在')
+        with open(os.path.join(UPLOAD_DIR, 'avatars', name), 'xb') as out:
+            out.write(stream.getbuffer())
+        user.avatar = url
+        if payload['role'] == 'enterprise':
+            user.company_logo = url
+        session.commit()
     return {'success': True, 'data': {'url': url}}
 
 # 文件大小限制（建议 #8 合规）
