@@ -5,7 +5,7 @@ from typing import Callable, Optional
 
 # ──────────────────────────────────────────────
 # Shared fit contract; recommendations and enterprise priority remain separate.
-from services.match_contract import SCORE_VERSION, WEIGHTS, dimensions, location_score, salary_range_k
+from services.match_contract import SCORE_VERSION, WEIGHTS, score_dimensions, salary_range_k
 from services.skill_claims import evidence, family, forms, related, requirements, split_labels
 from services.skill_synonyms import learning_name
 
@@ -163,22 +163,7 @@ def compute_match_score(
     extra = [s for s in requirements(profile["skills"]).values() if family(s) not in used]
     skill_score = 100 * len(have) / max(len(jd_skills), 1)
 
-    # ── 经验匹配 ──
-    exp_score = calc_experience_score(profile.get("experience_years"), job.get("experience", ""))
-
-    # ── 学历匹配 ──
-    edu_score = calc_education_score(profile.get("education", ""), job.get("education", ""))
-
-    # ── 薪资匹配 ──
-    salary_score = calc_salary_score(
-        profile.get("salary_min", 0), profile.get("salary_max", 0),
-        job.get("salary", ""),
-    )
-
-    # ── 综合加权 ──
-    dims, overall = dimensions({'skill': skill_score, 'experience': exp_score,
-                                'education': edu_score, 'salary': salary_score,
-                                'location': location_score(job.get('location', ''), profile.get('target_city', ''), profile.get('city', ''))})
+    dims, overall = score_dimensions(profile, job, skill_score)
 
     # ── 等级 ──
     grade = "S" if overall >= 90 else "A" if overall >= 80 else "B" if overall >= 70 else "C" if overall >= 60 else "D"

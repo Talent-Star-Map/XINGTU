@@ -15,7 +15,7 @@ os.environ['DEEPSEEK_API_KEY'] = ''
 
 from services.match_analyzer import compute_match_score
 from services.match_contract import complete_profile, cache_fingerprint, salary_range_k, SCORE_VERSION
-from services.match_engine import match_one, apply_pool_normalization, set_active_weights, WEIGHTS
+from services.match_engine import match_one, request_scorer, apply_pool_normalization, set_active_weights, WEIGHTS
 
 
 def fixtures():
@@ -49,6 +49,26 @@ class SharedMatchingTests(unittest.TestCase):
         for key,name in [('skill','skill'),('exp','experience'),('edu','education'),('location','location'),('salary','salary')]:
             self.assertEqual(direct['dims'][name]['score'],enterprise[key+'_match'])
         self.assertEqual(enterprise['score_version'],SCORE_VERSION)
+
+    def test_batch_reuses_only_identical_inputs_and_does_not_share_rankings(self):
+        person, job, profile, required = fixtures()
+        score = request_scorer()
+        first = score(job, person)
+        self.assertEqual(first['match_score'], compute_match_score(profile, required, {}, {}, [])['overall'])
+        first['ranking_score'] = -1
+        first['adjustments']['manual'] = 1
+        self.assertEqual(score(job, person), match_one(job, person))
+        # The same database identities can acquire new evidence and job terms.
+        for skills, wanted, years, pay in [
+            ('Python 3.11、SQL', 'Python、SQL', '应届', '1.5万-2万元'),
+            ('SQL', 'Python、SQL', '五年', '面议'),
+            (['C/C++', 'SQL'], ['C/C++'], '0年', '15000-25000元'),
+            ('Python,SQL', 'Python,SQL', '3年', '15K-25K'),
+        ]:
+            person.skills, job.skills_required = skills, wanted
+            person.experience, person.expected_salary = years, pay
+            self.assertEqual(score(job, person), match_one(job, person))
+        self.assertEqual(score(job, person)['match_score'], first['match_score'])
 
     def test_pool_and_feedback_affect_priority_only(self):
         person,job,_,_=fixtures()

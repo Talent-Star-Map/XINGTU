@@ -1,6 +1,6 @@
 """Enterprise adapter for the shared person/job fit contract.
 
-match_one delegates all five fit dimensions to match_analyzer. Enterprise
+match_one delegates all five fit dimensions to match_contract. Enterprise
 feedback weights and candidate-pool normalization affect ranking_score only.
 Historical scoring helpers below remain for compatibility, not pair scoring.
 """
@@ -698,36 +698,47 @@ def calibrate_weights_from_feedback() -> dict:
         session.close()
 
 
-def match_one(job: Job, seeker: Jobseeker, idf_weights: Optional[Dict[str, float]] = None) -> dict:
-    """Shared pair score plus a separate enterprise ranking policy.
-
-    idf_weights is retained for call compatibility; it never changes pair scores.
-    """
-    from services.match_analyzer import compute_match_score
-    from services.match_contract import complete_profile, salary_range_k, SCORE_VERSION
-    profile = complete_profile({'skills': split_skills(seeker.skills)}, seeker)
+def _job_terms(job):
+    from services.match_contract import salary_range_k
     low, high = salary_range_k(job.salary_range)
-    # enterprise_jobs salary bounds are stored in K (see existing salary matcher).
+    # enterprise_jobs salary bounds are stored in K.
     low = job.salary_min if job.salary_min is not None else low
     high = job.salary_max if job.salary_max is not None else high
-    salary = f'{low}K-{high}K' if low and high else job.salary_range or ''
-    required = {'title': job.title, 'skills': split_skills(job.skills_required),
-                'experience': job.experience or '', 'education': job.education or '',
-                'location': job.location or '', 'salary': salary}
-    result = compute_match_score(profile, required, {}, {}, [])
-    dims = result['dims']
+    return skill_keys(job.skills_required, aliases=True), {
+        'experience': job.experience or '', 'education': job.education or '',
+        'location': job.location or '',
+        'salary': f'{low}K-{high}K' if low and high else job.salary_range or '',
+    }
+
+
+def _person_terms(seeker):
+    from services.match_contract import complete_profile
+    return skill_keys(seeker.skills), complete_profile({}, seeker)
+
+
+def _enterprise_fit(job_terms, person_terms, calculate):
+    from services.match_contract import SCORE_VERSION
+    required, job = job_terms
+    known, profile = person_terms
+    coverage = 100 * len(required & known) / max(1, len(required))
+    dims, overall = calculate(profile, job, coverage)
     # Ranking may use enterprise policy; the displayed pair score never does.
     ranking = sum(dims[canonical]['score'] * _active_weights[key] for key, canonical in
                   [('skill','skill'), ('exp','experience'), ('edu','education'),
                    ('location','location'), ('salary','salary')])
     return {
-        'match_score': result['overall'], 'score_version': SCORE_VERSION,
+        'match_score': overall, 'score_version': SCORE_VERSION,
         'skill_match': dims['skill']['score'], 'exp_match': dims['experience']['score'],
         'edu_match': dims['education']['score'], 'location_match': dims['location']['score'],
         'salary_match': dims['salary']['score'], 'ranking_score': round(ranking, 2),
-        'base_score': result['overall'], 'adjustments': {}, 'adjustment_total': 0,
+        'base_score': overall, 'adjustments': {}, 'adjustment_total': 0,
     }
 
+
+def match_one(job: Job, seeker: Jobseeker, idf_weights: Optional[Dict[str, float]] = None) -> dict:
+    """idf_weights is retained for compatibility and never changes a pair score."""
+    from services.match_contract import score_dimensions
+    return _enterprise_fit(_job_terms(job), _person_terms(seeker), score_dimensions)
 
 
 # ─── 批量计算：写入 match_records 表 ──────────────────────────────────
@@ -744,18 +755,32 @@ def _values(row, columns):
 
 
 def request_scorer():
-    """Reuse identical inputs inside this operation only. Never cache personal data across requests."""
-    cache = {}
+    """Reuse repeated field values without caching personal information across requests."""
+    from operator import attrgetter
+    from services.match_contract import dimension_scorer
+    calculate = dimension_scorer(cache_size=512)
 
-    def compute(job, seeker):
-        key = (_values(job, JOB_FIELDS), _values(seeker, PROFILE_FIELDS))
-        if key not in cache:
-            if len(cache) >= 512:
-                cache.pop(next(iter(cache)))
-            cache[key] = match_one(job, seeker)
-        return cache[key].copy()
+    def prepare(fields, parse):
+        cache = {}
+        values = attrgetter(*(field.key for field in fields))
 
-    return compute
+        def read(row):
+            key = values(row)
+            try:
+                return cache[key]
+            except KeyError:
+                if len(cache) >= 512:
+                    cache.pop(next(iter(cache)))
+                cache[key] = parse(row)
+                return cache[key]
+            except TypeError:
+                # Structured, mutable skill lists cannot be used as cache keys.
+                return parse(row)
+        return read
+
+    job_terms = prepare(JOB_FIELDS, _job_terms)
+    person_terms = prepare(PROFILE_FIELDS, _person_terms)
+    return lambda job, seeker: _enterprise_fit(job_terms(job), person_terms(seeker), calculate)
 
 
 def run_match_batch(job_id: Optional[int] = None, apply_pool_norm: bool = True,

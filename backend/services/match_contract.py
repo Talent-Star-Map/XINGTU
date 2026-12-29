@@ -80,6 +80,38 @@ def location_score(location, target_city='', current_city=''):
     return 72 if a & b else 25
 
 
+def dimension_scorer(*, cache_size=0):
+    """Score the same fields for one diagnosis or a batch of people and jobs.
+
+    Only a batch opts into memoization, and its caches live for that request.
+    """
+    from functools import lru_cache
+    from services.dimension_scores import calc_experience_score, calc_education_score, calc_salary_score
+
+    memo = lru_cache(maxsize=cache_size) if cache_size else (lambda function: function)
+    experience = memo(calc_experience_score)
+    education = memo(calc_education_score)
+    salary = memo(calc_salary_score)
+    location = memo(location_score)
+
+    @memo
+    def combine(coverage, years, degree, pay, city):
+        return dimensions({'skill': coverage, 'experience': years, 'education': degree,
+                           'salary': pay, 'location': city})
+
+    def score(profile, job, coverage):
+        return combine(coverage,
+                       experience(profile.get('experience_years'), job.get('experience', '')),
+                       education(profile.get('education', ''), job.get('education', '')),
+                       salary(profile.get('salary_min', 0), profile.get('salary_max', 0), job.get('salary', '')),
+                       location(job.get('location', ''), profile.get('target_city', ''), profile.get('city', '')))
+
+    return score
+
+
+score_dimensions = dimension_scorer()
+
+
 def cache_fingerprint(profile, job=None, **options):
     # Full normalized inputs + algorithm version; never just user/job IDs or skills.
     payload = {'version': SCORE_VERSION, 'profile': profile, 'job': job, 'options': options}

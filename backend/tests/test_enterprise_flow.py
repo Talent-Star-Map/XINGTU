@@ -66,6 +66,42 @@ class HiringJourney(unittest.TestCase):
                     self.assertEqual(profile['company_logo'], url)
                     self.assertEqual(profile['verified'], 1)
 
+    def test_each_job_counts_its_own_links_but_dashboard_counts_people(self):
+        first, second = self.create(), self.create('数据分析', 'SQL')
+        with db.get_session() as s:
+            tag = uuid4().hex
+            other = db.Enterprise(email=tag+'@example.test', company_name=tag, password='test')
+            s.add(other)
+            s.flush()
+            closed = db.Job(enterprise_id=self.eid, title='已关闭', skills_required='Python', status='closed')
+            foreign = db.Job(enterprise_id=other.id, title='其他企业', skills_required='Python', status='active')
+            s.add_all([closed, foreign])
+            s.flush()
+            for jid in (first['id'], second['id'], closed.id, foreign.id):
+                s.add(db.MatchRecord(job_id=jid, jobseeker_id=self.uid, status='pending'))
+            s.commit()
+
+        def check(expected):
+            dash = self.fetch(self.prefix+'dashboard')
+            self.assertEqual(dash['metrics']['total_candidates'], int(bool(expected)))
+            self.assertEqual(dash['metrics']['pending_count'], int(bool(expected)))
+            self.assertEqual(sum(dash['match_distribution'].values()), len(expected))
+            all_rows = self.fetch(self.candidates)
+            self.assertEqual({r['job_id'] for r in all_rows['candidates']}, expected)
+            self.assertEqual(all_rows['total'], len(expected))
+            single = self.fetch(self.candidates, job_id=first['id'])
+            self.assertEqual(single['total'], int(first['id'] in expected))
+            self.assertEqual(single['jobs'], all_rows['jobs'])
+            self.assertEqual({j['id']: j['count'] for j in single['jobs']},
+                             {j: int(j in expected) for j in (first['id'], second['id'])})
+
+        check({first['id'], second['id']})
+        for skills, expected in [('SQL', {second['id']}), ('Go', set())]:
+            with db.get_session() as s:
+                s.get(db.Jobseeker, self.uid).skills = skills
+                s.commit()
+            check(expected)
+
     def test_recompute_preserves_score_contract_status_and_conversation(self):
         job = self.create(skills='Python；SQL，Python')
         self.assertEqual(job['skills_required'], 'Python,SQL')

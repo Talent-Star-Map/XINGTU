@@ -1,8 +1,8 @@
 """Current, role-scoped recommendations are distinct from durable conversation history."""
 from collections import Counter, defaultdict
-from functools import lru_cache
 
 from fastapi import HTTPException
+from sqlalchemy import JSON, func, type_coerce
 from sqlalchemy.orm import load_only
 
 from database import Job, Jobseeker, MatchRecord
@@ -37,36 +37,58 @@ def _requirements(jobs):
             for job in jobs if job.status == 'active' and job.skills_required}
 
 
+def _links_by_candidate(session, eid, job_ids, ids=None, *, counts_only=False):
+    """Read each person's current fields once, even across many active jobs.
+
+    Group only the scoped match references. Pool order comes from scores and
+    record IDs, never the database's unspecified JSON aggregation order.
+    """
+    fields = (Jobseeker.skills,) if counts_only else PROFILE_FIELDS
+    scope = (Job.enterprise_id == eid, Job.status == 'active', MatchRecord.job_id.in_(job_ids))
+    if ids is not None:
+        scope += (MatchRecord.id.in_(ids),)
+    value = MatchRecord.job_id if counts_only else func.json_array(
+        MatchRecord.id, MatchRecord.job_id, MatchRecord.status)
+    if len(job_ids) == 1 or ids is not None:
+        # For a single posting or a short comparison, avoid a grouped temporary table.
+        rows = (session.query(Jobseeker.id, *fields, type_coerce(func.json_array(value), JSON).label('refs'))
+                .select_from(MatchRecord)
+                .join(Job, Job.id == MatchRecord.job_id)
+                .join(Jobseeker, Jobseeker.id == MatchRecord.jobseeker_id)
+                .filter(*scope))
+    else:
+        aggregate = func.json_group_array if session.get_bind().dialect.name == 'sqlite' else func.json_arrayagg
+        scoped = (session.query(MatchRecord.jobseeker_id.label('person'),
+                                type_coerce(aggregate(value), JSON).label('refs'))
+                  .join(Job, Job.id == MatchRecord.job_id)
+                  .filter(*scope).group_by(MatchRecord.jobseeker_id).subquery())
+        rows = (session.query(Jobseeker.id, *fields, scoped.c.refs)
+                .join(scoped, scoped.c.person == Jobseeker.id))
+    for row in rows:
+        yield row, row.refs
+
+
 def counts_for_jobs(session, eid, jobs, *, verified=None):
-    requirements = _requirements(jobs)
-    if not requirements or not (approved(session, eid) if verified is None else verified):
+    required = _requirements(jobs)
+    if not required or not (approved(session, eid) if verified is None else verified):
         return {}
-    rows = (session.query(MatchRecord.job_id, Jobseeker.skills)
-            .join(Jobseeker, Jobseeker.id == MatchRecord.jobseeker_id)
-            .join(Job, Job.id == MatchRecord.job_id)
-            .filter(Job.enterprise_id == eid, MatchRecord.job_id.in_(requirements)))
-    keys = lru_cache(maxsize=512)(skill_keys)
-    return Counter(jid for jid, raw in rows if not requirements[jid].isdisjoint(keys(raw)))
+    counts = Counter()
+    for seeker, postings in _links_by_candidate(session, eid, required, counts_only=True):
+        skills = skill_keys(seeker.skills)
+        counts.update(jid for jid in postings if not required[jid].isdisjoint(skills))
+    return counts
 
 
 def _eligible(session, eid, jobs, ids=None):
-    requirements = _requirements(jobs)
-    if not requirements:
+    required = _requirements(jobs)
+    if not required:
         return
     by_id = {job.id: job for job in jobs}
-    query = (session.query(MatchRecord.id, MatchRecord.job_id, MatchRecord.status, Jobseeker)
-             .select_from(MatchRecord)
-             .join(Jobseeker, Jobseeker.id == MatchRecord.jobseeker_id)
-             .join(Job, Job.id == MatchRecord.job_id)
-             .options(load_only(*PROFILE_FIELDS))
-             .filter(Job.enterprise_id == eid, Job.status == 'active', Job.id.in_(requirements)))
-    if ids is not None:
-        query = query.filter(MatchRecord.id.in_(ids))
-    keys = lru_cache(maxsize=512)(skill_keys)
-    for record, jid, status, seeker in query:
-        skills = keys(seeker.skills)
-        if not requirements[jid].isdisjoint(skills):
-            yield record, by_id[jid], status, seeker, skills
+    for seeker, links in _links_by_candidate(session, eid, required, ids):
+        skills = skill_keys(seeker.skills)
+        for record, jid, status in links:
+            if not required[jid].isdisjoint(skills):
+                yield record, by_id[jid], status, seeker, skills
 
 
 def _project(record, job, status, scores, skills):
