@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Check, Plus, Search, X } from 'lucide-react'
 
+import { splitSkillLabels } from '../../lib/userSkills'
+
 interface Props {
   tags: string[]
   onTagsChange: (skills: string[]) => void
@@ -31,7 +33,15 @@ export default function ManualSkillInput({ tags, onTagsChange }: Props) {
     ? tags.filter(t => keyOf(t) !== keyOf(s)) : [...tags, s])
   function add() {
     if (!query || selected.has(query)) return
-    toggle(allSkills.find(s => keyOf(s) === query) || search.trim())
+    const added: string[] = []
+    for (const name of splitSkillLabels(search)) {
+      const key = keyOf(name)
+      if (selected.has(key)) continue
+      selected.add(key)
+      added.push(allSkills.find(s => keyOf(s) === key) || name)
+    }
+    if (!added.length) return
+    onTagsChange([...tags, ...added])
     setSearch('')
   }
 

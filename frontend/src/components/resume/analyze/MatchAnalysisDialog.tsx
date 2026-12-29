@@ -1,11 +1,13 @@
 import { useMatchSession } from '../../../lib/matchSession'
-import { useRef, useEffect, useMemo, useState } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import ActionDialog from '../../ActionDialog'
 import {
   Search, Loader2, X, Target, ArrowRight, TrendingUp, BookOpen,
-  CheckCircle2, AlertCircle, Briefcase, MapPin, Wallet,
+  CheckCircle2, Briefcase, MapPin, Wallet,
 } from 'lucide-react'
-
+import MatchScorePanel, { type ScoreReport } from '../../match/MatchScorePanel'
+import type { ComparedSkills } from '../../match/SkillGapCards'
+import GapAnalysisList from '../../match/GapAnalysisList'
 
 interface JobLite {
   id: number
@@ -18,16 +20,8 @@ interface JobLite {
   skills: string[]
 }
 
-interface Analysis {
-  overall: number
-  grade: string
-  dims: Record<string, { score: number; weight: number; weighted: number }>
-  skills: {
-    have: { skill: string; matched_as: string; is_core: boolean; match_level: string }[]
-    miss: { skill: string; priority: string; reason?: string; is_core: boolean; adjacent: boolean }[]
-    extra: string[]
-  }
-  summary: string
+interface Analysis extends ScoreReport {
+  skills: ComparedSkills
   recommendations: string[]
 }
 
@@ -37,28 +31,6 @@ interface Props {
   /** 简历里是否有技能内容：没有时后端会直接拒绝分析，前端先拦住 */
   hasSkills?: boolean
   onClose: () => void
-}
-
-const DIM_LABELS: Record<string, string> = {
-  skill: '技能匹配',
-  experience: '经验匹配',
-  education: '学历匹配',
-  salary: '薪资匹配',
-  location: '地域匹配',
-}
-
-const PRIORITY_COLOR: Record<string, string> = {
-  high: 'var(--accent-red, #ef4444)',
-  medium: 'var(--accent-orange, #f59e0b)',
-  low: 'var(--color-on-surface-variant)',
-}
-
-function gradeColor(score: number): string {
-  if (score >= 90) return '#10b981'
-  if (score >= 80) return 'var(--accent-blue, #3b82f6)'
-  if (score >= 70) return '#8b5cf6'
-  if (score >= 60) return '#f59e0b'
-  return '#ef4444'
 }
 
 export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills = true, onClose }: Props) {
@@ -160,12 +132,14 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
     onClose()
   }
 
-  const score = result?.analysis.overall ?? 0
-  const ring = useMemo(() => {
-    const r = 46
-    const c = 2 * Math.PI * r
-    return { r, c, dash: (score / 100) * c }
-  }, [score])
+  const resultTitle = useRef<HTMLHeadingElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
+  const previousResult = useRef(false)
+  useEffect(() => {
+    if (result) resultTitle.current?.focus({ preventScroll: true })
+    else if (previousResult.current) searchField.current?.focus()
+    previousResult.current = !!result
+  }, [result])
 
   return (
     <ActionDialog label="简历岗位匹配分析" onClose={onClose} className="w-[56rem] xt-analysis">
@@ -192,7 +166,7 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
             <fieldset className="flex-1 min-h-0 min-w-0 overflow-auto px-6 py-4" disabled={analyzing}>
               <div className="relative mb-3">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
-                <input aria-label="搜索目标岗位" value={keyword} onChange={e => { setKeyword(e.target.value); setSelected(null); setProblem('') }}
+                <input ref={searchField} aria-label="搜索目标岗位" value={keyword} onChange={e => { setKeyword(e.target.value); setSelected(null); setProblem('') }}
                   placeholder="搜岗位名、公司或技能，如 Python、后端"
                   className="w-full h-10 pl-9 pr-3 rounded-xl text-sm border outline-none"
                   style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
@@ -277,7 +251,7 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
               </span>
               <button onClick={runAnalyze} disabled={!selected || searching || searchFailed || analyzing || !hasSkills}
                 className="h-9 px-5 rounded-lg text-sm font-medium flex items-center gap-2 disabled:opacity-50"
-                style={{ background: 'var(--accent-blue)', color: '#fff' }}>
+                style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}>
                 {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <TrendingUp className="h-4 w-4" />}
                 {analyzing ? '分析中…' : '开始分析'}
               </button>
@@ -285,105 +259,15 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
           </>
         ) : (
           <>
-            <div className="flex-1 overflow-auto px-6 py-5">
-              {/* 概览 */}
-              <div className="flex items-center gap-6 rounded-2xl p-5"
-                style={{ background: 'var(--color-surface-container)' }}>
-                <div className="relative shrink-0">
-                  <svg width="112" height="112" viewBox="0 0 112 112">
-                    <circle cx="56" cy="56" r={ring.r} fill="none" stroke="var(--color-surface-container-high)" strokeWidth="10" />
-                    <circle cx="56" cy="56" r={ring.r} fill="none" stroke={gradeColor(score)} strokeWidth="10"
-                      strokeLinecap="round" strokeDasharray={`${ring.dash} ${ring.c}`}
-                      transform="rotate(-90 56 56)" />
-                  </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <span className="text-2xl font-bold tabular-nums" style={{ color: gradeColor(score) }}>{score}</span>
-                    <span className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>{result.analysis.grade} 级</span>
-                  </div>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold" style={{ color: 'var(--color-on-surface)' }}>
-                    {result.job.title} · {result.job.company}
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    {result.analysis.summary}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-3 text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    <span>{result.job.location || '地点不限'}</span>
-                    <span>{result.job.salary}</span>
-                    <span>{result.job.experience || '经验不限'}</span>
-                  </div>
-                </div>
+            <div className="flex-1 min-h-0 overflow-auto px-6 py-4 space-y-3 [overflow-wrap:anywhere]">
+              <div>
+                <h3 ref={resultTitle} tabIndex={-1} className="text-base font-semibold">{result.job.title}</h3>
+                <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  {[result.job.company, result.job.location, result.job.salary, result.job.experience].filter(Boolean).join(' · ')}
+                </p>
               </div>
-
-              {/* 四维 */}
-              <div className="mt-4 grid grid-cols-2 gap-3">
-                {Object.entries(result.analysis.dims).map(([key, d]) => (
-                  <div key={key} className="rounded-xl border p-3" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span style={{ color: 'var(--color-on-surface)' }}>{DIM_LABELS[key] || key}</span>
-                      <span className="tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        {d.score} <span className="text-[10px]">× {Math.round(d.weight * 100)}%</span>
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-                      <div className="h-full rounded-full" style={{ width: `${Math.min(d.score, 100)}%`, background: gradeColor(d.score) }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* 命中 / 缺失 */}
-              <div className="mt-4 grid grid-cols-2 gap-4">
-                <div>
-                  <p className="text-xs font-semibold mb-2 flex items-center gap-1" style={{ color: 'var(--color-on-surface)' }}>
-                    <CheckCircle2 className="h-3.5 w-3.5" style={{ color: '#10b981' }} />
-                    已命中 {result.analysis.skills.have.length}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {result.analysis.skills.have.length === 0 && (
-                      <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>岗位要求的技能暂时都没对上</span>
-                    )}
-                    {result.analysis.skills.have.map(h => (
-                      <span key={h.skill} className="text-[11px] px-2 py-0.5 rounded-full"
-                        style={{ background: 'rgba(16,185,129,0.12)', color: '#059669' }}>
-                        {h.skill}{h.match_level !== 'exact' ? ` ≈ ${h.matched_as}` : ''}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold mb-2 flex items-center gap-1" style={{ color: 'var(--color-on-surface)' }}>
-                    <AlertCircle className="h-3.5 w-3.5" style={{ color: 'var(--accent-orange, #f59e0b)' }} />
-                    还缺 {result.analysis.skills.miss.length}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {result.analysis.skills.miss.length === 0 && (
-                      <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>岗位要求的技能全部命中</span>
-                    )}
-                    {result.analysis.skills.miss.map(m => (
-                      <span key={m.skill} className="text-[11px] px-2 py-0.5 rounded-full"
-                        style={{ background: 'var(--color-surface-container-high)', color: PRIORITY_COLOR[m.priority] }}>
-                        {m.skill}{m.adjacent ? ' ·有邻接基础' : ''}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* 建议 */}
-              {result.analysis.recommendations.length > 0 && (
-                <div className="mt-4 rounded-xl border p-3" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                  <p className="text-xs font-semibold mb-2" style={{ color: 'var(--color-on-surface)' }}>改进建议</p>
-                  <ul className="space-y-1">
-                    {result.analysis.recommendations.map((r, i) => (
-                      <li key={i} className="text-[11px] leading-relaxed flex gap-1.5" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        <span style={{ color: 'var(--accent-blue)' }}>·</span><span>{r}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <MatchScorePanel result={result.analysis} />
+              <GapAnalysisList result={result.analysis} />
             </div>
 
             <div className="shrink-0 flex flex-wrap gap-2 items-center justify-between px-6 py-3 border-t"
@@ -397,8 +281,8 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
                   看岗位详情
                 </button>
                 <button onClick={() => goTo('diagnosis')} className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5"
-                  style={{ background: 'var(--accent-blue)', color: '#fff' }}>
-                  <BookOpen className="h-4 w-4" /> 去诊断看学习路径 <ArrowRight className="h-3.5 w-3.5" />
+                  style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}>
+                  <BookOpen className="h-4 w-4" /> {result.analysis.skills.miss.length ? '去诊断看学习路径' : '查看完整诊断'} <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>

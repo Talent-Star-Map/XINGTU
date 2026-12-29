@@ -558,12 +558,8 @@ def _flatten_resume_skills(sections: dict[str, dict]) -> list[str]:
         skills = {}
         for row in rows if isinstance(rows, list) else []:
             labels = row.get(key) if isinstance(row, dict) else None
-            if isinstance(labels, str):
-                labels = [labels]
-            for tag in labels if isinstance(labels, list) else []:
-                if isinstance(tag, str):
-                    for part in split_labels(tag):
-                        skills.setdefault(part)
+            for name in split_labels(labels):
+                skills.setdefault(name)
         return list(skills)
 
     listed = names((sections.get('skills') or {}).get('categories'), 'skills')

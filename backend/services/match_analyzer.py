@@ -75,7 +75,7 @@ def extract_profile_features(
 
     elif source_type == "skill_list":
         # 直接是技能列表（来自 profile.skills 字段）
-        skills = [part for s in source if isinstance(s, str) for part in split_labels(s)]
+        skills = split_labels(source)
         education = ""
         experience_years = None
         method = "profile_field"

@@ -1,3 +1,5 @@
+import { splitSkillLabels } from './userSkills'
+
 type AnySection = {
   type?: string
   section_type?: string
@@ -18,23 +20,16 @@ export function collectResumeSkills(sections: AnySection[]): string[] {
     const t = sectionType(s)
     if (t && visible(s)) byType[t] = s
   }
-  const out: string[] = []
-  for (const cat of byType.skills?.content?.categories || []) {
-    for (const s of cat?.skills || []) {
-      const name = String(s).trim()
-      if (name && !out.includes(name)) out.push(name)
-    }
+  const out = new Set<string>()
+  const collect = (value: unknown) => {
+    splitSkillLabels(value).forEach(item => out.add(item))
   }
-  if (out.length) return out
-  for (const key of ['work_experience', 'projects']) {
-    for (const item of items(byType[key]?.content)) {
-      for (const t of item?.technologies || []) {
-        const name = String(t).trim()
-        if (name && !out.includes(name)) out.push(name)
-      }
-    }
+  const categories = byType.skills?.content?.categories
+  if (Array.isArray(categories)) for (const cat of categories) collect(cat?.skills)
+  if (!out.size) for (const key of ['work_experience', 'projects']) {
+    for (const item of items(byType[key]?.content)) collect(item?.technologies)
   }
-  return out
+  return [...out]
 }
 
 export interface HealthItem {

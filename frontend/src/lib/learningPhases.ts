@@ -22,9 +22,9 @@ export interface SkillGroups {
 }
 
 export const PHASE_TITLES: Record<Priority, string> = {
-  high: '核心技能补齐',
-  medium: '进阶能力提升',
-  low: '拓宽技能栈',
+  high: '优先核对的技能',
+  medium: '结合已有基础练习',
+  low: '其他岗位要求',
 }
 
 /** 每个阶段的最低周数下限 */

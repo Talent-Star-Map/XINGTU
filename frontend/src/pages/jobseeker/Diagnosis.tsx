@@ -4,22 +4,18 @@ import { ArrowLeft, Target, AlertCircle, BookOpen, Sparkles, LogIn, RefreshCw } 
 import { JSNav } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
 import { SkeletonCard } from '../../components/match/Skeleton'
-import MatchScorePanel from '../../components/match/MatchScorePanel'
+import type { ComparedSkills } from '../../components/match/SkillGapCards'
+import MatchScorePanel, { type ScoreReport } from '../../components/match/MatchScorePanel'
 import LearningGantt from '../../components/visuals/LearningGantt'
 import GapAnalysisList from '../../components/match/GapAnalysisList'
 import { groupMissingSkills, activePhases, estimateWeeks, totalWeeksOf, PHASE_TITLES } from '../../lib/learningPhases'
 
-interface MatchResult {
-  score_version: string
-  overall: number
-  grade: string
-  dims: any
-  skills: { have: any[]; miss: any[]; extra: string[] }
-  summary: string
+interface MatchResult extends ScoreReport {
+  skills: ComparedSkills
   recommendations: string[]
 }
 
-type ErrorCode = 'AUTH_EXPIRED' | 'NO_PROFILE' | 'NOT_FOUND' | 'NETWORK' | 'SERVER'
+type ErrorCode = 'AUTH_EXPIRED' | 'NO_PROFILE' | 'NO_JOB_SKILLS' | 'NOT_FOUND' | 'NETWORK' | 'SERVER'
 
 interface ErrorState { code: ErrorCode; message: string }
 
@@ -101,7 +97,7 @@ export default function Diagnosis() {
       const url = source ? `/api/resume-center/${source.id}/analyze` : '/api/match/analyze'
       const body = source
         ? { job_id: jobData.id, salary_min: source.salary_min, salary_max: source.salary_max }
-        : { job_id: jobData.id, skills, use_profile_skills: !skills.length }
+        : { job_id: jobData.id, skills, use_profile_skills: !skills.length, use_parsed_resume_cache: false }
       const r = await fetch(url, {
         method: 'POST', signal: request.signal,
         headers: { 'Content-Type': 'application/json' },
@@ -129,7 +125,9 @@ export default function Diagnosis() {
       if (inFlight.current !== request || !session.current()) return
       if (!d.success) {
         if (d.code === 'NO_PROFILE') {
-          setError({ code: 'NO_PROFILE', message: '暂无技能数据。请先在个人主页填写技能，或上传简历后重试。' })
+          setError({ code: 'NO_PROFILE', message: '先在匹配页添加技能，或在个人主页填写技能。' })
+        } else if (d.code === 'NO_JOB_SKILLS' || d.error?.code === 'NO_JOB_SKILLS') {
+          setError({ code: 'NO_JOB_SKILLS', message: '岗位暂未列出技能要求，换一个有技能标签的岗位再试。' })
         } else {
           setError({ code: 'SERVER', message: d.error?.message || d.message || '分析失败' })
         }
@@ -166,7 +164,7 @@ export default function Diagnosis() {
         if (resume.current && data?.result?.dims && data.result.skills && data.timestamp > Date.now() - 86400000) {
           setResult(data.result)
           setResultAt(data.timestamp)
-          if (data.fromPreview) persistResult(target, data.result)
+          if (data.fromPreview && data.result.unavailable_job_information) persistResult(target, data.result)
         } else {
           void runAnalyze(target, Array.isArray(skills) ? skills : [])
         }
@@ -192,7 +190,7 @@ export default function Diagnosis() {
 
   if (!ready) return <div className="p-6 text-sm" role="status">正在读取岗位…</div>
   if (!job) return (
-    <div className="max-w-[1400px] mx-auto px-6 py-12">
+    <div className="max-w-5xl mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
         <AlertCircle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--color-outline)' }} />
         <p className="text-sm font-medium mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>未选择岗位</p>
@@ -202,20 +200,20 @@ export default function Diagnosis() {
   )
 
   if (error && !result) return (
-    <div className="max-w-[1400px] mx-auto px-6 py-12">
+    <div className="max-w-5xl mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'rgba(220,38,38,0.2)', background: 'rgba(220,38,38,0.04)' }}>
         <AlertCircle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--accent-red)' }} />
-        <p className="text-sm font-medium mb-1" style={{ color: 'var(--accent-red)' }}>分析失败</p>
+        <p className="text-sm font-medium mb-1" role="alert">{error.code === 'NO_PROFILE' ? '还需要你的技能' : '暂时无法分析'}</p>
         <p className="text-xs mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>{error.message}</p>
         <div className="flex gap-2 justify-center">
-          {error.code !== 'AUTH_EXPIRED' && (
+          {(error.code === 'SERVER' || error.code === 'NETWORK') && (
             <button disabled={analyzing} onClick={handleRediagnose}
               className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)] flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
               <RefreshCw className="h-3.5 w-3.5" /> 重试
             </button>
           )}
           <button onClick={() => setPage('match')}
-            className="px-4 py-2 rounded-lg text-xs font-semibold border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>返回</button>
+            className="px-4 py-2 rounded-lg text-xs font-semibold border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>{error.code === 'NO_PROFILE' ? '返回匹配页添加技能' : '返回匹配'}</button>
           {error.code === 'AUTH_EXPIRED' && (
             <button onClick={() => { window.dispatchEvent(new Event('xingtu:unauthorized')); window.location.replace('/login/jobseeker') }}
               className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)] flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
@@ -237,16 +235,16 @@ export default function Diagnosis() {
   const totalWeeks = totalWeeksOf(groups)
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 space-y-6 [overflow-wrap:anywhere]">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-4 flex-wrap">
         <button onClick={() => setPage('match')} className="flex items-center gap-1 text-sm font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
           <ArrowLeft className="h-4 w-4" /> 返回匹配
         </button>
-        <h1 className="text-xl font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
-          <Target className="h-5 w-5" style={{ color: 'var(--color-primary)' }} /> 诊断结果：{job.title}
+        <h1 className="min-w-0 text-xl font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
+          <Target className="h-5 w-5 shrink-0" style={{ color: 'var(--color-primary)' }} /> 诊断结果：{job.title}
         </h1>
         {resultAt && (
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex flex-wrap items-center gap-3">
             <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>诊断于 {formatTime(resultAt)}</span>
             <button disabled={analyzing} onClick={handleRediagnose}
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border"
@@ -262,42 +260,22 @@ export default function Diagnosis() {
 
       {result && (
         <div className="space-y-6" aria-busy={analyzing}>
+          {!result.unavailable_job_information && <p className="text-sm" role="status">这是旧版诊断记录，重新诊断可按当前规则更新。</p>}
           <MatchScorePanel result={result} />
-          <GapAnalysisList result={result} onGoToLearning={handleGoToLearning} />
+          <GapAnalysisList result={result} />
 
           {/* 学习路径概览 + 进入学习按钮 */}
           {phases.length > 0 && (
-            <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-              <div className="flex items-center justify-between mb-4">
+            <div className="rounded-2xl border p-4 sm:p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="text-base font-bold" style={{ color: 'var(--color-on-surface)' }}>学习路径规划</h3>
                   <p className="text-sm mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    预计 {totalWeeks} 周完成，共 {phases.length} 个阶段
+                    共 {phases.length} 个阶段，按技能项数估算约 {totalWeeks} 周。可以跳过已熟悉的内容。
                   </p>
                 </div>
-                <button onClick={handleGoToLearning}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-[var(--color-on-primary)] transition-opacity"
-                  style={{ background: 'var(--color-primary)' }}>
-                  <BookOpen className="h-4 w-4" /> 进入学习
-                </button>
               </div>
-              <LearningGantt phases={phases.map((p, i) => ({ phase: i + 1, title: p.title, duration: p.duration, skills: p.skills }))} />
-              <div className="space-y-3">
-                {phases.map((p, i) => (
-                  <div key={p.phase} className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--color-surface)' }}>
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white"
-                      style={{ background: 'var(--color-primary)' }}>
-                      {i + 1}
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-sm font-medium" style={{ color: 'var(--color-on-surface)' }}>{p.title}</p>
-                      <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                        {p.skills.slice(0, 3).join('、')}{p.skills.length > 3 ? ` 等${p.skills.length}项` : ''} · {p.duration}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <LearningGantt phases={phases} withSkills />
             </div>
           )}
 
@@ -308,11 +286,11 @@ export default function Diagnosis() {
               style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
               <Sparkles className="h-4 w-4" /> 匹配其他岗位
             </button>
-            <button onClick={handleGoToLearning}
+            {phases.length > 0 && <button onClick={handleGoToLearning}
               className="flex-1 h-11 rounded-xl text-sm font-semibold text-[var(--color-on-primary)] flex items-center justify-center gap-2"
               style={{ background: 'var(--color-primary)' }}>
-              <BookOpen className="h-4 w-4" /> 开始学习
-            </button>
+              <BookOpen className="h-4 w-4" /> 进入学习
+            </button>}
           </div>
         </div>
       )}

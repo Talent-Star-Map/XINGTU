@@ -28,6 +28,7 @@ export interface Recommendation {
   job?: JobSummary
   overall: number
   matched_skills_full?: string[]
+  missing_skills_full?: string[]
   matched_count: number
   job_skill_count: number
 }
@@ -158,7 +159,9 @@ export default function JobSelector({
         {jobs.map((job, slot) => {
           const rec = byId.get(job.id)
           const matched = new Set(rec?.matched_skills_full)
-          const tags = Array.from(new Set(job.skills))
+          const tags = rec?.missing_skills_full && rec.matched_skills_full
+            ? [...rec.matched_skills_full, ...rec.missing_skills_full]
+            : Array.from(new Set(job.skills))
           return (
             <article key={`${slot}:${job.id}`} className="xt-card xt-vacancy relative px-4 py-4 sm:px-5">
               <div className="flex gap-2 items-start justify-between flex-wrap">
@@ -189,7 +192,7 @@ export default function JobSelector({
                   {job.has_source_link === false && ' · 无原链接'}
                 </span>
                 {rec && <span className="font-medium text-[var(--color-primary)] tabular-nums">
-                  匹配度 {Math.round(rec.overall)}% · 符合 {rec.matched_count}/{rec.job_skill_count} 项技能
+                  匹配 {Math.round(rec.overall)} 分 · 资料覆盖 {rec.matched_count}/{rec.job_skill_count} 项技能
                 </span>}
                 {!!tags.length && hasSkills && <button className="relative xt-link flex items-center gap-1 ml-auto"
                   onClick={() => onDiagnose(job)}>

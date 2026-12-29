@@ -18,7 +18,7 @@ def generate_summary(have, miss, comparison=None) -> str:
         parts = [f"你的资料覆盖了 {len(have)}/{total} 项岗位技能"]
         if miss:
             priority = sorted(miss, key=_order)
-            parts.append("优先核对" + "、".join(s["skill"] for s in priority[:2]))
+            parts.append("请先核对 " + "、".join(s["skill"] for s in priority[:2]))
     else:
         parts = ["该岗位没有可比对的技能标签"]
 
@@ -57,7 +57,7 @@ def generate_recommendations(miss: list[dict]) -> list[str]:
         if item.get("check_version"):
             suggestions.append(f"岗位提到 {skill}，资料中写的是 {source}。请核对项目实际使用的版本。")
         elif source:
-            suggestions.append(f"你有 {source} 的相关基础。请补充使用 {skill} 的具体经历，或先安排练习。")
+            suggestions.append(f"资料中有 {source}。若也用过 {skill}，请补充对应的项目经历。")
         else:
             suggestions.append(f"如果用过 {skill}，请在对应项目中说明自己的工作和结果。")
     return suggestions

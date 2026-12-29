@@ -79,6 +79,14 @@ class EvidenceTests(unittest.TestCase):
         sections['skills']['categories'].append({'skills': ['Go', 'Go']})
         self.assertEqual(_flatten_resume_skills(sections), ['Go'])
 
+    def test_structured_labels_are_not_free_text(self):
+        from services.match_analyzer import extract_profile_features
+        labels = ['A/B Testing', 'IDS/IPS', 'Research/Development', 'X|Y']
+        self.assertEqual(extract_profile_features(labels)['skills'], labels)
+        self.assertEqual(split_skills(labels), labels)
+        self.assertEqual(split_labels('A/B Testing、IDS/IPS'), labels[:2])
+        self.assertFalse(has_skill_overlap('IPS', 'IDS/IPS'))
+
     def test_compound_skills_survive_delimited_fields(self):
         raw = ' Git / CI / CD/Docker，  TCP/IP｜C++/C#\nPL/SQL'
         expected = ['Git', 'CI/CD', 'Docker', 'TCP/IP', 'C++', 'C#', 'PL/SQL']

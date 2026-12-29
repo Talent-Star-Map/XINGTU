@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Plus, Edit3, X, Trash2, Users } from 'lucide-react'
 import { errorText, hiringApi, useHiringList, useUnsavedChanges } from '../../lib/management'
 import { LoadIssue, Pager, Panel } from '../../components/Management'
+import { splitSkillLabels } from '../../lib/userSkills'
 import { EPNav } from '../../lib/NavContext'
 
 // 岗位类型 — 字段来自后端 /api/enterprise/jobs
@@ -55,7 +56,7 @@ type Overlay = { type: 'create' } | { type: 'edit' | 'view', id: number } | { ty
 type Result = { jobs: JobItem[]; stats: Record<string, number>; total: number }
 const size = 20
 
-const tags = (raw: string) => [...new Set(raw.split(/[,，、;；/|｜]+/).map(v => v.trim()).filter(Boolean))]
+const tags = (raw: string) => [...new Set(splitSkillLabels(raw))]
 const validTab = (tab?: string) => FILTERS.find(f => f.key === tab)?.key || ''
 
 export default function JobManage() {

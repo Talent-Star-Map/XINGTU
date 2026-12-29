@@ -6,6 +6,28 @@ export interface ResolvedSkillCategory extends UserSkillCategory {
 export interface SkillMark { skill_name: string; mastered: boolean | number; job_id?: number | null }
 export const skillKey = (skill: string) => skill.trim().toLocaleLowerCase()
 
+// Match services.skill_claims.split_labels for free-form input.
+const compoundSkills = new Set(['ci/cd', 'tcp/ip', 'ui/ux', 'ux/ui', 'ar/vr', 'a/b', 'pl/sql', 'i/o', 'ids/ips', 'a/b testing', 'a/b测试'])
+export function splitSkillLabels(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.flatMap(s => typeof s === 'string' && s.trim() ? [s.trim()] : [])
+  if (typeof raw !== 'string') return []
+  const parts = raw.split(/([,，、;；\n\r\t|｜/]+)/)
+  const tags: string[] = []
+  for (let i = 0; i < parts.length; i += 2) {
+    const value = parts[i].trim()
+    if (!value) continue
+    if (parts[i - 1] === '/' && tags.length) {
+      const pair = tags[tags.length - 1] + '/' + value
+      if (compoundSkills.has(pair.toLowerCase())) {
+        tags[tags.length - 1] = pair
+        continue
+      }
+    }
+    tags.push(value)
+  }
+  return tags
+}
+
 export function latestResume<T extends { id: number | string; updated_at?: string; created_at?: string }>(rows: T[]): T | undefined {
   return [...rows].sort((a, b) =>
     (b.updated_at || b.created_at || '').localeCompare(a.updated_at || a.created_at || '') || Number(b.id) - Number(a.id))[0]
@@ -27,12 +49,13 @@ export function effectiveMarks(marks: SkillMark[]): Map<string, SkillMark> {
 
 export function resolveUserSkills(profileSkills: string | string[] | undefined, sections: any[], marks: SkillMark[] | Map<string, SkillMark>): ResolvedSkillCategory[] {
   const content = sections.find(s => (s.section_type || s.type) === 'skills' && s.visible !== 0 && s.visible !== false)?.content
-  const categories: UserSkillCategory[] = (content?.categories || []).map((c: any) => ({
-    name: String(c.name || '其他技能'), skills: Array.isArray(c.skills) ? c.skills.filter((s: unknown) => typeof s === 'string') : [],
+  const groupsFromResume = Array.isArray(content?.categories) ? content.categories : []
+  const categories: UserSkillCategory[] = groupsFromResume.filter(Boolean).map((c: any) => ({
+    name: String(c.name || '其他技能'), skills: splitSkillLabels(c.skills),
   }))
   const fromResume = categories.some(c => c.skills.some(s => s.trim()))
   const source = fromResume ? categories : [{
-    name: '技能特长', skills: Array.isArray(profileSkills) ? profileSkills : (profileSkills || '').split(/[,，、;；\n]+/),
+    name: '技能特长', skills: splitSkillLabels(profileSkills),
   }]
   const selected = Array.isArray(marks) ? effectiveMarks(marks) : marks
   const groups = new Map<string, ResolvedSkillCategory>()

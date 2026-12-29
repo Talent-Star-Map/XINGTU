@@ -1,180 +1,83 @@
-import { useState } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { Check, CircleDashed } from 'lucide-react'
 
-interface SkillItem {
+export interface SkillEvidence {
   skill: string
-  priority?: string       // miss 项专用
-  reason?: string         // miss 项专用
-  confidence?: number     // have 项专用
-  verified?: boolean      // have 项专用
   matched_as?: string
-  is_core?: boolean
+  priority?: string
+  reason?: string
+  related_as?: string | null
+  check_version?: boolean
 }
 
-interface Props {
-  have: SkillItem[]
-  miss: SkillItem[]
-  extra: SkillItem[]
+export interface ComparedSkills {
+  have: SkillEvidence[]
+  miss: SkillEvidence[]
+  extra: string[]
 }
 
-const MAX_VISIBLE = 5  // 每列默认最多显示 5 个
+const sortOrder: Record<string, number> = { high: 0, medium: 1, low: 2 }
+const preview = 5
+const muted = { color: 'var(--color-on-surface-variant)' }
 
-const PRIORITY_LABELS: Record<string, string> = { high: '高', medium: '中', low: '低' }
-const PRIORITY_COLORS: Record<string, string> = { high: 'var(--accent-red)', medium: 'var(--accent-orange)', low: 'var(--color-on-surface-variant)' }
-
-function SkillCard({ skill, color, badge, showReason }: {
-  skill: string; color: string; badge?: { label: string; color: string }; showReason?: string
-}) {
-  const [expanded, setExpanded] = useState(false)
+function SkillList({ skills, covered }: { skills: SkillEvidence[]; covered: boolean }) {
+  const title = covered ? '资料已覆盖' : '待核对或补充'
+  const list = (items: SkillEvidence[]) => (
+    <ul className="space-y-1.5 text-sm">
+      {items.map(item => {
+        const { skill, matched_as, related_as } = item
+        const evidence = covered
+          ? matched_as && matched_as.toLowerCase() !== skill.toLowerCase() && '资料中写作 ' + matched_as
+          : related_as
+            ? item.check_version ? '资料写的是 ' + related_as + '，请核对版本' : '资料中有 ' + related_as
+            : item.priority !== 'low' && item.reason
+        return (
+          <li key={skill} className="rounded-lg px-3 py-2 leading-relaxed" style={{
+            background: covered ? 'var(--accent-green-dim)' : 'var(--color-surface-container-low)',
+          }}>
+            <span className="font-medium">{skill}</span>
+            {evidence && <span className="block text-xs leading-relaxed" style={muted}>{evidence}</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
   return (
-    <div
-      className="text-xs px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-default"
-      style={{ background: `${color}08`, border: `1px solid ${color}33` }}
-      onClick={() => showReason && setExpanded(!expanded)}
-    >
-      <span style={{ color }}>{skill}</span>
-      {badge && (
-        <span className="text-[9px] px-1 py-0.5 rounded ml-auto shrink-0" style={{ background: `${badge.color}22`, color: badge.color }}>
-          {badge.label}
-        </span>
-      )}
-      {showReason && (
-        <ChevronDown className="h-3 w-3 shrink-0 ml-0.5" style={{ color: 'var(--color-outline)', transform: expanded ? 'rotate(180deg)' : 'rotate(0)', transition: 'transform 0.2s' }} />
-      )}
-      {showReason && expanded && (
-        <span className="absolute left-0 right-0 top-full mt-1 z-10 rounded-lg p-2 text-[10px] shadow-lg"
-          style={{ background: 'var(--color-surface-container-lowest)', border: '1px solid var(--color-outline-variant)', color: 'var(--color-on-surface)' }}>
-          {showReason}
-        </span>
+    <div className="min-w-0 space-y-2">
+      <h3 className="text-sm font-semibold flex items-center gap-1.5">
+        {covered
+          ? <Check size={16} aria-hidden="true" style={{ color: 'var(--accent-green)' }} />
+          : <CircleDashed size={16} aria-hidden="true" style={{ color: 'var(--color-primary)' }} />}
+        {title} <span className="tabular-nums">{skills.length}</span>
+      </h3>
+      {list(skills.slice(0, preview))}
+      {skills.length > preview && (
+        <details className="text-sm">
+          <summary className="cursor-pointer py-2" style={{ color: 'var(--color-primary)' }}>
+            其余 {skills.length - preview} 项{covered ? '已覆盖技能' : '待核对技能'}
+          </summary>
+          {list(skills.slice(preview))}
+        </details>
       )}
     </div>
   )
 }
 
-function SkillColumn({ title, count, color, children }: {
-  title: string; count: number; color: string; children: React.ReactNode
-}) {
+export default function SkillGapCards({ have, miss, extra }: ComparedSkills) {
+  const ordered = [...miss].sort((a, b) => (sortOrder[a.priority || ''] ?? 2) - (sortOrder[b.priority || ''] ?? 2))
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color }}>
-        <span>{title}</span>
-        <span className="px-1.5 py-0.5 rounded text-[10px]" style={{ background: `${color}15` }}>{count}</span>
+    <section aria-label="技能对照" className="rounded-2xl border p-4 sm:p-6 [overflow-wrap:anywhere]"
+      style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
+      <div className={have.length && miss.length ? 'grid grid-cols-1 sm:grid-cols-2 gap-5' : ''}>
+        {!!ordered.length && <SkillList skills={ordered} covered={false} />}
+        {!!have.length && <SkillList skills={have} covered />}
+        {!ordered.length && !have.length && <p className="text-sm">岗位暂时没有可比较的技能。</p>}
       </div>
-      <div className="space-y-1">
-        {children}
-      </div>
-    </div>
-  )
-}
-
-export default function SkillGapCards({ have, miss, extra }: Props) {
-  const [haveExpanded, setHaveExpanded] = useState(false)
-  const [missExpanded, setMissExpanded] = useState(false)
-  const [extraExpanded, setExtraExpanded] = useState(false)
-
-  const renderHave = () => {
-    const list = haveExpanded ? have : have.slice(0, MAX_VISIBLE)
-    return (
-      <>
-        {list.map(s => (
-          <SkillCard key={s.skill} skill={s.skill} color="var(--accent-green)"
-            badge={s.verified ? { label: '✓', color: 'var(--accent-green)' }
-                  : s.is_core ? { label: '核', color: 'var(--accent-orange)' } : undefined}
-          />
-        ))}
-        {have.length > MAX_VISIBLE && (
-          <button onClick={() => setHaveExpanded(!haveExpanded)}
-            className="text-[10px] font-medium flex items-center gap-1 pt-1"
-            style={{ color: 'var(--color-primary)' }}>
-            {haveExpanded ? <><ChevronUp className="h-3 w-3" /> 收起</> : <><ChevronDown className="h-3 w-3" /> 还有 {have.length - MAX_VISIBLE} 项</>}
-          </button>
-        )}
-      </>
-    )
-  }
-
-  const renderMiss = () => {
-    const list = missExpanded ? miss : miss.slice(0, MAX_VISIBLE)
-    return (
-      <>
-        {list.map(s => {
-          const pColor = PRIORITY_COLORS[s.priority || 'low']
-          return (
-            <div key={s.skill} className="relative">
-              <SkillCard skill={s.skill} color="var(--accent-red)" showReason={s.reason}
-                badge={{ label: PRIORITY_LABELS[s.priority || 'low'], color: pColor }}
-              />
-            </div>
-          )
-        })}
-        {miss.length > MAX_VISIBLE && (
-          <button onClick={() => setMissExpanded(!missExpanded)}
-            className="text-[10px] font-medium flex items-center gap-1 pt-1"
-            style={{ color: 'var(--color-primary)' }}>
-            {missExpanded ? <><ChevronUp className="h-3 w-3" /> 收起</> : <><ChevronDown className="h-3 w-3" /> 还有 {miss.length - MAX_VISIBLE} 项</>}
-          </button>
-        )}
-      </>
-    )
-  }
-
-  const renderExtra = () => {
-    const list = extraExpanded ? extra : extra.slice(0, MAX_VISIBLE)
-    return (
-      <>
-        {list.map(s => (
-          <SkillCard key={s.skill} skill={s.skill} color="var(--accent-purple)" />
-        ))}
-        {extra.length > MAX_VISIBLE && (
-          <button onClick={() => setExtraExpanded(!extraExpanded)}
-            className="text-[10px] font-medium flex items-center gap-1 pt-1"
-            style={{ color: 'var(--color-primary)' }}>
-            {extraExpanded ? <><ChevronUp className="h-3 w-3" /> 收起</> : <><ChevronDown className="h-3 w-3" /> 还有 {extra.length - MAX_VISIBLE} 项</>}
-          </button>
-        )}
-      </>
-    )
-  }
-
-  return (
-    <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>技能差距对比</h3>
-        <span className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-          <span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: 'var(--accent-green)' }} />已掌握
-          <span className="inline-block w-2 h-2 rounded-full mx-1 ml-2" style={{ background: 'var(--accent-red)' }} />待提升
-          <span className="inline-block w-2 h-2 rounded-full mx-1 ml-2" style={{ background: 'var(--accent-purple)' }} />加分项
-        </span>
-      </div>
-      <div className="grid grid-cols-3 gap-4">
-        <div>
-          <SkillColumn title="✅ 已掌握" count={have.length} color="var(--accent-green)">
-            {renderHave()}
-            {have.length === 0 && <p className="text-xs py-2 text-center" style={{ color: 'var(--color-outline)' }}>-</p>}
-          </SkillColumn>
-          <p className="text-[10px] mt-2 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>
-            你已具备的技能
-          </p>
-        </div>
-        <div>
-          <SkillColumn title="❌ 待提升" count={miss.length} color="var(--accent-red)">
-            {renderMiss()}
-            {miss.length === 0 && <p className="text-xs py-2 text-center" style={{ color: 'var(--accent-green)' }}>✅ 完全匹配</p>}
-          </SkillColumn>
-          <p className="text-[10px] mt-2 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>
-            岗位需要但你还未掌握
-          </p>
-        </div>
-        <div>
-          <SkillColumn title="🌟 加分项" count={extra.length} color="var(--accent-purple)">
-            {renderExtra()}
-            {extra.length === 0 && <p className="text-xs py-2 text-center" style={{ color: 'var(--color-outline)' }}>-</p>}
-          </SkillColumn>
-          <p className="text-[10px] mt-2 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>
-            你具备但岗位未要求
-          </p>
-        </div>
-      </div>
-    </div>
+      {!!extra?.length && (
+        <details className="mt-3 text-sm border-t pt-1" style={{ borderColor: 'var(--color-outline-variant)' }}>
+          <summary className="cursor-pointer pt-2" style={muted}>岗位未列出的其他技能（{extra.length} 项，不计分）</summary>
+          <p className="leading-loose mt-2">{extra.join('、')}</p>
+        </details>
+      )}
+    </section>
   )
 }

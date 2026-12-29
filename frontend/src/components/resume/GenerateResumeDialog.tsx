@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { Check, ChevronDown, FileText, Loader2, Plus, Sparkles, X } from 'lucide-react'
 import type { EditorResume } from './editor/types'
 import { JSNav } from '../../lib/NavContext'
-import { skillKey } from '../../lib/userSkills'
+import { skillKey, splitSkillLabels } from '../../lib/userSkills'
 import ActionDialog from '../ActionDialog'
 import './compose.css'
 
@@ -27,7 +27,7 @@ interface Props {
   onGenerated: (resume: EditorResume & { id: number }, notice: string, background: boolean) => void
 }
 
-const split = (s: string) => s.split(/[,，、;；\n]/).map(v => v.trim()).filter(Boolean)
+
 const distinct = (skills:string[]) => Array.from(new Map(skills.map(s=>[skillKey(s),s])).values())
 
 export default function GenerateResumeDialog({
@@ -135,14 +135,14 @@ export default function GenerateResumeDialog({
   }
 
   function addSkill() {
-    const added = split(newSkill)
+    const added = splitSkillLabels(newSkill)
     const typed = new Set(added.map(skillKey))
     setExtra(prev => distinct([...prev, ...added]))
     exclude(prev => prev.filter(key => !typed.has(key)))
     typeSkill('')
   }
 
-  const chosen = distinct([...skills.filter(s => !unselected.includes(skillKey(s))), ...split(newSkill)])
+  const chosen = distinct([...skills.filter(s => !unselected.includes(skillKey(s))), ...splitSkillLabels(newSkill)])
   const material = chosen.length || ctx?.workCount || ctx?.projectCount || ctx?.educationCount || ctx?.hasBio || intro.trim()
   const ready = !!ctx && !stale && !!job.trim() && !!material
   const source = ctx && [

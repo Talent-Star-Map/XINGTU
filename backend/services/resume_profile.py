@@ -26,11 +26,6 @@ def split_skills(raw) -> list[str]:
     """把「Python、Java, MySQL」这类字符串拆成技能列表（去重保序）"""
     if not raw:
         return []
-    if isinstance(raw, (list, tuple)):
-        items: list[str] = []
-        for x in raw:
-            items.extend(split_skills(x))
-        return items
     out: list[str] = []
     for part in split_labels(raw):
         name = part.strip().strip('·-—*• ')
@@ -125,8 +120,7 @@ def _skills_from_sections(sections: dict[str, dict]) -> list[str]:
     out: list[str] = []
     cats = (sections.get('skills') or {}).get('categories') or []
     for cat in cats:
-        for s in (cat or {}).get('skills') or []:
-            name = str(s).strip()
+        for name in split_labels(cat.get('skills') if isinstance(cat, dict) else None):
             if name and name not in out:
                 out.append(name)
     return out

@@ -110,12 +110,16 @@ def related(name, profile):
 
 
 _LABELS = re.compile(r'([,，、;；\n\r\t|｜/]+)')
-_COMPOUNDS = {'ci/cd', 'tcp/ip', 'ui/ux', 'ux/ui', 'ar/vr', 'a/b', 'pl/sql', 'i/o'}
+_COMPOUNDS = {'ci/cd', 'tcp/ip', 'ui/ux', 'ux/ui', 'ar/vr', 'a/b', 'pl/sql', 'i/o', 'ids/ips', 'a/b testing', 'a/b测试'}
 
 
-def split_labels(value: str) -> list[str]:
-    """Support slash lists without splitting CI/CD, even in Git/CI/CD/Docker."""
-    parts = _LABELS.split(str(value or ''))
+def split_labels(value: str | list | tuple) -> list[str]:
+    """Preserve structured labels verbatim. Only legacy text uses slash as a delimiter."""
+    if isinstance(value, (tuple, list)):
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+    if not isinstance(value, str):
+        return []
+    parts = _LABELS.split(value)
     labels = []
     for i in range(0, len(parts), 2):
         label = parts[i].strip()

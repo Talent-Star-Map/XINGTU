@@ -5,7 +5,20 @@ import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/lib/userSkills.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { resolveUserSkills, latestResume, effectiveMarks } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { resolveUserSkills, latestResume, effectiveMarks, splitSkillLabels } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+test('保留复合技能名，资料和技能标签对斜杠的处理一致', () => {
+  const input = ' Git / CI / CD/Docker，  TCP/IP｜C++/C#\nPL/SQL'
+  const expected = ['Git', 'CI/CD', 'Docker', 'TCP/IP', 'C++', 'C#', 'PL/SQL']
+  assert.deepEqual(splitSkillLabels(input), expected)
+  assert.deepEqual(names(resolveUserSkills(input, [], [])), expected)
+  const old = [{ section_type: 'skills', content: { categories: [null, { skills: input }] } }]
+  assert.deepEqual(names(resolveUserSkills([], old, [])), expected)
+  const labels = ['A/B Testing', 'IDS/IPS', 'Research/Development', 'X|Y']
+  assert.deepEqual(splitSkillLabels('A/B Testing、IDS/IPS'), labels.slice(0, 2))
+  assert.deepEqual(names(resolveUserSkills(labels, [], [])), labels)
+  assert.deepEqual(names(resolveUserSkills([], section([{ skills: labels }]), [])), labels)
+})
+
 const section = categories => [{ section_type: 'skills', content: { categories } }]
 const names = groups => groups.flatMap(g => g.skills)
 
