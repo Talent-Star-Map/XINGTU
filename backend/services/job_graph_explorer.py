@@ -1,5 +1,5 @@
 """Read-only multi-view projection from an atomically activated source-backed graph."""
-import json
+from threading import Lock
 from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -19,17 +19,68 @@ def query(sql,**params):
     with get_neo4j_driver().session() as s:return s.run(sql,**params).data()
 
 
-@lru_cache(maxsize=4)
-def observations(dataset):
-    records=query('''MATCH (:KGDataset {id:$id})-[:KG_CONTAINS]->(o:KGObservation)
+# A cache hit must also be checked inside the lock. lru_cache alone can start
+# a full Bolt read for every simultaneous first visitor after an activation.
+_catalog_lock = Lock()
+_detail_lock = Lock()
+
+
+def observations(dataset, updated=None):
+    with _detail_lock:
+        return _full_rows(dataset, updated)
+
+
+@lru_cache(maxsize=1)
+def _full_rows(dataset, updated):
+    return _read_postings(dataset)
+
+
+def _read_postings(dataset, ids=None):
+    path = 'MATCH (:KGDataset {id:$id})-[:KG_CONTAINS]->(o:KGObservation)'
+    if ids is not None:
+        if not ids:
+            return []
+        path += ' WHERE o.id IN $ids'
+    with get_neo4j_driver().session() as session:
+        result = session.run(path + '''
         OPTIONAL MATCH (o)-[r:KG_REQUIRES]->(sk:KGSkill)
         OPTIONAL MATCH (sk)-[:KG_IN_CATEGORY]->(c:KGSkillCategory)
         OPTIONAL MATCH (c)-[:KG_SUBCATEGORY_OF]->(parent:KGSkillCategory)
         RETURN properties(o) AS posting,collect(CASE WHEN sk IS NULL THEN null ELSE
             {id:sk.id,name:sk.name,category:sk.category,category_name:c.name,status:r.status,
              category_parent:parent.id,category_parent_name:parent.name,
-             quote:r.quote,review_status:sk.review_status} END) AS skills''',id=dataset)
-    return [{'posting':row['posting'],'skills':row['skills']} for row in records]
+             quote:r.quote,review_status:sk.review_status} END) AS skills''', id=dataset, ids=ids)
+        return [dict(record) for record in result]
+
+
+@lru_cache(maxsize=1)
+def _catalog(dataset, updated):
+    """Directory used by exploration and interviews. No descriptions or quotes."""
+    with get_neo4j_driver().session() as session:
+        records = session.run('''
+            MATCH (:KGDataset {id:$id})-[:KG_CONTAINS]->(o:KGObservation)
+            RETURN o {.id, .title, .role_name, .role_id, .source, .level, .reference_time} AS posting,
+                   [(o)-[r:KG_REQUIRES]->(s:KGSkill)
+                     WHERE r.status IN ['body_quote','list_tag'] | s.id] AS tags''', id=dataset)
+        rows = [dict(record) for record in records]
+        ids = {sid for row in rows for sid in row['tags']}
+        skills = session.run('''
+            MATCH (s:KGSkill) WHERE s.id IN $ids
+            OPTIONAL MATCH (s)-[:KG_IN_CATEGORY]->(c:KGSkillCategory)
+            RETURN s.id AS id, s.name AS name, c.name AS category_name''', ids=list(ids))
+        by_id = {r['id']: dict(r) for r in skills}
+    for row in rows:
+        row['nature'] = work_nature(row['posting'])
+        row['skills'] = [by_id[sid] for sid in row.pop('tags')]
+    return rows
+
+
+def _page_rows(dataset, rows, page):
+    batch = sorted(rows, key=lambda row: row['posting'].get('reference_time') or '',
+                   reverse=True)[(page-1)*12:page*12]
+    ids = [r['posting']['id'] for r in batch]
+    found = {r['posting']['id']: r for r in _read_postings(dataset, ids)}
+    return [found[key] for key in ids]
 
 
 def current_dataset():
@@ -40,7 +91,7 @@ def current_dataset():
 def graph_view(view='overview',domain='',role='',stack='',level='',month='',source='',skill='',limit_roles=40,limit_skills=16):
     current=current_dataset()
     if not current:return {'ready':False,'nodes':[],'links':[],'message':'图谱尚未完成来源数据导入'}
-    all_rows=observations(current['id'])
+    all_rows=observations(current['id'], current.get('updated'))
     choices={'domains':sorted({r['posting']['domain_name'] for r in all_rows}),
              'roles':sorted({r['posting']['role_name'] for r in all_rows if not domain or r['posting']['domain_name']==domain}),
              'stacks':STACK_NAMES,'levels':LEVEL_NAMES,'sources':sorted({r['posting']['source'] for r in all_rows})}
@@ -102,22 +153,7 @@ def graph_view(view='overview',domain='',role='',stack='',level='',month='',sour
     # Attach bounded, node-specific evidence; never show unrelated global samples on hover.
     ordered_rows=sorted(rows,key=lambda r:r['posting']['reference_time'] or '',reverse=True)
     sample_fields=('posting_id','title','company','city','source','source_url','level','experience','education','reference_time','time_basis','description_available')
-    for n in nodes.values():
-        matches=[]
-        for row in ordered_rows:
-            p=row['posting'];quote=None
-            if n['type']=='Cluster':belongs=p['role_id']==n['id']
-            elif n['type']=='Industry':belongs=p['domain_id']==n['id']
-            else:
-                skills=[s for s in row['skills'] if s['status'] in ('body_quote','list_tag') and
-                        (s['id']==n['id'] if n['type']=='Skill' else
-                         n['id'] in ('category:'+str(s.get('category')), 'category:'+str(s.get('category_parent'))))]
-                belongs=bool(skills)
-                quote=next((s['quote'] for s in skills if s['status']=='body_quote'),None)
-            if belongs:
-                matches.append({**{k:p.get(k) for k in sample_fields},'quote':quote})
-        n['recruitment_count']=len(matches)
-        n['recruitment_samples']=matches[:6]
+    _attach_evidence(nodes, ordered_rows, sample_fields)
     sample=ordered_rows[:12]
     samples=[]
     for row in sample:
@@ -149,6 +185,34 @@ def graph_view(view='overview',domain='',role='',stack='',level='',month='',sour
             'scope_note':'每个方向的技能取自招聘样本；频率分母仅含可用正文样本，不表示所有招聘必需。历史日期优先发布时间，缺失使用有标记的采集日期。时间分布不是历史增长曲线。'}
 
 
+def _attach_evidence(nodes, rows, fields):
+    """Walk each posting once. A category with two matching skills counts once."""
+    for node in nodes.values():
+        node.update(recruitment_count=0, recruitment_samples=[])
+    include_skills = any(n['type'] in ('Skill', 'Category') for n in nodes.values())
+    for row in rows:
+        p = row['posting']
+        matches = {p['role_id']: None, p['domain_id']: None}
+        if include_skills:
+            for sk in row['skills']:
+                if sk['status'] not in ('body_quote', 'list_tag'):
+                    continue
+                for target in (sk['id'], 'category:' + str(sk.get('category')),
+                               'category:' + str(sk.get('category_parent'))):
+                    if target not in nodes:
+                        continue
+                    matches.setdefault(target, None)
+                    if sk['status'] == 'body_quote' and matches[target] is None:
+                        matches[target] = sk.get('quote')
+        for key, quote in matches.items():
+            node = nodes.get(key)
+            if node is None:
+                continue
+            node['recruitment_count'] += 1
+            if len(node['recruitment_samples']) < 6:
+                node['recruitment_samples'].append({**{k:p.get(k) for k in fields}, 'quote':quote})
+
+
 # Work functions are independent of academic/technical domains. Explicit title
 # evidence wins; existing role names are only used when title evidence is absent.
 def work_nature(p):
@@ -175,15 +239,22 @@ def work_nature(p):
     return '工程开发'
 
 
+def _current_nature(row):
+    return row['posting'].get('reviewed_nature') or row['nature']
+
+
 def employment_view(stage='nature',nature='',role='',skill='',source='',level='',page=1):
     current=current_dataset()
     if not current:return {'ready':False,'nodes':[],'links':[],'message':'招聘图谱尚未导入'}
     from services.classification_agent import apply_approved
-    all_rows=apply_approved(observations(current['id']))
+    with _catalog_lock:
+        base = _catalog(current['id'], current.get('updated'))
+    # Never cache decisions. They can change independently of dataset activation.
+    all_rows = apply_approved(base)
     filtered=[r for r in all_rows if (not source or r['posting']['source']==source) and
               (not level or r['posting']['level']==level)]
-    natures=Counter(work_nature(r['posting']) for r in filtered)
-    rows=[r for r in filtered if not nature or work_nature(r['posting'])==nature]
+    natures=Counter(_current_nature(r) for r in filtered)
+    rows=[r for r in filtered if not nature or _current_nature(r)==nature]
     roles=Counter(r['posting']['role_name'] for r in rows)
     if role:rows=[r for r in rows if r['posting']['role_name']==role]
     nodes={};links=[]
@@ -195,16 +266,21 @@ def employment_view(stage='nature',nature='',role='',skill='',source='',level=''
     if stage in ('skill_roles','skill_jds'):
         # Reverse lookup deliberately starts across roles/natures; source/level still apply.
         rows=filtered
-        skillmap={s['id']:s for r in rows for s in supported(r)}
         if not skill:
-            counts=Counter(s['id'] for r in rows for s in supported(r))
+            counts = Counter()
+            skillmap = {}
+            for r in rows:
+                for s in r['skills']:
+                    counts[s['id']] += 1
+                    skillmap[s['id']] = s
             for sid,s in skillmap.items():node(sid,'Skill',s['name'],member_count=counts[sid])
             count=len(rows)
         else:
-            rows=[r for r in rows if any(s['id']==skill for s in supported(r))]
+            rows=[r for r in rows if any(s['id']==skill for s in r['skills'])]
             count=len(rows)
-            selected=skillmap.get(skill)
-            if selected:node(skill,'Skill',selected['name'],member_count=count)
+            if rows:
+                selected=next(s for s in rows[0]['skills'] if s['id']==skill)
+                node(skill,'Skill',selected['name'],member_count=count)
             if stage=='skill_roles':
                 grouped=defaultdict(list)
                 for r in rows:grouped[r['posting']['role_id']].append(r)
@@ -213,7 +289,7 @@ def employment_view(stage='nature',nature='',role='',skill='',source='',level=''
                     edge(id,skill,'REQUIRES')
             else:
                 pages=max(1,(count+11)//12);page=min(max(1,page),pages)
-                batch=sorted(rows,key=lambda r:r['posting'].get('reference_time') or '',reverse=True)[(page-1)*12:page*12]
+                batch=_page_rows(current['id'],rows,page)
                 for r in batch:
                     p=r['posting'];id='recruitment:'+p['posting_id']
                     item={k:p.get(k) for k in ('posting_id','title','company','city','source','source_url')}
@@ -230,16 +306,17 @@ def employment_view(stage='nature',nature='',role='',skill='',source='',level=''
             if nature:edge('nature:'+nature,id,'HAS_ROLE')
     elif stage=='skills':
         if rid:node(rid,'Cluster',role,member_count=len(rows))
-        counts=Counter(s['id'] for r in rows for s in supported(r))
+        counts=Counter(s['id'] for r in rows for s in r['skills'])
         for r in rows:
-            for s in supported(r):
-                node(s['id'],'Skill',s['name'],member_count=counts[s['id']],category=s.get('category_name'))
+            for s in r['skills']:
+                if s['id'] not in nodes:
+                    node(s['id'],'Skill',s['name'],member_count=counts[s['id']],category=s.get('category_name'))
         for id in counts:
             if rid:edge(rid,id,'REQUIRES')
     elif stage=='postings':
-        if skill:rows=[r for r in rows if any(s['id']==skill for s in supported(r))]
+        if skill:rows=[r for r in rows if any(s['id']==skill for s in r['skills'])]
         count=len(rows);pages=max(1,(count+11)//12);page=min(max(1,page),pages)
-        batch=sorted(rows,key=lambda r:r['posting'].get('reference_time') or '',reverse=True)[(page-1)*12:page*12]
+        batch=_page_rows(current['id'],rows,page)
         if rid:node(rid,'Cluster',role,member_count=count)
         for r in batch:
             p=r['posting'];id='recruitment:'+p['posting_id']

@@ -13,7 +13,12 @@ def setup(monkeypatch, rows):
     from services import classification_agent
     monkeypatch.setattr(classification_agent,'apply_approved',lambda value:value)
     monkeypatch.setattr(graph,'current_dataset',lambda:{'id':'test'})
-    monkeypatch.setattr(graph,'observations',lambda _:rows)
+    for row in rows:
+        row['posting']['id'] = 'obs:' + row['posting']['posting_id']
+    compact = [{**r, 'nature':graph.work_nature(r['posting']),
+                'skills':[s for s in r['skills'] if s['status'] in ('body_quote','list_tag')]} for r in rows]
+    monkeypatch.setattr(graph,'_catalog',lambda dataset, updated:compact)
+    monkeypatch.setattr(graph,'_read_postings',lambda dataset, ids:[r for r in reversed(rows) if r['posting']['id'] in ids])
 
 
 def test_work_nature_follows_function_not_domain():
@@ -76,3 +81,59 @@ def test_jd_skill_reverse_lookup_only_selected_skill(monkeypatch):
     assert all(e['target']=='skill:java' for e in result['links'])
     catalog=graph.employment_view('skill_jds')
     assert all(n['type']=='Skill' for n in catalog['nodes'])
+
+
+def test_directory_refreshes_decisions_without_rebuilding_catalog(monkeypatch):
+    from services import classification_agent as agent
+    base = [row(1), row(2)]
+    for i, item in enumerate(base):
+        item['posting']['id'] = str(i)
+        item['nature'] = graph.work_nature(item['posting'])
+    monkeypatch.setattr(graph, 'current_dataset', lambda: {'id':'active', 'updated':'today'})
+    monkeypatch.setattr(graph, '_catalog', lambda *args: base)
+    approvals = []
+    monkeypatch.setattr(agent, 'query', lambda _: approvals)
+    assert graph.employment_view()['postings'] == 2
+    approvals.extend([{'item':{'id':'0','decision':'non_it'}},
+                      {'item':{'id':'1','decision':'classify','approved_nature':'测试与质量',
+                               'approved_role':'软件测试与质量'}}])
+    approved = graph.employment_view('roles', nature='测试与质量')
+    assert approved['postings'] == 1
+    assert approved['choices']['roles'] == ['软件测试与质量']
+    approvals.clear()
+    assert graph.employment_view()['choices']['natures'] == ['工程开发']
+
+
+def test_one_page_reads_at_most_twelve_in_directory_order(monkeypatch):
+    rows = [row(i) for i in range(28)]
+    setup(monkeypatch,rows)
+    reads = []
+    def fetch(dataset, ids):
+        reads.append(ids)
+        return [r for r in reversed(rows) if r['posting']['id'] in ids]
+    monkeypatch.setattr(graph, '_read_postings', fetch)
+    assert graph.employment_view('skills')['postings'] == 28
+    assert reads == []
+    output = graph.employment_view('postings',page=2)
+    assert reads == [['obs:' + str(i) for i in range(12,24)]]
+    assert [n['recruitment']['posting_id'] for n in output['nodes']
+            if n['type']=='Recruitment'] == [str(i) for i in range(12,24)]
+
+
+def test_evidence_counts_categories_once_and_prefers_body():
+    rows = [row(i,skills=[
+        {'id':'x','category':'lang','category_parent':'tech','status':'list_tag'},
+        {'id':'y','category':'lang','category_parent':'tech','status':'body_quote','quote':'Java'},
+        {'id':'z','category':'other','status':'unverified_tag'},
+    ]) for i in range(10)]
+    for r in rows:
+        r['posting']['domain_id'] = 'domain'
+    nodes = {key:{'type':kind} for key,kind in [('category:lang','Category'),('category:tech','Category'),
+             ('domain','Industry'),('x','Skill'),('z','Skill')]}
+    graph._attach_evidence(nodes, rows, ('posting_id',))
+    for name in ('category:lang','category:tech','domain','x'):
+        assert nodes[name]['recruitment_count'] == 10
+        assert [item['posting_id'] for item in nodes[name]['recruitment_samples']] == list(map(str,range(6)))
+    assert nodes['z']['recruitment_count'] == 0
+    assert nodes['category:lang']['recruitment_samples'][0]['quote'] == 'Java'
+    assert nodes['x']['recruitment_samples'][0]['quote'] is None

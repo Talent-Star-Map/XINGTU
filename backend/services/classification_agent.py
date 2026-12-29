@@ -21,7 +21,7 @@ def knowledge():
 def context_rows():
     current=current_dataset()
     if not current:return []
-    return observations(current['id'])
+    return observations(current['id'], current.get('updated'))
 
 
 def records():
@@ -168,7 +168,11 @@ def decide(id,action,version,decision,nature,role,note,actor):
 
 
 def apply_approved(rows):
-    approved={r['item']['id']:r['item'] for r in query("MATCH (r:KGClassificationReview {status:'approved'}) RETURN properties(r) AS item")}
+    approved = {r['item']['id']: r['item'] for r in query("""
+        MATCH (r:KGClassificationReview {status:'approved'})
+        RETURN r {.id, .decision, .approved_nature, .approved_role} AS item""")}
+    if not approved:
+        return rows
     output=[]
     for row in rows:
         review=approved.get(row['posting']['id'])
