@@ -105,7 +105,12 @@ def get_apply_channel(job_id: int, me: dict = Depends(require_jobseeker)):
             return _err('JOB_NOT_FOUND', f'岗位不存在: id={job_id}')
         ent = _find_enterprise(session, job.company_name or '')
         data = _channel_payload(job, ent)
-        data['applied'] = bool(ent and _contact(session, job, me['user_id'], ent.id))
+        record_id = _contact(session, job, me['user_id'], ent.id) if ent else None
+        data['applied'] = record_id is not None
+        data['match_record_id'] = record_id
+        if ent and not record_id:
+            statuses = {status for status, in _related_jobs(session, job, ent.id).with_entities(Job.status).distinct()}
+            data['closed'] = 'closed' in statuses and 'active' not in statuses
         return {'success': True, 'data': data, 'message': 'ok'}
     except Exception:
         return _err('CHANNEL_ERROR', '暂时无法确认联系渠道，请重试')
@@ -117,21 +122,28 @@ class ApplyReq(BaseModel):
     # 身份只认 token。客户端可绑定刚刚确认过的接收方。
     recipient_id: Optional[int] = Field(None, gt=0)
     message: str = Field('', max_length=2000, description='附言，默认为标准投递语')
+    confirmed_title: Optional[str] = None
+    confirmed_location: Optional[str] = None
+
+
+def _related_jobs(session, job: CrawledJob, enterprise_id: int):
+    title, location = _job_label(job)
+    return session.query(Job).filter(
+        Job.enterprise_id == enterprise_id, Job.title == title, Job.location == location,
+        Job.status.in_(['closed', 'active', Job.INQUIRY]),
+    )
 
 
 def _conversation_job(session, job: CrawledJob, enterprise_id: int) -> Job:
     """Never use a private draft or create a new applicant by contacting a company."""
-    title, location = _job_label(job)
-    rows = session.query(Job).filter(
-        Job.enterprise_id == enterprise_id, Job.title == title, Job.location == location,
-        Job.status.in_(['closed', 'active', Job.INQUIRY]),
-    ).order_by(Job.id.desc()).with_for_update().all()
+    rows = _related_jobs(session, job, enterprise_id).order_by(Job.id.desc()).with_for_update().all()
     if not any(row.status == 'active' for row in rows):
         closed = next((row for row in rows if row.status == 'closed'), None)
         if closed:
             return closed
     reference = next((row for row in rows if row.status == Job.INQUIRY), None)
     if reference is None:
+        title, location = _job_label(job)
         reference = Job(enterprise_id=enterprise_id, title=title, location=location, status=Job.INQUIRY)
         session.add(reference)
         session.flush()
@@ -148,6 +160,10 @@ def apply_job(job_id: int, req: ApplyReq, me: dict = Depends(require_jobseeker))
         if not job:
             return _err('JOB_NOT_FOUND', '岗位已下线')
 
+        location = f'{job.city or ""}{job.area or ""}'.strip()
+        if ((req.confirmed_title is not None and req.confirmed_title != (job.title or '')) or
+                (req.confirmed_location is not None and req.confirmed_location != location)):
+            return _err('POSTING_CHANGED', '岗位信息已更新，请重新确认')
         ent = _find_enterprise(session, job.company_name or '', lock=True)
         if not ent:
             return _err('NOT_ONBOARDED', '该岗位未匹配到唯一且认证有效的企业，请前往原招聘网站投递',

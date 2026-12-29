@@ -365,6 +365,11 @@ class AllAPIAccessTests(unittest.TestCase):
                 if label == 'approved':
                     changed = client.post(f'/api/apply/{job_id}', json={'recipient_id': enterprise_id + 100}, headers=headers)
                     self.assertEqual(changed.json()['error']['code'], 'CHANNEL_CHANGED')
+                    self.assertIsNone(channel.json()['data']['match_record_id'])
+                    for field in ('confirmed_title', 'confirmed_location'):
+                        stale = client.post(f'/api/apply/{job_id}', json={
+                            'recipient_id': enterprise_id, field: 'changed while typing'}, headers=headers)
+                        self.assertEqual(stale.json()['error']['code'], 'POSTING_CHANGED')
                 response = client.post(f'/api/apply/{job_id}', json={}, headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()['success'], label == 'approved', response.text)
@@ -384,6 +389,11 @@ class AllAPIAccessTests(unittest.TestCase):
                                          .filter_by(match_record_id=match.id).first().content)
                         again = client.post(f'/api/apply/{job_id}', json={}, headers=headers)
                         self.assertTrue(again.json()['data']['existing'])
+                        detail = client.get(f'/api/apply/channel/{job_id}', headers=headers).json()['data']
+                        self.assertEqual(detail['match_record_id'], match.id)
+                        self.assertTrue(detail['applied'])
+                        other = client.get(f'/api/apply/channel/{job_id}', headers=header(uid=seeker_id + 1))
+                        self.assertIsNone(other.json()['data']['match_record_id'])
                         self.assertEqual(session.query(database.Message).filter_by(match_record_id=match.id).count(), 1)
                         employer = header('enterprise', enterprise_id)
                         def get(path, token=employer):
@@ -410,12 +420,28 @@ class AllAPIAccessTests(unittest.TestCase):
                                            headers=employer)
                         self.assertTrue(read.json()['success'], read.text)
                         self.assertEqual(get('enterprise/unread-total')['unread_total'], 0)
+                        item = database.CrawledJob(data_type=1, title='Closed Test Job',
+                            company_name=company, city='杭州', skill_tags=['Go'])
+                        session.add_all([item, database.Job(title=item.title, location='杭州',
+                                         enterprise_id=enterprise_id, status='closed')])
+                        session.commit()
+                        closed = get(f'apply/channel/{item.id}', headers)
+                        self.assertTrue(closed['closed'])
+                        self.assertFalse(closed['applied'])
+                        self.assertIsNone(closed['match_record_id'])
+                        attempt = client.post(f'/api/apply/{item.id}', json={'confirmed_title': item.title,
+                            'confirmed_location': '杭州', 'recipient_id': enterprise_id}, headers=headers)
+                        self.assertEqual(attempt.json()['error']['code'], 'CLOSED')
+                        updated_counts[0] += 1
                         record = session.get(database.EnterpriseVerification, enterprise_id)
                         record.status = 'revoked'
                         session.commit()
                 if label == 'approved':
                     status_response = client.get(f'/api/apply/status?job_id={job_id}', headers=headers)
                     self.assertTrue(status_response.json()['data']['applied'])
+                    unverified = client.get(f'/api/apply/channel/{job_id}', headers=headers)
+                    self.assertFalse(unverified.json()['data']['onboarded'])
+                    self.assertIsNone(unverified.json()['data']['match_record_id'])
                     repeated = client.post(f'/api/apply/{job_id}', json={}, headers=headers)
                     self.assertEqual(repeated.json()['error']['code'], 'NOT_ONBOARDED')
                     with database.get_session() as session:

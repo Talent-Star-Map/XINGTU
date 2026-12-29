@@ -156,7 +156,7 @@ export default function JobDetail() {
           {/* 投递/联系 — 入驻企业站内沟通，未入驻跳原网站 */}
           {!notice && !loading && <>
           <button onClick={() => setPage('interview', { interviewRole: job.title, interviewContext: (job.description || '').slice(0, 6000) })} className="mb-3 w-full rounded-xl px-4 py-3 text-sm font-semibold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>开始 AI 模拟面试</button>
-          <ApplyJobCard job={{ id: job.id, title: job.title, company: job.company || '' }} />
+          <ApplyJobCard job={job} onRefresh={() => setRefresh(n => n + 1)} />
 
           {/* 匹配诊断卡片 */}
           <div className="rounded-2xl border p-5" style={{ borderColor: 'var(--color-primary-fixed)', background: 'var(--color-primary-fixed)' }}>

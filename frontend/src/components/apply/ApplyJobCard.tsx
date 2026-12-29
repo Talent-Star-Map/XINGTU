@@ -1,17 +1,23 @@
 import { useState, useEffect, useRef } from 'react'
 import { Send, ExternalLink, CheckCircle2, Building, X } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
+import ChatDialog from '../ChatDialog'
 import ActionDialog from '../ActionDialog'
 
 interface ApplyJob {
   id: number
   title: string
   company: string
+  location: string
 }
 
 interface ChannelData {
   onboarded: boolean
   applied: boolean
+  title: string
+  location: string
+  match_record_id?: number
+  closed?: boolean
   enterprise_id?: number
   source_url?: string
   jump_url?: string
@@ -26,16 +32,22 @@ function destination(url: string | undefined) {
   return null
 }
 
-export default function ApplyJobCard({ job }: { job: ApplyJob }) {
-  return <Contact key={job.id} job={job} />
+type Props = { job: ApplyJob; onRefresh: () => void }
+
+export default function ApplyJobCard(props: Props) {
+  return <Contact key={props.job.id} {...props} />
 }
 
-function Contact({ job }: { job: ApplyJob }) {
+function Contact({ job, onRefresh }: Props) {
   const { setPage } = JSNav.use()
   const [channel, setChannel] = useState<ChannelData | null>(null)
-  const [retry, setRetry] = useState(0)
+  const [check, setCheck] = useState<{ recipient?: number }>({})
   const [sending, setSending] = useState(false)
   const [open, setOpen] = useState(false)
+  const [chat, setChat] = useState(false)
+  const [unavailable, setUnavailable] = useState<'' | 'changed' | 'removed' | 'closed'>('')
+  const [delivery, setDelivery] = useState<'unsent' | 'unknown'>()
+  const view = useRef<HTMLButtonElement>(null)
   const [tip, setTip] = useState('')
   const [message, setMessage] = useState(`您好，我对贵司「${job.title}」岗位很感兴趣，想了解招聘要求和应聘流程。`)
   const pending = useRef<AbortController | null>(null)
@@ -49,8 +61,18 @@ function Contact({ job }: { job: ApplyJob }) {
     void fetch('/api/apply/channel/' + job.id, { signal: op.signal })
       .then(async r => {
         const result = await r.json()
+        if (!active) return
+        if (result.error?.code === 'JOB_NOT_FOUND') { setUnavailable('removed'); return }
         if (!r.ok || !result.success || !result.data) throw new Error()
-        if (active) setChannel(result.data)
+        const next: ChannelData = result.data
+        if (next.title !== job.title || next.company !== job.company || next.location !== job.location ||
+            (check.recipient && check.recipient !== next.enterprise_id)) {
+          setUnavailable('changed')
+        } else if (next.closed) {
+          setUnavailable('closed')
+        } else {
+          setChannel(next)
+        }
       })
       .catch(() => { if (active) setTip('暂时无法确认联系渠道。') })
       .finally(() => window.clearTimeout(timer))
@@ -61,7 +83,7 @@ function Contact({ job }: { job: ApplyJob }) {
       pending.current?.abort()
       pending.current = null
     }
-  }, [job.id, retry])
+  }, [job.id, job.title, job.company, job.location, check])
 
   async function contact() {
     if (pending.current || !channel?.enterprise_id || !message.trim()) return
@@ -73,17 +95,20 @@ function Contact({ job }: { job: ApplyJob }) {
     try {
       const response = await fetch('/api/apply/' + job.id, {
         method: 'POST', signal: op.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipient_id: channel.enterprise_id, message: message.trim() }),
+        body: JSON.stringify({ recipient_id: channel.enterprise_id, message: message.trim(),
+          confirmed_title: job.title, confirmed_location: job.location }),
       })
       const result = await response.json()
       if (pending.current !== op) return
       if (response.ok && result.success) {
-        setChannel({ ...channel, applied: true })
+        setChannel({ ...channel, applied: true, match_record_id: result.data?.match_record_id })
+        setDelivery(result.data?.existing ? 'unsent' : undefined)
         setOpen(false)
-      } else if (['CHANNEL_CHANGED', 'NOT_ONBOARDED', 'CLOSED', 'JOB_NOT_FOUND'].includes(result.error?.code)) {
+        requestAnimationFrame(() => view.current?.focus({ preventScroll: true }))
+      } else if (['POSTING_CHANGED', 'CHANNEL_CHANGED', 'NOT_ONBOARDED', 'CLOSED', 'JOB_NOT_FOUND'].includes(result.error?.code)) {
         setOpen(false)
-        setChannel(null)
-        setTip(result.error?.code === 'CLOSED' ? '企业已关闭这个岗位。' : '联系渠道已变化，请重新确认。')
+        setDelivery('unsent')
+        setUnavailable(result.error.code === 'CLOSED' ? 'closed' : result.error.code === 'JOB_NOT_FOUND' ? 'removed' : 'changed')
       } else {
         setTip('发送失败，内容已保留。请稍后重试。')
       }
@@ -91,7 +116,9 @@ function Contact({ job }: { job: ApplyJob }) {
       if (pending.current === op) {
         setOpen(false)
         setChannel(null)
-        setTip('暂时无法确认是否送达。重新查询后再继续。')
+        // The request may have reached the recipient. Recheck, never resend.
+        setDelivery('unknown')
+        setCheck({ recipient: channel.enterprise_id })
       }
     } finally {
       window.clearTimeout(timer)
@@ -110,15 +137,24 @@ function Contact({ job }: { job: ApplyJob }) {
     <section className="rounded-2xl border p-5 space-y-3"
       style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
       <h3 className="text-sm font-bold flex items-center gap-2"><Building className="size-4" /> 应聘渠道</h3>
-      {!channel ? <div role="status" className="text-sm">{tip || '正在确认联系渠道…'}
-        {tip && <button onClick={() => setRetry(n => n + 1)} className="ml-1 underline">重新查询</button>}
+      {unavailable ? <div role="status" className="text-sm">
+        {unavailable === 'closed' ? '企业已关闭这个岗位。' : unavailable === 'removed' ? '这个岗位已下线。' : '岗位或联系渠道已更新，请重新确认。'}
+        {unavailable === 'changed' && <button className="xt-link ml-2" onClick={onRefresh}>刷新岗位</button>}
+      </div> : !channel ? <div role="status" className="text-sm">{tip || (check.recipient ? '正在确认消息是否送达…' : '正在确认联系渠道…')}
+        {tip && <button onClick={() => setCheck({ ...check })} className="ml-1 underline">重新查询</button>}
       </div> : channel.applied ? <>
         <p className="text-sm flex items-center gap-2" role="status">
           <CheckCircle2 className="size-4" /> 已联系企业
         </p>
-        <button onClick={() => setPage('messages')} className={primary}>查看沟通消息</button>
+        <button ref={view} onClick={() => channel.match_record_id ? setChat(true) : setPage('messages')}
+          className={primary}>查看沟通消息</button>
+        {chat && channel.match_record_id && <ChatDialog open role="jobseeker" matchRecordId={channel.match_record_id}
+          candidate={{ id: channel.match_record_id, job_title: job.title, name: channel.company, match: null }}
+          onClose={() => setChat(false)} />}
       </> : channel.onboarded && channel.enterprise_id ? <>
-        <p className="text-sm">可向已认证企业发起站内沟通。发送前可以修改问候语。</p>
+        <p role="status" className="text-sm">{check.recipient
+          ? '暂未查到发送记录。问候语已保留，请确认后再发送。'
+          : '可向已认证企业发起站内沟通。发送前可以修改问候语。'}</p>
         <button onClick={() => setOpen(true)} className={primary}><Send className="size-4" /> 联系企业</button>
       </> : outside ? <>
         <p className="text-sm">{channel.source_url ? '前往原招聘页面确认岗位状态。' : '没有原始链接，可按企业和岗位名称在外部网站搜索。'}</p>
@@ -128,6 +164,11 @@ function Contact({ job }: { job: ApplyJob }) {
         </a>
       </> : <p className="text-sm">暂时没有可用的应聘渠道。</p>}
 
+      {(delivery === 'unsent' || (delivery === 'unknown' && (unavailable || channel?.applied))) && <label className="block text-sm">
+        {delivery === 'unsent' ? '这条消息未发送，可先复制保留。' : '发送时连接中断，请先核对聊天记录。'}
+        <textarea className="mt-2 w-full rounded-lg border p-2 text-base" readOnly value={message}
+          onFocus={event => event.currentTarget.select()} />
+      </label>}
       {open && <ActionDialog label="联系企业" onClose={close} dismissible={!sending} className="w-[28rem]">
         <div className="space-y-4 p-5">
           <div className="flex items-start justify-between gap-2">
