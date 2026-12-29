@@ -1,0 +1,76 @@
+"""Trend keeps its city controls usable even if the map asset fails."""
+import os
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 700}, has_touch=width < 500)
+    errors, downloads = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    samples = {"jobs": 12, "companies": 4, "salary_samples": 0, "median_salary_k": None}
+    fixture = {"total_jobs": 12, "companies": 4, "salary_samples": 0, "families": [],
+               "skills": [{"name": f"工具{i}", "count": i} for i in range(12, 0, -1)],
+               "cities": [dict(samples, city="郑州")], "city_options": ["郑州"],
+               "provinces": [dict(samples, city="河南省")], "province_cities": {"河南省": ["郑州"]},
+               "evidence": [], "evidence_total": 0, "unmapped_jobs": 0, "method": "本地样本"}
+
+    def respond(route):
+        url = urlsplit(route.request.url)
+        if url.hostname not in {"localhost", "127.0.0.1"}:
+            return route.abort()
+        if "china-provinces.paths" in url.path and route.request.resource_type == "fetch":
+            downloads.append(url.path)
+            if len(downloads) == 1:
+                return route.fulfill(status=503, body="{}")
+        if not url.path.startswith("/api/"):
+            return route.continue_()
+        query = parse_qs(url.query)
+        show = url.path == "/api/trend/visuals" and query.get("part") == ["market"]
+        return route.fulfill(json={"success": True, "data": fixture if show else []})
+
+    page.route("**/*", respond)
+    page.add_init_script("""
+        localStorage.xingtu_role = 'jobseeker'
+        localStorage.xingtu_token = 'fixture'
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:1})
+    """)
+    origin = os.getenv("TREND_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/")
+    page.goto(origin + "/#/trend")
+    panel = page.locator("main section").filter(has=page.get_by_text("城市机会地图", exact=True))
+    selector = panel.get_by_label("查看省级区域下的城市")
+    expect(selector).to_be_attached()
+    assert not downloads
+    selector.scroll_into_view_if_needed()
+    retry = panel.get_by_role("button", name="重试地图")
+    expect(retry).to_be_visible()
+    selector.select_option(value="河南省")
+    city = panel.get_by_role("button", name="郑州", exact=True)
+    expect(city).to_be_visible()
+    retry.click()
+    path = panel.get_by_role("button", name=re.compile("^河南省"))
+    expect(path).to_have_attribute("aria-pressed", "true")
+    other = panel.get_by_role("img", name=re.compile("^浙江省"))
+    other.dispatch_event("pointerenter", {"pointerType": "mouse"})
+    expect(panel).to_contain_text("河南省 · 12条岗位")
+    expect(selector).to_have_value("河南省")
+    panel.get_by_role("button", name="薪资中位数", exact=True).click()
+    expect(path).to_have_accessible_name("河南省 · 无有效样本")
+    path.press("Enter")
+    expect(selector).to_have_value("")
+    path.press("Space")
+    city.click()
+    expect(page.get_by_label("工作城市", exact=True)).to_have_value("郑州")
+    expect(selector).to_have_value("")
+    assert len(downloads) == 2 and not errors, (downloads, errors)
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for size in (320, 1440):
+            exercise(chromium, size)
+        chromium.close()

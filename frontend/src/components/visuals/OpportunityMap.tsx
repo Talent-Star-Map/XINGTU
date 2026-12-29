@@ -1,44 +1,114 @@
-import { useMemo, useState } from 'react'
-import rawMap from '../../assets/maps/china-provinces.geo.json?raw'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import mapUrl from '../../assets/maps/china-provinces.paths.json?url'
 import { EmptyVisual } from './VisualPrimitives'
 
 export interface RegionStat { city: string; jobs: number; companies: number; salary_samples: number; median_salary_k: number | null; q1: number | null; q3: number | null; minimum: number | null; maximum: number | null }
-const project = ([lon, lat]: number[]) => [(lon - 72) * 10, 620 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 520]
-const featurePath = (feature: any) => {
-  const polys = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates
-  return polys.map((polygon: number[][][]) => polygon.map(ring => ring.map((point, i) => {
-    const [x, y] = project(point)
-    return `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`
-  }).join(' ') + 'Z').join(' ')).join(' ')
+
+type Region = { name: string; d: string }
+let geometry: Region[] | undefined
+let pending: Promise<Region[]> | undefined
+
+// Only public geometry is reusable. A failed file request must be retryable.
+function readRegions() {
+  return pending ??= fetch(mapUrl).then(async response => {
+    if (!response.ok) throw new Error('map')
+    const regions: Region[] = await response.json()
+    if (!Array.isArray(regions) || !regions.length || regions.some(r => !r?.name || !r.d)) throw new Error('map')
+    geometry = regions
+    return geometry
+  }).finally(() => { pending = undefined })
 }
 
-// The projected boundary does not depend on the pointer or filters.
-const regions = JSON.parse(rawMap).features.filter((f: any) => f.properties.name)
-  .map((f: any) => ({ name: f.properties.name as string, d: featurePath(f) }))
+function useRegions(enabled: boolean) {
+  const slot = useRef<HTMLDivElement>(null)
+  const [regions, setRegions] = useState(geometry)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    const el = slot.current
+    if (!enabled || !el || regions || error) return
+    let active = true
+    const load = () => {
+      if (geometry) setRegions(geometry)
+      else readRegions().then(
+        data => { if (active) setRegions(data) },
+        () => { if (active) setError(true) },
+      )
+    }
+    let observer: IntersectionObserver | undefined
+    if (typeof IntersectionObserver === 'undefined') load()
+    else {
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          observer?.disconnect()
+          load()
+        }
+      }, { rootMargin: '140px 0px' })
+      observer.observe(el)
+    }
+    return () => { active = false; observer?.disconnect() }
+  }, [enabled, error, regions])
+  return { slot, regions, error, retry: () => setError(false) }
+}
 
-export default function OpportunityMap({ rows, onPick }: { rows: RegionStat[]; onPick: (province: string) => void }) {
+export default function OpportunityMap({ rows, selected, onPick }: {
+  rows: RegionStat[]; selected: string; onPick: (province: string) => void
+}) {
+  const { slot, regions, error, retry } = useRegions(rows.length > 0)
   const [mode, setMode] = useState<'jobs' | 'companies' | 'salary'>('jobs')
   const [hover, setHover] = useState('')
   const values = useMemo(() => new Map(rows.map(row => [row.city, row])), [rows])
   const value = (row?: RegionStat) => !row ? null : mode === 'salary' ? row.salary_samples >= 3 ? row.median_salary_k : null : row[mode]
   const max = Math.max(1, ...rows.map(row => value(row) || 0))
-  const active = values.get(hover)
+  const highlighted = selected || hover
+  const active = values.get(highlighted)
+  const unit = mode === 'salary' ? 'K/月' : mode === 'jobs' ? '条岗位' : '家企业'
   return <div>
     <div className="flex gap-2 mb-2 flex-wrap">{([['jobs', '岗位数量'], ['companies', '招聘企业数'], ['salary', '薪资中位数']] as const).map(([key, title]) => <button key={key} aria-pressed={mode === key} onClick={() => setMode(key)} className="text-xs px-3 py-2 rounded-lg border" style={{ borderColor: mode === key ? 'var(--color-primary)' : 'var(--color-outline-variant)', color: mode === key ? 'var(--color-primary)' : undefined }}>{title}</button>)}</div>
-    {!rows.length ? <EmptyVisual>暂无可映射到国内省级区域的岗位</EmptyVisual> : <svg viewBox="0 0 700 540" className="w-full h-auto" aria-label="采集范围内IT招聘分布地图" role="group">
-      <defs><linearGradient id="opportunity-legend"><stop offset="0%" stopColor="#e5eaff" /><stop offset="100%" stopColor="#3b55d6" /></linearGradient></defs>
-      {regions.map(({ name, d }: { name: string; d: string }) => {
+    {!rows.length ? <EmptyVisual>暂无可映射到国内省级区域的岗位</EmptyVisual> : <>
+    <select aria-label="查看省级区域下的城市" className="mb-2 w-full border rounded-lg px-2 py-2 text-sm bg-[var(--color-surface-container-lowest)]"
+      value={selected} onChange={e => { setHover(''); onPick(e.target.value) }}>
+      <option value="">选择省级区域查看城市</option>
+      {rows.map(row => <option key={row.city} value={row.city}>{row.city} · {value(row) === null ? '样本不足' : `${value(row)}${unit}`}</option>)}
+    </select>
+    <div ref={slot} className="aspect-[700/540]">
+    {!regions ? <div className="flex h-full items-center justify-center text-center text-sm" role="status">
+      {error ? <div>地图未能加载，仍可从上方选择地区。
+        <button className="block mx-auto py-2 px-4 underline text-[var(--color-primary)]" onClick={retry}>重试地图</button>
+      </div> : '正在加载地图…'}
+    </div> : <svg viewBox="0 0 700 540" className="w-full h-auto" aria-label="采集范围内IT招聘分布地图" role="group">
+      {regions.map(({ name, d }) => {
         const row = values.get(name)
         const n = value(row)
         const ratio = n === null ? 0 : Math.sqrt(n / max)
-        return <path key={name} d={d} fill={n === null ? '#e6e9ef' : `hsl(228 74% ${94 - ratio * 42}%)`} stroke={hover === name ? '#182b88' : '#fff'} strokeWidth={hover === name ? 1.8 : .8}
-          onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover('')} onFocus={() => setHover(name)} onBlur={() => setHover('')} onClick={() => onPick(name)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(name) } }} tabIndex={0} role="button" aria-label={`${name} ${n === null ? '无有效样本' : n}`} className="cursor-pointer transition-colors">
-          <title>{name}：{n === null ? '无有效样本' : `${n}${mode === 'salary' ? 'K/月' : '条/家'}`}{row ? `；薪资样本${row.salary_samples}条` : ''}</title>
+        const focus = highlighted === name
+        const label = `${name} · ${n === null ? '无有效样本' : `${n}${unit}`}`
+        return <path key={name} d={d} fill={n === null ? '#e6e9ef' : `hsl(228 74% ${94 - ratio * 42}%)`}
+          stroke={focus ? '#122360' : '#fff'} strokeWidth={focus ? 1.75 : .55} vectorEffect="non-scaling-stroke"
+          onPointerEnter={e => { if (row && !selected && e.pointerType !== 'touch') setHover(name) }}
+          onPointerLeave={() => setHover('')}
+          onFocus={() => setHover(name)} onBlur={() => setHover('')}
+          onClick={() => { if (row) { setHover(''); onPick(name) } }}
+          onKeyDown={e => {
+            if (row && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              if (!e.repeat) { setHover(''); onPick(name) }
+            }
+          }}
+          tabIndex={row ? 0 : undefined} role={row ? 'button' : 'img'} aria-pressed={row ? selected === name : undefined}
+          aria-label={label} className={row ? 'cursor-pointer transition-colors' : ''}>
+          <title>{label}</title>
         </path>
       })}
-      <rect x="34" y="490" width="145" height="9" rx="4" fill="url(#opportunity-legend)" /><text x="34" y="517" fontSize="11" fill="#788295">少 / 低</text><text x="142" y="517" fontSize="11" fill="#788295">多 / 高</text>
     </svg>}
-    <div className="text-xs min-h-8 leading-relaxed opacity-75">{active ? `${hover} · ${active.jobs}条岗位 · ${active.companies}家招聘企业 · ${active.salary_samples}条有效薪资${active.salary_samples >= 3 ? ` · 中位数${active.median_salary_k}K/月` : ' · 薪资样本不足3条，不作地区排名'}` : '悬停查看统计，点击区域查看对应城市。灰色表示无有效样本，不代表当地没有招聘。'}</div>
-    <p className="text-[11px] text-[var(--color-on-surface-variant)]">省级边界：阿里云DataV公开地图数据；招聘地点映射到省级，不代表企业注册地。仅为本次采集样本。</p>
+    </div>
+    <div className="flex gap-2 items-center mb-2 text-xs" aria-hidden="true">
+      {mode === 'salary' ? '低' : '少'}<span className="w-20 rounded h-2 bg-gradient-to-r from-[#e5eaff] to-[#3b55d6]" />{mode === 'salary' ? '高' : '多'}
+      <span className="ml-2 w-3 h-3 rounded bg-[#e6e9ef]" />样本不足
+    </div>
+    <div className="text-xs min-h-10 leading-relaxed text-[var(--color-on-surface-variant)]">{active
+      ? `${highlighted} · ${active.jobs}条岗位 · ${active.companies}家招聘企业 · ${active.salary_samples}条有效薪资${active.salary_samples >= 3 ? ` · 中位数${active.median_salary_k}K/月` : ' · 薪资样本不足3条'}`
+      : '选择地区查看城市。灰色表示该指标样本不足，不能据此判断当地没有招聘。'}</div>
+    </>}
+    <p className="text-xs text-[var(--color-on-surface-variant)]">省级边界：阿里云DataV公开地图数据；招聘地点映射到省级，不代表企业注册地。仅为本次采集样本。</p>
   </div>
 }

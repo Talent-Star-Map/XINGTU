@@ -78,6 +78,7 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope
   const changing = market.loading && !market.data && !!market.previous
   const data = changing ? market.previous : market.data
   const sources = skill ? filtered.data : data
+  const activeProvince = data?.provinces.some(row => row.city === province) ? province : ''
   const scope = [family, experience, city].filter(Boolean).join(' · ')
   const selectCity = (value: string) => { setCity(value); setSkill(''); setProvince('') }
   const reset = () => { setFamily(''); setExperience(''); selectCity('') }
@@ -108,7 +109,7 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope
           <option value="">全部工作城市</option>
           {options?.city_options.map(v => <option key={v}>{v}</option>)}
         </select>
-        <button onClick={reset} className="px-2 text-xs underline" style={{ visibility: scope || skill || province ? 'visible' : 'hidden' }}>重置筛选</button>
+        <button onClick={reset} className="min-h-8 px-2 text-xs underline" style={{ visibility: scope || skill || activeProvince ? 'visible' : 'hidden' }}>重置筛选</button>
       </div>
     </div>
     {!changing && <ReadState name="招聘数据" source={market} />}
@@ -145,11 +146,12 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope
       </div>
       <div className="grid lg:grid-cols-2 gap-5 items-start">
         <VisualCard title="城市机会地图" description={`按工作城市汇总到省级，${data.unmapped_jobs} 条未能映射的记录保留在城市列表中。`}>
-          <OpportunityMap rows={data.provinces} onPick={name => setProvince(v => v === name ? '' : name)} />
-          {province && <div className="mt-3 text-xs rounded-lg border p-3">
-            <p className="font-semibold mb-2">{province} · 选择工作城市</p>
-            <div className="flex flex-wrap gap-2">{data.province_cities[province]?.map(name =>
-              <button key={name} className="border px-2 py-1 rounded" onClick={() => selectCity(name)}>{name}</button>
+          <OpportunityMap rows={data.provinces} selected={activeProvince}
+            onPick={name => setProvince(name === activeProvince ? '' : name)} />
+          {activeProvince && <div className="mt-3 text-xs rounded-lg border p-3">
+            <p className="font-semibold mb-2">{activeProvince} · 选择工作城市</p>
+            <div className="flex flex-wrap gap-2">{data.province_cities[activeProvince]?.map(name =>
+              <button key={name} className="border min-h-8 px-2 py-1 rounded" onClick={() => selectCity(name)}>{name}</button>
             ) || '当前筛选下暂无样本'}</div>
           </div>}
         </VisualCard>

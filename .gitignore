@@ -87,6 +87,9 @@ desktop-companion/.local-data/
 desktop-companion/native/*.exe
 desktop-companion/native/com.xingtu.companion.json
 
+# Projected map is rebuilt from the tracked GeoJSON when Vite starts.
+frontend/src/assets/maps/china-provinces.paths.json
+
 # Downloaded interview runtime assets (setup scripts reproduce these).
 backend/resources/interview-models/
 frontend/public/models/interview/wasm/

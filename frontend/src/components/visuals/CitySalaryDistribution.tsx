@@ -8,7 +8,7 @@ export default function CitySalaryDistribution({ cities, scope, onReset, onCity 
   const max = Math.max(1, ...rows.map(r => r.maximum || 0))
   const samples = cities.reduce((n, r) => n + r.salary_samples, 0)
   return <VisualCard title="城市薪资分布" description="薪资为招聘月薪区间中点。每城至少3条时画箱线图；只有1—2条时显示原始样本点。">
-    <div className="text-xs flex flex-wrap justify-between gap-2 mb-4 opacity-70"><span>当前范围：{scope || '全部技术岗位'} · {samples} 条有效薪资</span>{scope && <button className="text-blue-600" onClick={onReset}>查看全部城市薪资</button>}</div>
+    <div className="text-xs flex flex-wrap justify-between gap-2 mb-4 opacity-70"><span>当前范围：{scope || '全部技术岗位'} · {samples} 条有效薪资</span>{scope && <button className="min-h-8 text-[var(--color-primary)] underline" onClick={onReset}>查看全部城市薪资</button>}</div>
     {rows.length ? <>
       <div className="space-y-4 py-3">{rows.map(row => <div key={row.city} className="grid grid-cols-[58px_1fr_70px] gap-3 items-center text-xs">
         <button className="min-h-8 text-left hover:underline break-words" onClick={() => onCity(row.city)}>{row.city}</button>
