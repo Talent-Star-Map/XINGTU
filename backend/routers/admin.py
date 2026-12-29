@@ -13,7 +13,9 @@
     前端通过 ?token=xxx 注入，与 QualityDashboard 一致。
 """
 
+import os
 import re
+from urllib.parse import urlsplit
 import bcrypt
 
 from fastapi import APIRouter, Query, Depends, HTTPException
@@ -29,7 +31,7 @@ from services.candidate_pool import removal_block
 from services.posting_evidence import recruitment_filter
 from services.learning_path import invalidate_cache as _invalidate_resource_cache, public_resource_link
 from services.llm import (
-    CONFIG_KEYS, LLMTier, get_config, is_mock_mode, is_global_enabled,
+    CONFIG_KEYS, LLMTier, configuration_view, default_base_url,
     invalidate_config_cache, test_connection,
 )
 
@@ -712,7 +714,9 @@ def _mask_key(value: str) -> str:
 
 class LlmConfigReq(BaseModel):
     """保存模型配置的请求体：{config_key: value} 字典，只接受白名单 key"""
-    configs: dict = Field(..., description='模型配置键值对')
+    configs: dict[str, str] = Field(..., description='仅提交修改项')
+    clear_keys: set[str] = Field(default_factory=set)
+    expected: dict[str, str] | None = None
 
 
 class LlmTestReq(BaseModel):
@@ -720,85 +724,108 @@ class LlmTestReq(BaseModel):
     tier: str = Field('strong', description='测试档次: strong/fast/vision')
 
 
+def _env_only():
+    return os.getenv('LLM_CONFIG_SOURCE', '').lower() == 'env'
+
+
+def _config_value(key, value):
+    if key.endswith('_api_key'):
+        return _mask_key(value)
+    return value
+
+
 @router.get('/llm-config')
 def get_llm_config():
-    """读取模型配置（API Key 掩码返回，不回显明文）"""
-    session = get_session()
+    """Read explicit overrides separately from effective defaults. Never echo an environment key."""
     try:
-        cfg = {}
-        for key in CONFIG_KEYS:
-            cfg[key] = get_config(key, '')
-        # 掩码 api_key（只显示首尾）
-        for key in list(cfg):
-            if key.endswith('api_key') and cfg[key]:
-                cfg[key] = _mask_key(cfg[key])
-        return {
-            'success': True,
-            'data': {
-                'configs': cfg,
-                'mock_mode': is_mock_mode(),
-                'global_enabled': is_global_enabled(),
-                'resolved': {
-                    # 当前实际生效的模型（含 env/默认回退），供前端展示
-                    'strong': {
-                        'provider': get_config('strong_provider', 'openai-compatible'),
-                        'model': get_config('strong_model', ''),
-                        'base_url': get_config('strong_base_url', ''),
-                    },
-                    'fast': {
-                        'provider': get_config('fast_provider', 'openai-compatible'),
-                        'model': get_config('fast_model', ''),
-                        'base_url': get_config('fast_base_url', ''),
-                    },
-                    'vision': {
-                        'provider': get_config('vision_provider', ''),
-                        'model': get_config('vision_model', ''),
-                        'base_url': get_config('vision_base_url', ''),
-                    },
-                },
-            },
-            'message': 'ok',
-        }
+        locked = _env_only()
+        values = {}
+        if not locked:
+            with get_session() as session:
+                values = {r.config_key: r.config_value for r in session.query(LlmConfig)
+                          .filter(LlmConfig.config_key.in_(_LLM_CONFIG_KEYS))}
+        configs = {k: _config_value(k, values.get(k, '')) for k in CONFIG_KEYS}
+        return {'success': True, 'data': {
+            'configs': configs, 'read_only': locked,
+            'mock_mode': (values.get('mock_mode') or os.getenv('mock_mode', '0')) == '1',
+            'global_enabled': (values.get('global_enabled') or os.getenv('global_enabled', '1')) == '1',
+            'resolved': {t.value: configuration_view(t, values) for t in LLMTier},
+        }}
     except Exception:
         return _err('INTERNAL_ERROR', '读取模型配置失败，请稍后重试')
-    finally:
-        session.close()
+
+
+def _origin(url):
+    parsed = urlsplit(url)
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
+            or parsed.query or parsed.fragment or any(c.isspace() or c == chr(92) for c in url)):
+        raise ValueError('invalid endpoint')
+    return parsed.scheme, parsed.hostname, parsed.port
 
 
 @router.post('/llm-config')
 def save_llm_config(req: LlmConfigReq):
-    """保存模型配置（upsert 到 llm_configs 表）"""
-    if req.configs.get('mock_mode') not in (None, '', '0'):
-        return _err('INVALID_CONFIG', '模拟输出已移除，请配置真实模型')
-    # 校验只接受白名单 key
-    invalid = [k for k in req.configs if k not in _LLM_CONFIG_KEYS]
-    if invalid:
-        return _err('INVALID_KEY', f'不允许的配置项: {", ".join(invalid)}')
-    session = get_session()
+    if _env_only():
+        return _err('READ_ONLY', '当前环境由部署配置管理，不能在此保存')
+    changes = {k:v.strip() for k,v in req.configs.items()}
+    if changes.get('mock_mode') not in (None, '', '0') or changes.get('global_enabled') not in (None, '1', '0', ''):
+        return _err('INVALID_CONFIG', '请检查模型开关，系统仅支持真实模型')
+    if not changes.keys() <= _LLM_CONFIG_KEYS or not req.clear_keys <= changes.keys():
+        return _err('INVALID_KEY', '存在不支持的配置项')
+    if any(not key.endswith('_api_key') or changes[key] for key in req.clear_keys):
+        return _err('INVALID_CLEAR', '清除密钥需要显式确认')
+    if any(len(v)>500 or any(ord(ch)<32 for ch in v) for v in changes.values()):
+        return _err('INVALID_CONFIG', '配置内容过长或包含换行')
     try:
-        for key, value in req.configs.items():
-            row = session.query(LlmConfig).filter(LlmConfig.config_key == key).first()
-            v = str(value).strip()
-            if row:
-                if v == '':
-                    # 空值 = 删除该配置（回退到 .env / 默认）
-                    session.delete(row)
+        with get_session() as session:
+            rows = {r.config_key: r for r in session.query(LlmConfig)
+                    .filter(LlmConfig.config_key.in_(_LLM_CONFIG_KEYS)).with_for_update()}
+            old = {k:r.config_value for k,r in rows.items()}
+            for key in list(changes):
+                shown = _config_value(key, old.get(key,''))
+                value = changes[key]
+                if req.expected is not None and req.expected.get(key) != shown:
+                    return _err('STALE_CONFIG', '配置已更新，请重新载入后核对修改')
+                if key.endswith('_api_key'):
+                    # Legacy clients send every masked value back, even on unrelated changes.
+                    if value == shown or (not value and key not in req.clear_keys):
+                        changes.pop(key)
+                    elif '*' in value or any(ch.isspace() for ch in value):
+                        return _err('INVALID_KEY', '请粘贴完整密钥，不能保存掩码')
+            for tier in LLMTier:
+                endpoint, secret = tier.value+'_base_url', tier.value+'_api_key'
+                if endpoint not in changes and secret not in changes:
+                    continue
+                try:
+                    default = default_base_url(tier)
+                    before = old.get(endpoint) or default
+                    after = changes.get(endpoint, before) or default
+                    destination = _origin(after)
+                except ValueError:
+                    return _err('INVALID_URL', '请填写完整的模型服务地址，不含登录信息或查询参数')
+                if changes.get(secret):
+                    continue
+                try:
+                    changed = destination != _origin(before)
+                except ValueError:
+                    changed = True
+                if (changed and old.get(secret) and secret not in req.clear_keys) or (
+                        (changed or secret in req.clear_keys) and after.rstrip('/') != default.rstrip('/')):
+                    return _err('KEY_REQUIRED', '切换服务地址时请同时填写对应密钥，或一起恢复环境配置')
+            for key, value in changes.items():
+                if value == old.get(key, ''):
+                    continue
+                if not value:
+                    session.delete(rows[key])
+                elif key in rows:
+                    rows[key].config_value = value
                 else:
-                    row.config_value = v
-            elif v != '':
-                session.add(LlmConfig(config_key=key, config_value=v))
-        session.commit()
-        # 立即刷新路由层缓存
+                    session.add(LlmConfig(config_key=key, config_value=value))
+            session.commit()
         invalidate_config_cache()
-        return {
-            'success': True,
-            'message': '模型配置已保存（约 30 秒内全站生效）',
-        }
+        return {'success': True,'message':'模型配置已保存'}
     except Exception:
-        session.rollback()
         return _err('SAVE_ERROR', '保存模型配置失败，请稍后重试')
-    finally:
-        session.close()
 
 
 @router.post('/llm-config/test')

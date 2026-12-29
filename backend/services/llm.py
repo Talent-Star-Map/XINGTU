@@ -115,18 +115,18 @@ def _tier_keys(tier: LLMTier) -> tuple[str, str, str]:
     return f'{p}_provider', f'{p}_model', f'{p}_base_url'
 
 
+def _default_key(tier: LLMTier) -> str:
+    if tier in (LLMTier.STRONG, LLMTier.FAST):
+        return os.getenv('DEEPSEEK_API_KEY', '')
+    return ''
+
+
 def _get_api_key(tier: LLMTier) -> str:
-    """获取 tier 的 API Key：表 → .env → ''"""
-    key = get_config(f'{tier.value}_api_key', '')
-    if key:
-        return key
-    # 兼容旧配置：DEEPSEEK_API_KEY / LONGCAT_API_KEY
-    legacy = {
-        LLMTier.STRONG: 'DEEPSEEK_API_KEY',
-        LLMTier.FAST: 'DEEPSEEK_API_KEY',
-        LLMTier.VISION: '',
-    }.get(tier, '')
-    return os.getenv(legacy, '') if legacy else ''
+    return get_config(f'{tier.value}_api_key', '') or _default_key(tier)
+
+
+def _model_alias(name: str) -> str:
+    return 'deepseek-chat' if name == 'deepseek-flash' else name
 
 
 def _get_model(tier: LLMTier) -> str:
@@ -136,14 +136,28 @@ def _get_model(tier: LLMTier) -> str:
     # conversation model.  Older deployment env files in the team workspace
     # used the informal alias ``deepseek-flash``; sending that value upstream
     # makes every interview request fail with a model-not-found response.
-    if model == 'deepseek-flash':
-        return 'deepseek-chat'
-    return model
+    return _model_alias(model)
+
+
+def default_base_url(tier: LLMTier) -> str:
+    return os.getenv(f'{tier.value}_base_url', os.getenv('DEEPSEEK_BASE_URL', _DEFAULT_BASE_URL))
 
 
 def _get_base_url(tier: LLMTier) -> str:
-    """获取 tier 的 API 地址：表 → env → 默认"""
-    return get_config(f'{tier.value}_base_url', os.getenv('DEEPSEEK_BASE_URL', _DEFAULT_BASE_URL))
+    return get_config(f'{tier.value}_base_url', default_base_url(tier))
+
+
+def configuration_view(tier: LLMTier, overrides: dict) -> dict:
+    """Non-secret values from a single settings read, including legacy fallbacks."""
+    def value(field, default):
+        name = f'{tier.value}_{field}'
+        return overrides.get(name) or os.getenv(name, default)
+    source = ('database' if overrides.get(tier.value + '_api_key') else
+              'environment' if value('api_key', '') or _default_key(tier) else 'missing')
+    return {'provider': value('provider', 'openai-compatible'),
+            'model': _model_alias(value('model', os.getenv('DEEPSEEK_MODEL', _DEFAULT_MODELS[tier]))),
+            'base_url': value('base_url', default_base_url(tier)),
+            'key_source': source}
 
 
 def get_provider_name(tier: LLMTier) -> str:
@@ -187,7 +201,10 @@ class OpenAICompatibleProvider:
                 json=payload,
             )
             if r.status_code != 200:
-                raise LLMAPIError(f'模型 API 返回 {r.status_code}: {r.text[:200]}')
+                # Error bodies may contain account or request details.
+                message = {401:'模型认证失败，请检查密钥', 402:'模型服务额度不足',
+                           403:'模型访问受限', 429:'模型请求过于频繁，请稍后重试'}.get(r.status_code, '模型服务返回错误')
+                raise LLMAPIError(f'{message}（{r.status_code}）')
             data = r.json()
             content = data.get('choices', [{}])[0].get('message', {}).get('content', '') or ''
             usage = data.get('usage') or {}
@@ -288,9 +305,11 @@ def test_connection(tier: LLMTier) -> dict:
             '你是连通性测试助手。', [{'role': 'user', 'content': '请只回复"连接成功"四个字。'}],
             json_mode=False, max_tokens=16,
         )
+        if not (result.get('text') or '').strip():
+            raise LLMAPIError('模型没有返回可用内容')
         latency = int((time.time() - start) * 1000)
         return {'success': True, 'provider': provider.name, 'model': provider.model,
-                'mock': False, 'message': f'连接成功，响应: {result["text"][:50]}',
+                'mock': False, 'message': '已收到模型回复',
                 'latency_ms': latency, 'usage': result.get('usage')}
     except (LLMConfigError, LLMAPIError) as e:
         latency = int((time.time() - start) * 1000)

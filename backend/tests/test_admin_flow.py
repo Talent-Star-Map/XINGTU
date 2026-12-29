@@ -1,5 +1,6 @@
 """Admin edits, validation and list queries through the authenticated API."""
 from contextlib import contextmanager
+import os
 from uuid import uuid4
 from unittest import TestCase
 from unittest.mock import patch
@@ -68,6 +69,63 @@ class Management(TestCase):
             s.commit()
         learning_path.invalidate_cache()
         self.assertNotIn('about:invalid',str(learning_path.get_resources(['Python'])))
+
+    def test_old_and_new_config_editors_keep_secrets_server_side(self):
+        from services import llm
+        db.LlmConfigBase.metadata.create_all(db.engine)
+        token = 'fixture-' + uuid4().hex
+        fallback = 'fixture-' + uuid4().hex
+        endpoint = '/api/admin/llm-config'
+        def edit(changes, **options):
+            return client.post(endpoint, headers=self.auth, json={'configs':changes, **options}).json()
+        def read():
+            result = client.get(endpoint, headers=self.auth).json()['data']
+            self.assertNotIn(fallback,str(result))
+            self.assertNotIn(token,str(result))
+            return result
+        self.addCleanup(llm.invalidate_config_cache)
+        with patch.dict(os.environ, {'LLM_CONFIG_SOURCE':'', 'strong_api_key':'', 'DEEPSEEK_API_KEY':fallback,
+                                     'DEEPSEEK_BASE_URL':'https://example.test', 'DEEPSEEK_MODEL':'fixture-model'}):
+            self.assertEqual(read()['resolved']['strong']['key_source'], 'environment')
+            self.assertTrue(edit({'strong_api_key':token})['success'])
+            snapshot = read()
+            self.assertEqual(snapshot['resolved']['strong']['key_source'], 'database')
+            original = snapshot['configs']
+            self.assertTrue(edit({**original, 'fast_model':'fixture-light'})['success'])
+            self.assertTrue(edit({'strong_api_key':''})['success'])
+            self.assertEqual(llm._get_api_key(llm.LLMTier.STRONG), token)
+            self.assertFalse(edit({'strong_api_key':'bad***mask', 'fast_model':'bad'})['success'])
+            self.assertEqual(read()['configs']['fast_model'], 'fixture-light')
+            self.assertFalse(edit({'fast_model':'bad'}, expected={'fast_model':'stale'})['success'])
+            self.assertFalse(edit({'strong_base_url':'https://another.example.test'})['success'])
+            self.assertEqual(llm._get_api_key(llm.LLMTier.STRONG), token)
+            self.assertTrue(edit({'strong_api_key':''},clear_keys=['strong_api_key'])['success'])
+            self.assertEqual(llm._get_api_key(llm.LLMTier.STRONG), fallback)
+            with patch.dict(os.environ, {'LLM_CONFIG_SOURCE':'env'}):
+                self.assertTrue(read()['read_only'])
+                self.assertFalse(edit({'fast_model':'ignored'})['success'])
+
+    def test_check_requires_response_content_and_sanitizes_provider_errors(self):
+        from services import llm
+        from unittest.mock import Mock
+        provider = llm.OpenAICompatibleProvider('synthetic','https://example.test','fixture')
+        with patch.object(llm, 'is_global_enabled', return_value=True), patch.object(llm, 'is_mock_mode',return_value=False), \
+                patch.object(llm, 'OpenAICompatibleProvider',return_value=provider), patch.object(llm.httpx,'Client') as http:
+            def check():
+                return client.post('/api/admin/llm-config/test', headers=self.auth,json={'tier':'strong'}).json()
+            post = http.return_value.__enter__.return_value.post
+            post.return_value = Mock(status_code=401, text='private upstream response')
+            result = check()
+            self.assertFalse(result['success'])
+            self.assertIn('401',str(result))
+            self.assertNotIn('private',str(result))
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {'choices':[]}
+            self.assertFalse(check()['success'])
+            post.return_value.json.return_value = {'choices':[{'message':{'content':'private reply'}}]}
+            result = check()
+            self.assertTrue(result['success'])
+            self.assertNotIn('private',str(result))
 
     def test_invalid_lengths_and_internal_errors_are_safe(self):
         res = client.post('/api/admin/jobseekers', headers=self.auth,
