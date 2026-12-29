@@ -4,9 +4,8 @@
 """
 
 from fastapi import APIRouter, Query, HTTPException
-import json
 from typing import Literal
-from sqlalchemy import or_, func
+from sqlalchemy import case, exists, func, literal, or_
 from sqlalchemy.orm import load_only
 from database import get_session, CrawledJob
 from services.china_regions import GROUPS, province_for_city
@@ -23,6 +22,17 @@ MAX_PAGE_SIZE = 100
 def _like_escape(s: str) -> str:
     """转义 LIKE 通配符，防止用户输入里的 % / _ 被当成通配符（CLAUDE.md 第 27 条）"""
     return s.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+def _tag_matches(session, pattern: str):
+    """Match tag values only. JSON columns otherwise use a binary collation."""
+    if session.get_bind().dialect.name == 'sqlite':
+        tags = func.json_each(CrawledJob.skill_tags).table_valued('type', 'value')
+        return exists().select_from(tags).where(
+            tags.c.type == 'text', tags.c.value.like(pattern, escape='\\')
+        )
+    term = literal(pattern).collate('utf8mb4_unicode_ci')
+    return func.json_search(CrawledJob.skill_tags, 'one', term).is_not(None)
 
 
 _SUMMARY = load_only(
@@ -172,7 +182,7 @@ def list_jobs(
     """岗位列表。
 
     - keyword: 对 标题/公司/技能 做模糊搜索
-    - skill:   精确匹配技能标签（JSON_CONTAINS，避免 java 命中 javascript）
+    - skill:   完整匹配技能标签，忽略大小写，避免 Java 命中 JavaScript
     - city:    城市/地区模糊匹配
     - ids:     逗号分隔的 id 列表，用于按推荐结果取岗位详情
     """
@@ -187,6 +197,7 @@ def list_jobs(
         jobs = load_jobs_by_ids(id_list)
         return {'success': True, 'data': jobs, 'total': len(jobs), 'page': 1, 'size': len(jobs)}
 
+    keyword, skill, city = keyword.strip(), skill.strip(), city.strip()
     offset = (page - 1) * size
     plain = not any((keyword, skill, city, company, province, exact_city, district)) and sort == 'match'
     if plain and offset + size <= MAX_PAGE_SIZE:
@@ -201,26 +212,20 @@ def list_jobs(
         query = session.query(CrawledJob).filter(recruitment_filter())
 
         if keyword:
-            kw = _like_escape(keyword.strip())
-            if kw:
-                like = f'%{kw}%'
-                query = query.filter(or_(
-                    CrawledJob.title.like(like),
-                    CrawledJob.company_name.like(like),
-                    CrawledJob.skill_tags.like(like),
-                ))
+            like = f'%{_like_escape(keyword)}%'
+            query = query.filter(or_(
+                CrawledJob.title.like(like, escape='\\'),
+                CrawledJob.company_name.like(like, escape='\\'),
+                _tag_matches(session, like),
+            ))
 
         if skill:
-            # 精确匹配数组元素，杜绝子串误命中
-            query = query.filter(
-                func.json_contains(CrawledJob.skill_tags, json.dumps(skill, ensure_ascii=False))
-            )
+            query = query.filter(_tag_matches(session, _like_escape(skill)))
 
         if city:
-            c = _like_escape(city.strip())
-            if c:
-                like = f'%{c}%'
-                query = query.filter(or_(CrawledJob.city.like(like), CrawledJob.area.like(like)))
+            like = f'%{_like_escape(city)}%'
+            query = query.filter(or_(CrawledJob.city.like(like, escape='\\'),
+                                     CrawledJob.area.like(like, escape='\\')))
 
         # The legacy city search is fuzzy. The picker must disambiguate names
         # shared by several cities, such as 朝阳区.
@@ -240,17 +245,17 @@ def list_jobs(
         if company:
             query = query.filter(CrawledJob.company_name == company)
 
-        if sort in ('salary-desc', 'salary-asc'):
-            # Keep undisclosed pay last in either direction; sort before pagination.
+        # Limit the sort to matching keys and the selected ordering fields.
+        # Keep the full count on the same snapshot and fetch only the visible cards.
+        columns = [CrawledJob.id, CrawledJob.crawl_time, func.count().over().label('matched')]
+        if sort != 'match':
             disclosed = (CrawledJob.salary_min >= 1000) & (CrawledJob.salary_max >= CrawledJob.salary_min)
-            from sqlalchemy import case
-            salary = case((disclosed, CrawledJob.salary_min))
-            query = query.order_by(func.coalesce(disclosed, False).desc(),
-                                   salary.desc() if sort == 'salary-desc' else salary.asc())
-        # Count and page a filtered selection in a single scan. Sorting only
-        # keys keeps JSON tags, links and long descriptions out of filesort.
-        keys = query.with_entities(CrawledJob.id, func.count().over().label('matched'))
-        page_rows = keys.order_by(CrawledJob.crawl_time.desc(), CrawledJob.id).offset(offset).limit(size).all()
+            columns.append(case((disclosed, CrawledJob.salary_min)).label('pay'))
+        hits = query.with_entities(*columns).subquery().c
+        keys = session.query(hits.id, hits.matched)
+        if sort != 'match':
+            keys = keys.order_by(hits.pay.is_(None), hits.pay.desc() if sort == 'salary-desc' else hits.pay.asc())
+        page_rows = keys.order_by(hits.crawl_time.desc(), hits.id).offset(offset).limit(size).all()
         page_ids = [row.id for row in page_rows]
         total = page_rows[0].matched if page_rows else 0
         if not page_rows and offset:

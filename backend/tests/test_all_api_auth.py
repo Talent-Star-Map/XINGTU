@@ -109,6 +109,34 @@ class AllAPIAccessTests(unittest.TestCase):
         self.assertEqual(client.get('/api/jobs/stats',headers=header(),params={'token':database.create_token(2,'jobseeker')}).status_code,401)
         self.assertEqual(client.get('/api/jobs/stats?token=x&token=y').status_code,401)
 
+    def test_job_search_compares_label_values_ignoring_case_and_literal_wildcards(self):
+        company = 'case test fixture'
+        with database.get_session() as session:
+            for ident, skills in enumerate([['Java', 'SQL'], ['JavaScript', 'MySQL'], ['C++', 'A_B'],
+                                             ['100%', 'A7B'], ['100x', '数据可视化'], []], 21400):
+                session.add(database.CrawledJob(id=ident, title='研发', company_name=company,
+                                               skill_tags=skills, source='jobs', data_type=1))
+            session.commit()
+
+        def listing(**params):
+            response = client.get('/api/jobs', headers=header(), params={'company': company, **params})
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            return payload['total'], [row['id'] for row in payload['data']]
+
+        self.assertEqual(listing(keyword='sql'), (2, [21400, 21401]))
+        self.assertEqual(listing(keyword=' SQL '), listing(keyword='sql'))
+        self.assertEqual(listing(keyword='jAVA', size=1, page=2), (2, [21401]))
+        self.assertEqual(listing(skill='java'), (1, [21400]))
+        self.assertEqual(listing(skill='sql'), (1, [21400]))
+        self.assertEqual(listing(keyword='c++'), (1, [21402]))
+        self.assertEqual(listing(keyword='a_b'), (1, [21402]))
+        self.assertEqual(listing(skill='100%'), (1, [21403]))
+        self.assertEqual(listing(keyword='%'), (1, [21403]))
+        self.assertEqual(listing(keyword='可视化'), (1, [21404]))
+        self.assertEqual(listing(keyword='['), (0, []))
+        self.assertEqual(listing(skill='  '), listing())
+
     def test_market_pages_preserve_order_and_hide_inferred_jobs(self):
         from routers import jobs
         from services.public_snapshot import PublicSnapshot
