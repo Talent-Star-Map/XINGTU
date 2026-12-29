@@ -1,7 +1,8 @@
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
-import { useState, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
+import type { LeaveGuard } from './LeavePrompt'
+import { useState, useRef, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
 import { motion } from 'framer-motion'
 import { LogOut, Sun, Moon, Menu, X, ChevronRight } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -29,7 +30,7 @@ const AdminDataBoardPage = ({ onNav }: { onNav?: (p: Page) => void }) => (
   <Suspense fallback={null}><AdminDataBoard onNav={onNav} /></Suspense>
 )
 
-const pages: Record<Page, ComponentType<{ onNav?: (p: Page) => void }>> = {
+const pages: Record<Page, ComponentType<{ onNav?: (p: Page) => void; beforeLeave?: LeaveGuard }>> = {
   dashboard: AdminDashboardPage as ComponentType<{ onNav?: (p: Page) => void }>,
   databoard: AdminDataBoardPage as ComponentType<{ onNav?: (p: Page) => void }>,
   jobseekers: JobseekerManagePage,
@@ -50,7 +51,18 @@ export default function AdminShell({ onLogout }: Props) {
   const [lastPages, setLastPages] = useState<Partial<Record<AdminGroup, Page>>>({})
   const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   const { theme, toggle } = useTheme()
-  const navigate = useCallback((next: Page) => {
+  const beforeLeave = useRef<LeaveGuard['current']>(null)
+  const currentPage = useRef(page)
+  const attempt = useRef(0)
+  const navigate = useCallback(async (next: Page) => {
+    const id = ++attempt.current
+    const check = beforeLeave.current
+    if (next !== currentPage.current && check && !(await check())) {
+      if (id === attempt.current) history.replaceState(history.state, '', `#/admin/${currentPage.current}`)
+      return
+    }
+    if (id !== attempt.current) return
+    currentPage.current = next
     setPage(next); setMobileMenu(false); setProfileOpen(false)
     setLastPages(current => ({ ...current, [groupForPage(next).key]: next }))
     const hash = `#/admin/${next}`
@@ -59,12 +71,11 @@ export default function AdminShell({ onLogout }: Props) {
   useEffect(() => {
     const handle = () => {
       const next = readAdminPage(window.location.hash)
-      setPage(next); setMobileMenu(false)
-      setLastPages(current => ({ ...current, [groupForPage(next).key]: next }))
+      if (next !== currentPage.current) void navigate(next)
     }
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
-  }, [])
+  }, [navigate])
   const group = groupForPage(page)
   const current = adminPages[page]
   const PageComp = pages[page]
@@ -110,7 +121,7 @@ export default function AdminShell({ onLogout }: Props) {
                   className="absolute right-0 top-full mt-2 w-48 rounded-xl border py-1.5 shadow-lg z-50"
                   style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
                 >
-                  <button onClick={onLogout}
+                  <button onClick={async () => { if (!beforeLeave.current || await beforeLeave.current()) onLogout() }}
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-sm transition-colors"
                     style={{ color: 'var(--color-on-surface-variant)' }}
                     onMouseEnter={e => { e.currentTarget.style.color = 'var(--accent-red)' }}
@@ -146,7 +157,7 @@ export default function AdminShell({ onLogout }: Props) {
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div key={page} className="xt-screen max-w-[1440px] mx-auto">
           <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
-            <PageComp onNav={navigate} />
+            <PageComp onNav={navigate} beforeLeave={beforeLeave} />
           </Suspense>
         </div>
       </main>

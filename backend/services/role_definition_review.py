@@ -1,7 +1,22 @@
 """Validate five-field human revisions against known source snapshots."""
-from services.role_discovery import definition_draft
+
 
 FIELD_NAMES = ('name', 'duties', 'required_skills', 'preferred_skills', 'applications')
+
+def cited_ids(fields):
+    """Bound the SQL lookup even for malformed input. Validation checks the full snapshot id."""
+    ids = set()
+    for name in FIELD_NAMES:
+        values = fields.get(name)
+        if isinstance(values, list):
+            for value in values[:12]:
+                if not isinstance(value, dict):
+                    continue
+                parts = str(value.get('snapshot_id') or '').split(':', 2)
+                if len(parts) == 3 and parts[0] == 'sql' and parts[1].isascii() and parts[1].isdigit() and len(parts[1]) <= 10:
+                    ids.add(int(parts[1]))
+    return ids
+
 
 def validate_version(fields, evidence, publish=False):
     if not isinstance(fields, dict) or set(fields) != set(FIELD_NAMES):

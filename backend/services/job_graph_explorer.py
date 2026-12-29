@@ -59,7 +59,7 @@ def _catalog(dataset, updated):
     with get_neo4j_driver().session() as session:
         records = session.run('''
             MATCH (:KGDataset {id:$id})-[:KG_CONTAINS]->(o:KGObservation)
-            RETURN o {.id, .title, .role_name, .role_id, .source, .level, .reference_time} AS posting,
+            RETURN o {.id, .title, .role_name, .role_id, .company, .source, .source_url, .level, .reference_time} AS posting,
                    [(o)-[r:KG_REQUIRES]->(s:KGSkill)
                      WHERE r.status IN ['body_quote','list_tag'] | s.id] AS tags''', id=dataset)
         rows = [dict(record) for record in records]
@@ -73,6 +73,16 @@ def _catalog(dataset, updated):
         row['nature'] = work_nature(row['posting'])
         row['skills'] = [by_id[sid] for sid in row.pop('tags')]
     return rows
+
+
+def posting_directory(current):
+    with _catalog_lock:
+        return _catalog(current['id'], current.get('updated'))
+
+
+def current_posting(current, observation_id):
+    rows = _read_postings(current['id'], [observation_id])
+    return rows[0] if rows else None
 
 
 def _page_rows(dataset, rows, page):
@@ -247,8 +257,7 @@ def employment_view(stage='nature',nature='',role='',skill='',source='',level=''
     current=current_dataset()
     if not current:return {'ready':False,'nodes':[],'links':[],'message':'招聘图谱尚未导入'}
     from services.classification_agent import apply_approved
-    with _catalog_lock:
-        base = _catalog(current['id'], current.get('updated'))
+    base = posting_directory(current)
     # Never cache decisions. They can change independently of dataset activation.
     all_rows = apply_approved(base)
     filtered=[r for r in all_rows if (not source or r['posting']['source']==source) and

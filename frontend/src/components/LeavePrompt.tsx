@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useUnsavedChanges } from '../lib/management'
 import ActionDialog from './ActionDialog'
 
+export type LeaveGuard = {current: (() => Promise<boolean>) | null}
+
 /** Resolve simultaneous navigation attempts with one decision, including Back and logout. */
 export default function LeavePrompt({guard, active, title, children, onOpen, stay = '继续编辑', leave = '放弃修改'}:{
-  guard?: {current: (() => Promise<boolean>) | null}
+  guard?: LeaveGuard
   active: boolean
   onOpen?: (opened:boolean) => void
   title: string

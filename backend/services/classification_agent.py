@@ -5,7 +5,9 @@ import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from services.job_graph_model import load_registry, stable
-from services.job_graph_explorer import current_dataset, observations, query, work_nature
+from services.job_graph_explorer import (
+    current_dataset, current_posting, observations, posting_directory, query, work_nature,
+)
 
 NATURES=['工程开发','算法与研究','测试与质量','运维与技术支持','安全与风控','数据分析与运营','产品与设计']
 STATUSES=['new','generating','pending','failed','approved','rejected','deferred']
@@ -24,8 +26,12 @@ def context_rows():
     return observations(current['id'], current.get('updated'))
 
 
-def records():
-    rows=query('MATCH (r:KGClassificationReview) RETURN properties(r) AS item')
+def records(observation_id=None):
+    if observation_id is None:
+        rows = query('''MATCH (r:KGClassificationReview)
+            RETURN r {.id,.status,.version,.suggestion_json,.error,.started_at,.approved_role,.approved_nature,.decision} AS item''')
+    else:
+        rows = query('MATCH (r:KGClassificationReview {id:$id}) RETURN properties(r) AS item', id=observation_id)
     result={r['item']['id']:{k:v.iso_format() if hasattr(v,'iso_format') else v for k,v in r['item'].items()} for r in rows}
     for item in result.values():
         if item.get('status')=='generating' and item.get('started_at'):
@@ -34,18 +40,20 @@ def records():
     return result
 
 
-def needs_review(p):
-    return p.get('role_name')=='待归类岗位' or work_nature(p)=='待确认工作性质'
+def needs_review(p, nature=None):
+    return p.get('role_name')=='待归类岗位' or (nature or work_nature(p))=='待确认工作性质'
 
 
 def task_list(status='all',search='',page=1):
-    rows=context_rows();saved=records();items=[]
+    current = current_dataset()
+    rows = posting_directory(current) if current else []
+    saved=records();items=[]
     for row in rows:
         p=row['posting'];review=saved.get(p['id'],{})
-        if not needs_review(p) and not review:continue
+        if not review and not needs_review(p, row['nature']):continue
         item={**review,'id':p['id'],'title':p['title'],'company':p.get('company'),
               'source_url':p.get('source_url'),'source':p.get('source'),
-              'original_role':p['role_name'],'original_nature':work_nature(p),
+              'original_role':p['role_name'],'original_nature':row['nature'],
               'status':review.get('status','new'),'version':review.get('version',0)}
         if search.casefold() not in (p['title']+' '+(p.get('company') or '')).casefold():continue
         items.append(item)
@@ -58,13 +66,14 @@ def task_list(status='all',search='',page=1):
 
 
 def source_row(id):
-    row=next((r for r in context_rows() if r['posting']['id']==id),None)
+    current = current_dataset()
+    row = current_posting(current, id) if current else None
     if row is None:raise ReviewConflict('该招聘已不在当前数据版本中，请刷新列表')
     return row
 
 
 def detail(id):
-    row=source_row(id);saved=records().get(id,{})
+    row=source_row(id);saved=records(id).get(id,{})
     history=query('MATCH (:KGClassificationReview {id:$id})-[:HAS_EVENT]->(e:KGClassificationEvent) RETURN properties(e) AS event ORDER BY e.at DESC LIMIT 30',id=id)
     return {'posting':row['posting'],'skills':row['skills'],'review':saved,
             'history':[r['event'] for r in history]}

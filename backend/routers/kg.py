@@ -13,7 +13,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Query, Request, HTTPException, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from database import CrawledJob, SessionLocal, verify_token, RoleDefinitionVersion
 from time_util import fmt
@@ -130,7 +130,13 @@ def role_definition(role: str = Query(..., min_length=1, max_length=100),
                      .filter_by(role_name=role, state='published')
                      .order_by(RoleDefinitionVersion.version.desc()).first())
         if published and not draft:
-            return _ok({'fields': published.fields, 'role': role,
+            from services.role_definition_review import validate_version
+            try:
+                checked = validate_version(published.fields, rows, publish=True)
+            except ValueError:
+                return _ok({**definition_draft(rows), 'role': role, 'evidence_postings': len(rows),
+                            'scope': '原招聘已更新，当前为待复核的定义草稿'})
+            return _ok({'fields': checked, 'role': role,
                         'version': published.version, 'published_at': fmt(published.created_at),
                         'reviewer_id': published.reviewer_id,
                         'scope': '人工审核发布的岗位定义；引用可返回原始招聘'})
@@ -142,17 +148,42 @@ class RoleDefinitionRevision(BaseModel):
     fields: dict
     publish: bool = False
     review_note: str = ''
+    expected_version: Optional[int] = Field(None, ge=0)
 
 
-@router.get('/admin/roles/{role}/evidence')
-def role_definition_sources(role: str, request: Request):
-    token = request.query_params.get('token') or request.headers.get('authorization', '').removeprefix('Bearer ')
-    try:
-        admin = verify_token(token) if token else {}
-    except ValueError:
-        raise HTTPException(401, '管理员认证失败')
-    if admin.get('role') != 'admin':
-        raise HTTPException(403, '需要管理员权限')
+@router.get('/admin/definitions', dependencies=[Depends(require_admin)])
+def definition_workspace(role: Optional[str] = Query(None, min_length=1, max_length=100)):
+    """Open one current revision, including its sources even outside the initial selection."""
+    from services.evidence_store import load_current_evidence, role_directory
+    from services.role_discovery import definition_draft
+    from services.role_definition_review import cited_ids
+
+    directory = role_directory()
+    with SessionLocal() as session:
+        existing = {row[0] for row in session.query(RoleDefinitionVersion.role_name).distinct()}
+        names = sorted(directory) + sorted(existing - set(directory))
+        if role is None:
+            role = names[0] if names else ''
+        latest = (session.query(RoleDefinitionVersion).filter_by(role_name=role)
+                  .order_by(RoleDefinitionVersion.version.desc()).first()) if role in existing else None
+    ids = directory.get(role, ())
+    cited = cited_ids(latest.fields) if latest else set()
+    rows = [row for row in load_current_evidence(set(ids[:100]) | cited)
+            if row['scope']['role'] == role]
+    fields = latest.fields if latest else definition_draft(rows)['fields']
+    return _ok({
+        'roles': [{'name': name, 'count': len(directory.get(name, ()))} for name in names],
+        'role': role, 'version': latest.version if latest else 0,
+        'state': latest.state if latest else 'suggested',
+        'review_note': (latest.review_note or '') if latest else '',
+        'fields': fields, 'sources': [
+            {k: r[k] for k in ('snapshot_id', 'title', 'source_url', 'job_description', 'captured_at')}
+            for r in rows],
+    })
+
+
+@router.get('/admin/roles/{role:path}/evidence', dependencies=[Depends(require_admin)])
+def role_definition_sources(role: str):
     from services.evidence_store import load_current_evidence
     rows = [r for r in load_current_evidence() if r['scope']['role'] == role]
     return _ok([{'snapshot_id': r['snapshot_id'], 'title': r['title'],
@@ -161,20 +192,14 @@ def role_definition_sources(role: str, request: Request):
                 for r in rows[:100]])
 
 
-@router.post('/admin/roles/{role}/versions')
-def save_role_definition(role: str, body: RoleDefinitionRevision, request: Request):
-    token = request.query_params.get('token') or request.headers.get('authorization', '').removeprefix('Bearer ')
-    try:
-        admin = verify_token(token) if token else {}
-    except ValueError:
-        raise HTTPException(401, '管理员认证失败')
-    if admin.get('role') != 'admin':
-        raise HTTPException(403, '需要管理员权限')
+@router.post('/admin/roles/{role:path}/versions')
+def save_role_definition(role: str, body: RoleDefinitionRevision, admin: dict = Depends(require_admin)):
     if not 1 <= len(role) <= 100 or len(body.review_note) > 2000:
         raise HTTPException(422, '岗位名称或审核说明长度无效')
-    from services.evidence_store import load_current_evidence
-    from services.role_definition_review import validate_version
-    evidence = [r for r in load_current_evidence() if r['scope']['role'] == role]
+    from services.evidence_store import load_current_evidence, role_directory
+    from services.role_definition_review import cited_ids, validate_version
+    ids = cited_ids(body.fields)
+    evidence = [r for r in load_current_evidence(ids or role_directory().get(role, ())[:1]) if r['scope']['role'] == role]
     if not evidence:
         raise HTTPException(404, '该岗位方向暂无可核验正文')
     try:
@@ -186,6 +211,8 @@ def save_role_definition(role: str, body: RoleDefinitionRevision, request: Reque
                 .filter_by(role_name=role)
                 .order_by(RoleDefinitionVersion.version.desc()).first())
         version = last.version + 1 if last else 1
+        if body.expected_version is not None and version - 1 != body.expected_version:
+            raise HTTPException(409, '另一位审核人已保存新版本。请保留需要的文字，重新加载后再编辑。')
         item = RoleDefinitionVersion(role_name=role, version=version, fields=fields,
                     state='published' if body.publish else 'draft',
                     reviewer_id=int(admin['user_id']), review_note=body.review_note)
@@ -200,15 +227,8 @@ def save_role_definition(role: str, body: RoleDefinitionRevision, request: Reque
                     'created_at': fmt(item.created_at)})
 
 
-@router.get('/admin/roles/{role}/versions')
-def role_definition_history(role: str, request: Request):
-    token = request.query_params.get('token') or request.headers.get('authorization', '').removeprefix('Bearer ')
-    try:
-        admin = verify_token(token) if token else {}
-    except ValueError:
-        raise HTTPException(401, '管理员认证失败')
-    if admin.get('role') != 'admin':
-        raise HTTPException(403, '需要管理员权限')
+@router.get('/admin/roles/{role:path}/versions', dependencies=[Depends(require_admin)])
+def role_definition_history(role: str):
     with SessionLocal() as session:
         versions = (session.query(RoleDefinitionVersion).filter_by(role_name=role)
                     .order_by(RoleDefinitionVersion.version.desc()).limit(100).all())

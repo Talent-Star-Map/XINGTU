@@ -26,6 +26,51 @@ def statements():
 class Management(TestCase):
     auth = header('admin')
 
+    def test_definition_uses_saved_versions_and_live_citations(self):
+        from datetime import datetime
+        from services import evidence_store
+        role = '后端与服务端开发'
+        path = '/api/kg/admin/definitions'
+        history = '/api/kg/admin/roles/'+role+'/versions'
+        with db.get_session() as s:
+            s.add(db.CrawledJob(id=81004, title='后端开发工程师', data_type=1, crawl_time=datetime(2026, 1, 1),
+                                 skill_tags=['Java','SQL'], source_url='https://careers.tencent.com/fixture',
+                                 job_description='负责开发。熟练掌握 Java。SQL 优先。应用于测试。'))
+            s.commit()
+        with patch.object(evidence_store, '_directory', evidence_store.PublicSnapshot(15)):
+            def read():
+                return client.get(path, params={'role':role}, headers=self.auth).json()['data']
+            self.assertIn(client.get(path, headers=header('enterprise')).status_code, (401,403))
+            current = read()
+            self.assertEqual(current['version'], 0)
+            self.assertTrue(all(current['fields'].values()))
+            fields = current['fields']
+            fields['name'][0]['text'] = '修订的岗位名称'
+            body = {'fields':fields, 'expected_version':0, 'review_note':'内部草稿'}
+            self.assertEqual(client.post(history, json=body, headers=self.auth).status_code, 200)
+            self.assertEqual(read()['fields']['name'][0]['text'], '修订的岗位名称')
+            self.assertEqual(client.post(history, json=body, headers=self.auth).status_code, 409)
+            def public():
+                return client.get('/api/kg/roles/definition', params={'role':role}, headers=header()).json()['data']
+            self.assertNotIn('修订的岗位名称', str(public()))
+            body.update(expected_version=1, publish=True)
+            self.assertEqual(client.post(history, json=body, headers=self.auth).status_code, 200)
+            self.assertIn('修订的岗位名称', str(public()))
+            self.assertNotIn('内部草稿', str(public()))
+            with db.get_session() as s:
+                s.get(db.CrawledJob,81004).job_description='已变更'
+                s.commit()
+            body.update(expected_version=2)
+            self.assertEqual(client.post(history, json=body, headers=self.auth).status_code, 422)
+            self.assertEqual(read()['version'],2)
+            self.assertNotIn('修订的岗位名称', str(public()))
+            self.assertEqual(public()['status'], 'draft_requires_review')
+            with db.get_session() as s:
+                s.get(db.CrawledJob,81004).source_url='https://example.org/fixture'
+                s.commit()
+            self.assertEqual(read()['sources'],[])
+            self.assertEqual(client.post(history, json=body, headers=self.auth).status_code, 404)
+
     def test_review_join_handles_missing_and_renamed_records(self):
         key = uuid4().hex
         with db.get_session() as s:

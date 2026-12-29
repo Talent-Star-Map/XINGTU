@@ -13,6 +13,15 @@ def proposal():
             'quotes':['Java软件开发工程师'],'confidence':0.8}
 
 class ClassificationTests(unittest.TestCase):
+    def test_task_list_uses_directory_and_read_through_decisions(self):
+        compact = {'posting':row()['posting'], 'nature':'工程开发'}
+        with patch.object(agent,'current_dataset',return_value={'id':'fixture'}), \
+             patch.object(agent,'posting_directory',return_value=[compact]), \
+             patch.object(agent,'context_rows',side_effect=AssertionError('unexpected full graph read')), \
+             patch.object(agent,'records',side_effect=[{}, {'obs:one':{'status':'deferred','version':2}}]):
+            self.assertEqual(agent.task_list('new')['total'],1)
+            self.assertEqual(agent.task_list('deferred','java')['items'][0]['version'],2)
+
     def test_abandoned_generation_is_retryable(self):
         with patch.object(agent,'query',return_value=[{'item':{'id':'obs:one','status':'generating','started_at':'2000-01-01T00:00:00+00:00'}}]):
             self.assertTrue(agent.records()['obs:one']['retryable'])

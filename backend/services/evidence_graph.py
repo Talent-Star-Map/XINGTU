@@ -22,7 +22,10 @@ def industry_scope(row):
         return {'status': 'excluded', 'reason': 'nontechnical_function'}
     if match is None or match[1] == '互联网产品与交互':
         return {'status': 'review', 'reason': 'technical_function_not_confirmed'}
-    host = (urlsplit(str(row.get('source_url') or '')).hostname or '').lower()
+    try:
+        host = (urlsplit(str(row.get('source_url') or '')).hostname or '').lower()
+    except ValueError:
+        host = ''
     verified = host == 'careers.tencent.com'
     # Other employers require a reviewed, auditable industry record.
     reviewed = row.get('industry_verified') is True and bool(row.get('industry_evidence_url'))

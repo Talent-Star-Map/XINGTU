@@ -41,17 +41,6 @@ export const kgApi = {
   }),
   personalGraph: (signal?: AbortSignal) => getJson('/api/kg/personal/graph', signal),
   overview: () => getJson('/api/kg/jobs/overview'),
-  catalog: (includeUnverified = false, techStack = '', level = '') => {
-    const p = new URLSearchParams({ include_unverified: String(includeUnverified) })
-    if (techStack) p.set('tech_stack', techStack)
-    if (level) p.set('level', level)
-    return getJson(`/api/kg/catalog?${p}`)
-  },
-  roleDefinition: (role: string, draft = false) => getJson(`/api/kg/roles/definition?role=${encodeURIComponent(role)}&draft=${draft}`),
-  roleDefinitionHistory: (role: string) => getJson(`/api/kg/admin/roles/${encodeURIComponent(role)}/versions`),
-  roleDefinitionEvidence: (role: string) => getJson(`/api/kg/admin/roles/${encodeURIComponent(role)}/evidence`),
-  saveRoleDefinition: (role: string, fields: Record<string, unknown>, publish: boolean, reviewNote: string) =>
-    postJson(`/api/kg/admin/roles/${encodeURIComponent(role)}/versions`, { fields, publish, review_note: reviewNote }),
   graph: (limitJobs = 200, limitSkills = 80, techStack?: string | null, level?: string | null) => {
     const p = new URLSearchParams({
       limit_jobs: String(limitJobs),
