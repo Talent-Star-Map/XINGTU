@@ -6,7 +6,7 @@
 - /benchmark  企业岗位 vs 市场对标
 - /jobs       图表下钻的岗位明细
 """
-from fastapi import APIRouter, Query, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from auth_guard import require_enterprise
 
 from database import Enterprise, Job, get_session
@@ -16,6 +16,7 @@ from services.market_board import (
     build_skills,
     filter_rows,
     get_dataset,
+    reference_rows,
 )
 
 router = APIRouter(prefix='/api/enterprise/data-board', tags=['enterprise-data-board'], dependencies=[Depends(require_enterprise)])
@@ -68,6 +69,8 @@ def benchmark(me: dict = Depends(require_enterprise)):
 
 @router.get('/jobs')
 def board_jobs(
+    me: dict = Depends(require_enterprise),
+    reference_job: int | None = Query(None, ge=1),
     city: str = Query(''),
     field: str = Query(''),
     experience: str = Query(''),
@@ -77,8 +80,17 @@ def board_jobs(
     cluster_id: int = Query(0),
     limit: int = Query(20, ge=1, le=100),
 ):
+    reference = None
+    if reference_job is not None:
+        with get_session() as session:
+            reference = session.query(Job.title, Job.skills_required).filter(
+                Job.id == reference_job, Job.enterprise_id == me['user_id'], Job.status == 'active'
+            ).one_or_none()
+        if reference is None:
+            raise HTTPException(404, '请选择当前在招岗位')
     dataset = get_dataset()
-    rows = filter_rows(dataset['rows'], city, field, experience, education, salary)
+    scope = reference_rows(dataset, *reference) if reference is not None else dataset['rows']
+    rows = filter_rows(scope, city, field, experience, education, salary)
     key = skill.casefold()
     if skill:
         rows = [r for r in rows if any(s.casefold() == key for s in r['skills'])]

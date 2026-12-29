@@ -132,6 +132,19 @@ class MarketBoardTest(unittest.TestCase):
             self.assertEqual(result['items'][0]['id'], 1)
             self.assertEqual(data['rows'][-1]['skills'], tags)
 
+            data.update(snapshot([public(i, ('Python','SQL','Redis')) for i in range(8)] +
+                                 [public(8, ('Python','Redis')), public(9, ('Java',))]))
+            auth = {'Authorization':'Bearer '+create_token(1,'enterprise')}
+            expected = client.get(root+'benchmark',headers=auth).json()['data']['jobs'][0]
+            for skill in ('', 'Redis', 'Java'):
+                count = client.get(root+'jobs', params=dict(reference_job=1,skill=skill),
+                                   headers=auth).json()['data']['total']
+                self.assertEqual(count, 0 if skill=='Java' else expected['peer_count'])
+            self.assertEqual(expected['missing_skills'][0]['demand'], 8)
+            for job in (2, 3, 4, 123):
+                result = client.get(root+'jobs', params={'reference_job':job}, headers=auth)
+                self.assertEqual(result.status_code, 404)
+
 
 if __name__ == '__main__':
     unittest.main()

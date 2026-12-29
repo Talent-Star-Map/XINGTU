@@ -865,7 +865,7 @@ class _BenchmarkIndex:
             for skill in row['skills']:
                 self.skill_rows[skill.casefold()].add(pos)
 
-    def matches(self, skills: frozenset[str], field: str) -> tuple[_Peers | None, str]:
+    def peer_rows(self, skills: frozenset[str], field: str) -> tuple[list[dict[str, Any]], str]:
         seen: set[int] = set()
         strong: set[int] = set()
         for key in skills:
@@ -877,12 +877,20 @@ class _BenchmarkIndex:
         if len(strong) >= 8:
             positions = strong
         elif len(self.by_field.get(field, ())) >= 8:
-            return None, 'same_field'
+            return self.by_field[field], 'same_field'
         elif seen:
             positions = seen
         else:
-            return self.market, 'market'
-        return _Peers([self.rows[i] for i in sorted(positions)]), 'same_skill'
+            return self.rows, 'market'
+        return [self.rows[i] for i in sorted(positions)], 'same_skill'
+
+
+def reference_rows(dataset: dict[str, Any], title: str, requirements: Any) -> list[dict[str, Any]]:
+    skills = parse_skills(requirements)
+    field = normalize_field(title, skills)
+    index = dataset.get('benchmark_index') or _BenchmarkIndex(dataset['rows'])
+    matches, _ = index.peer_rows(frozenset(s.casefold() for s in skills), field)
+    return matches
 
 
 def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: str = '') -> dict[str, Any]:
@@ -892,7 +900,7 @@ def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: 
     market_median = quantile(market.salaries, 0.5)
     max_demand = max(map(len, index.skill_rows.values()), default=1)
     fields: dict[str, _Peers] = {}
-    matches: dict[tuple[frozenset[str], str], tuple[_Peers | None, str]] = {}
+    matches: dict[tuple[frozenset[str], str], tuple[_Peers, str]] = {}
 
     def field_group(name: str) -> _Peers:
         if name not in fields:
@@ -913,15 +921,20 @@ def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: 
         remaining[signature] -= 1
         match = matches.get(signature)
         if match is None:
-            match = index.matches(own_set, field)
+            reference, basis = index.peer_rows(own_set, field)
+            if basis == 'same_field':
+                group = field_group(field)
+            elif basis == 'market':
+                group = market
+            else:
+                group = _Peers(reference)
+            match = (group, basis)
             # 企业岗位组合只在本次调用中复用，限制不同组合的额外内存。
             if remaining[signature] and len(matches) < 64:
                 matches[signature] = match
         elif not remaining[signature]:
             del matches[signature]
         peers, peer_basis = match
-        if peers is None:
-            peers = field_group(field)
 
         salary_group, salary_basis = peers, peer_basis
         if len(peers.salaries) < 10:
