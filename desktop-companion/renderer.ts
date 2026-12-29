@@ -28,6 +28,10 @@ let open = false, dragging = false, wanderTimer: ReturnType<typeof setTimeout> |
 let pointer: { id: number; x: number; y: number; moved: boolean } | null = null
 let travelToken = 0, lastTravel = 0, dirty = true, hitFrame = 0
 let hover: { x: number; y: number } | undefined
+let fit: Animation | undefined
+let dragFrame = 0
+let cursor: { x: number; y: number } | undefined
+let ignored: boolean | undefined
 let config: DesktopConfig
 let diagnosticTimer: ReturnType<typeof setInterval> | undefined
 let diagnosticClip: { id: string; token: number; loadAt: number; readyAt: number; movementPixels: number; lastFrameAt: number; lastMediaTime: number; frameCallbacks: number; maxFrameGapMs: number; maxMediaJump: number; longTasks: number; maxLongTaskMs: number; hiddenAtStart: boolean; focusAtStart: boolean } | null = null
@@ -43,9 +47,14 @@ try {
 } catch { /* Optional preferences. */ }
 
 function save() { try { localStorage.setItem('xiaoxing-desktop', JSON.stringify({ paused: userPaused, wander: wander.checked })) } catch {} }
-function pausePlayback() { machine?.setPaused(pause.checked || dragging || document.hidden) }
+function pausePlayback() {
+  const paused = pause.checked || dragging || document.hidden
+  machine?.setPaused(paused)
+  if (!paused && machine?.snapshot().phase === 'stopped') machine.start()
+}
 function syncMotion() {
   pause.checked = userPaused || reduced.matches
+  if (pause.checked) fit?.cancel()
   pause.disabled = reduced.matches
   $('pause-caption').textContent = reduced.matches ? '跟随系统 · 已暂停动画' : '安静模式 · 暂停动画'
   wander.disabled = pause.checked
@@ -61,10 +70,21 @@ function scheduleWander() {
   if (wander.checked && !open && !dragging && state?.action === 'idle' && state.phase === 'playing' && !state.paused) wanderTimer = setTimeout(() => void walk(), 26000)
 }
 function togglePanel(next = !open) {
-  const restoreFocus = panel.contains(document.activeElement)
+  const restoreFocus = panel.contains(document.activeElement) || document.activeElement === document.body
+  if (open === next) return
+  const resize = !dragging && !pause.checked && innerHeight < innerWidth + 400
+  const height = resize ? character.getBoundingClientRect().height : 0
+  fit?.cancel()
   open = next; panel.hidden = !open; character.setAttribute('aria-expanded', String(open))
+  if (height && character.offsetHeight && Math.abs(height - character.offsetHeight) > 1) {
+    fit = character.animate([{transform: `scale(${height / character.offsetHeight})`}, {transform: 'none'}],
+      {duration: 140, easing: 'cubic-bezier(.2,0,0,1)'})
+  }
   if (open) { setIgnore(false); $('close').focus({ preventScroll: true }) }
-  else if (restoreFocus) character.focus({ preventScroll: true })
+  else {
+    if (restoreFocus) character.focus({ preventScroll: true })
+    if (!dragging && hover) setIgnore(!hitCharacter(hover.x, hover.y))
+  }
   scheduleWander()
 }
 async function walk() {
@@ -75,7 +95,7 @@ async function walk() {
   togglePanel(false)
 }
 function showState(state: MotionSnapshot) {
-  message.textContent = state.error || (state.queued ? '等这个动作做完就来。' : labels[state.action])
+  message.textContent = state.error ? '动作播放失败，可以重新载入。' : state.paused && pause.checked ? '已暂停动画' : (state.queued ? '等这个动作做完就来。' : labels[state.action])
   $('wake').hidden = state.action !== 'sleep'
   $('retry').hidden = state.phase !== 'error'
   document.body.dataset.phase = state.phase
@@ -83,8 +103,13 @@ function showState(state: MotionSnapshot) {
   scheduleWander()
 }
 function setIgnore(ignore: boolean) {
-  api.passthrough(open ? false : ignore)
+  const next = open ? false : ignore
+  if (ignored === next) return
+  api.passthrough(next)
+  ignored = next
 }
+// The tray restores native mouse handling even when the pointer has not moved.
+window.addEventListener('focus', () => { ignored = undefined })
 function hitCharacter(x: number, y: number): boolean {
   const rect = character.getBoundingClientRect()
   if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false
@@ -116,28 +141,45 @@ document.addEventListener('pointerleave', () => {
 })
 character.addEventListener('pointerdown', event => {
   if (event.button !== 0 || pointer) return
+  fit?.cancel()
   character.setPointerCapture(event.pointerId)
   pointer = { id: event.pointerId, x: event.screenX, y: event.screenY, moved: false }
   dragging = true; setIgnore(false); api.drag('start', { x: event.screenX, y: event.screenY }); pausePlayback(); clearTimeout(wanderTimer)
 })
+function sendCursor() {
+  dragFrame = 0
+  if (cursor) api.drag('move', cursor)
+  cursor = undefined
+}
 character.addEventListener('pointermove', event => {
   if (!pointer || event.pointerId !== pointer.id) return
   if (Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) > 5) pointer.moved = true
-  if (pointer.moved) { if (open) togglePanel(false); api.drag('move', { x: event.screenX, y: event.screenY }) }
+  if (!pointer.moved) return
+  if (open) togglePanel(false)
+  cursor = { x: event.screenX, y: event.screenY }
+  if (!dragFrame) dragFrame = requestAnimationFrame(sendCursor)
 })
-function endDrag(toggle: boolean) {
-  const moved = pointer?.moved
-  pointer = null; dragging = false; api.drag('end'); pausePlayback()
-  if (toggle && !moved) togglePanel()
+function endDrag(release?: PointerEvent) {
+  if (!pointer) return
+  const moved = pointer.moved
+  cancelAnimationFrame(dragFrame)
+  if (release && moved) cursor = { x: release.screenX, y: release.screenY }
+  sendCursor()
+  pointer = null; dragging = false
+  api.drag('end')
+  pausePlayback()
+  if (release && !moved) togglePanel()
   scheduleWander()
 }
 character.addEventListener('pointerup', event => {
   if (pointer?.id !== event.pointerId) return
-  endDrag(true)
+  endDrag(event)
   if (character.hasPointerCapture(event.pointerId)) character.releasePointerCapture(event.pointerId)
 })
-character.addEventListener('pointercancel', () => endDrag(false))
-character.addEventListener('lostpointercapture', () => { if (pointer) endDrag(false) })
+const cancelDrag = (event: PointerEvent) => { if (pointer?.id === event.pointerId) endDrag() }
+character.addEventListener('pointercancel', cancelDrag)
+character.addEventListener('lostpointercapture', cancelDrag)
+window.addEventListener('blur', () => endDrag())
 character.addEventListener('click', event => { if (event.detail === 0) togglePanel() })
 character.addEventListener('keydown', event => {
   const moves: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }
@@ -149,7 +191,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(button => 
   else { machine?.request(button.dataset.action as MotionAction); togglePanel(false) }
 })
 $('wake').onclick = () => { machine?.request('idle'); togglePanel(false) }
-$('retry').onclick = () => machine?.restart()
+$('retry').onclick = () => {
+  if (open && document.activeElement === $('retry')) $('close').focus({preventScroll: true})
+  if (machine && !pause.checked) machine.restart()
+  else if (machine) message.textContent = '恢复动画后可以重新载入。'
+  else void boot()
+}
 $('close').onclick = () => togglePanel(false)
 $('corner').onclick = () => { api.corner(); togglePanel(false) }
 $('hide').onclick = () => { togglePanel(false); api.hide() }
@@ -169,7 +216,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-size]').forEach(button => bu
 async function start() {
   document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(button => button.disabled = true)
   config = await api.config()
-  if (config.diagnostics) {
+  if (config.diagnostics && !diagnosticTimer) {
     if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
       diagnosticLongTaskObserver = new PerformanceObserver(list => {
         for (const entry of list.getEntries()) {
@@ -243,9 +290,20 @@ async function start() {
       if (diagnosticClip?.token === token) diagnosticClip.movementPixels += delta
       if (delta) api.moveBy(delta, 0)
     },
-  }, config.review ? config.reviewPlaybackRate : 1)
+  }, config.review ? config.reviewPlaybackRate : 1, 'buffered', pack.motion.clips[pack.motion.actions.idle[0]].src)
   syncMotion()
-  machine.start()
 }
-start().catch(error => { message.textContent = error instanceof Error ? error.message : '动作加载失败'; document.body.dataset.phase = 'unavailable' })
-window.addEventListener('beforeunload', () => { cancelAnimationFrame(hitFrame); reduced.removeEventListener('change', syncMotion); clearTimeout(wanderTimer); clearInterval(diagnosticTimer); diagnosticLongTaskObserver?.disconnect(); machine?.dispose(); deck?.dispose() })
+
+async function boot() {
+  $('retry').hidden = true
+  message.textContent = '正在准备动作…'
+  try {
+    await start()
+  } catch {
+    message.textContent = '暂时无法加载动作，仍可打开星图。'
+    document.body.dataset.phase = 'unavailable'
+    $('retry').hidden = false
+  }
+}
+void boot()
+window.addEventListener('beforeunload', () => { cancelAnimationFrame(hitFrame); cancelAnimationFrame(dragFrame); reduced.removeEventListener('change', syncMotion); clearTimeout(wanderTimer); clearInterval(diagnosticTimer); diagnosticLongTaskObserver?.disconnect(); machine?.dispose(); deck?.dispose() })
