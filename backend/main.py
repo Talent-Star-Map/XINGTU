@@ -35,13 +35,28 @@ from routers.job_graph_explorer import router as job_graph_explorer_router
 from routers.career_assistant import router as career_assistant_router
 import os
 
+async def expire_interview_sessions():
+    # Clean up abandoned rooms even when traffic stops or the browser crashes.
+    from services.interview_audio import expire_rooms
+    from services.interview_context import expire_contexts
+    while True:
+        await asyncio.sleep(60)
+        expire_rooms()
+        expire_contexts()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if os.getenv('XINGTU_SKIP_DB_INIT', '').lower() not in ('1', 'true'):
         init_db()
     from services.career_deerflow import prewarm_workers
     await asyncio.to_thread(prewarm_workers)
-    yield
+    expiry = asyncio.create_task(expire_interview_sessions())
+    try:
+        yield
+    finally:
+        expiry.cancel()
+        await asyncio.gather(expiry, return_exceptions=True)
 
 app = FastAPI(title='星图 API', version='1.0.0', lifespan=lifespan)
 

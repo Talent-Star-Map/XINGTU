@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1] / 'resources' / 'interview-models'
 SESSIONS = {}
 LOCK = Lock()
 INFERENCE = BoundedSemaphore(1)
+# One CPU extractor, at most three additional requests in the existing thread pool.
+ADMISSION = BoundedSemaphore(4)
 TTL = 7200
 MAX_BYTES = 1_000_000
 WORDS = ('蓝天', '苹果', '森林', '白云', '星光', '海洋', '阳光', '书本', '春天', '河流', '花园', '明天')
@@ -36,7 +38,8 @@ def status():
     asr, tokens, speaker = paths()
     mode = os.getenv('INTERVIEW_ASR_MODE', 'browser')
     api_mode = mode == 'api'
-    speaker_ready = speaker.is_file() and importlib.util.find_spec('sherpa_onnx') is not None
+    speaker_ready = (speaker.is_file() and speaker.stat().st_size > 0
+                     and all(importlib.util.find_spec(name) is not None for name in ('sherpa_onnx', 'numpy')))
     asr_ready = (mode == 'browser' or
                  (bool(os.getenv('INTERVIEW_ASR_URL') and os.getenv('INTERVIEW_ASR_API_KEY') and os.getenv('INTERVIEW_ASR_MODEL'))
                   if api_mode else asr.is_file() and tokens.is_file()))
@@ -97,20 +100,26 @@ def _challenge(room):
             'enrolled': room['embedding'] is not None}
 
 
+def expire_rooms():
+    with LOCK:
+        now = time.monotonic()
+        for key in list(SESSIONS):
+            if now - SESSIONS[key]['created'] >= TTL:
+                del SESSIONS[key]
+
+
 def create_session(user_id):
     if not status()['configured']:
         raise HTTPException(503, '面试语音模型未安装，请管理员运行面试模型安装脚本。')
+    expire_rooms()
     now = time.monotonic()
     with LOCK:
-        for key in list(SESSIONS):
-            if now - SESSIONS[key]['created'] > TTL:
-                del SESSIONS[key]
-        if len(SESSIONS) >= 256:
-            raise HTTPException(503, '面试会话已满，请稍后再试。')
         # At most two rooms per account, including reloads.
         mine = sorted((r for r in SESSIONS.values() if r['user_id'] == user_id), key=lambda r: r['created'])
         for old in mine[:-1]:
             SESSIONS.pop(old['id'], None)
+        if len(SESSIONS) >= 256:
+            raise HTTPException(503, '面试会话已满，请稍后再试。')
         room = {'id': secrets.token_urlsafe(24), 'user_id': user_id, 'created': now,
                 'embedding': None, 'verified': 0, 'checkpoint': now, 'last_audio': 0}
         SESSIONS[room['id']] = room
@@ -180,10 +189,29 @@ def phrase_matches(text, words):
 
 
 def analyze(data, session_id, user_id, challenge_id='', browser_text=None):
-    import numpy as np
-    if not INFERENCE.acquire(blocking=False):
-        raise HTTPException(429, '语音服务正在处理其他录音，请稍后重试。')
+    busy = '正在处理其他录音，请稍后重新朗读。'
+    if not ADMISSION.acquire(blocking=False):
+        raise HTTPException(429, busy)
     try:
+        with LOCK:
+            room = get_room(session_id, user_id)
+            if room.get('processing'):
+                raise HTTPException(429, '正在核验本次回答，请勿重复提交。')
+            room['processing'] = True
+        try:
+            if not INFERENCE.acquire(timeout=1.0):
+                raise HTTPException(429, busy)
+            return _match(data, session_id, user_id, challenge_id, browser_text)
+        finally:
+            with LOCK:
+                room.pop('processing', None)
+    finally:
+        ADMISSION.release()
+
+
+def _match(data, session_id, user_id, challenge_id, browser_text):
+    try:
+        import numpy as np
         with LOCK:
             room = get_room(session_id, user_id)
             now = time.monotonic()
@@ -223,6 +251,8 @@ def analyze(data, session_id, user_id, challenge_id='', browser_text=None):
         with LOCK:
             # A deleted/expired session must not be resurrected by a late inference.
             current = get_room(session_id, user_id)
+            if challenge_id and current['challenge_id']:
+                raise HTTPException(409, '口令已更换，请朗读当前口令。')
             if accepted:
                 if baseline is None:
                     if len(audio) < 16000 * 4:

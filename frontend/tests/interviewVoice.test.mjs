@@ -42,4 +42,14 @@ voice.begin(); voice.enqueue('第一句'); await tick(); voice.stop(); await tic
 assert.equal(errors.length, 0, 'cancellation is not a synthesis error')
 assert.deepEqual(starts, [1, 2, 1])
 voice.dispose()
+globalThis.AudioContext = class { constructor() { throw new Error('unavailable') } }
+const silent = new InterviewVoice(() => {}, message => errors.push(message), () => {})
+let sent = false
+globalThis.fetch = () => { sent = true; throw new Error('unexpected speech request') }
+assert.equal(silent.begin(), false)
+silent.enqueue('第一句')
+await silent.finish()
+assert.equal(sent, false)
+assert.equal(errors.length, 1)
+silent.dispose()
 console.log('PASS: sentence prefetch, ordered playback, interruption and in-flight cancellation')

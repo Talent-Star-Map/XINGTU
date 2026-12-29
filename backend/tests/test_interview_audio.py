@@ -50,6 +50,19 @@ class AudioChecks(unittest.TestCase):
         audio.close_session(value['session_id'], 1)
         self.assertNotIn(value['session_id'], audio.SESSIONS)
 
+    def test_idle_expiry_and_challenge_replaced_during_matching(self):
+        value, room = self.room()
+        extractor = unittest.mock.Mock()
+        extractor.compute.side_effect = lambda _: (audio.challenge(room['id'], 1), [1.0, 0.0])[1]
+        with patch.object(audio, 'models', return_value=(None, extractor)):
+            with self.assertRaises(HTTPException) as stale:
+                audio.analyze(wav(), room['id'], 1, value['challenge_id'], value['phrase'])
+        self.assertEqual(stale.exception.status_code, 409)
+        self.assertIsNone(room['embedding'])
+        room['created'] -= audio.TTL + 1
+        audio.expire_rooms()
+        self.assertFalse(audio.SESSIONS)
+
     def test_invalid_audio_and_silence(self):
         self.assertEqual(len(audio.decode_wav(wav())), 80000)
         for invalid in (b'garbage', wav(silent=True), wav()[:-20], wav(29), b'x'*(audio.MAX_BYTES+1)):
@@ -76,6 +89,26 @@ class AudioChecks(unittest.TestCase):
         self.assertTrue(result['checkpoint_required']); self.assertFalse(result['accepted'])
         for _ in range(5): audio.create_session(1)
         self.assertLessEqual(len(audio.SESSIONS), 2)
+
+    def test_overflow_does_not_consume_challenge_or_leak_capacity(self):
+        value, room = self.room()
+        for semaphore in (audio.ADMISSION, audio.INFERENCE):
+            with patch.object(semaphore, 'acquire', return_value=False):
+                with self.assertRaises(HTTPException) as failure:
+                    audio.analyze(wav(), room['id'], 1, value['challenge_id'], value['phrase'])
+            self.assertEqual(failure.exception.status_code, 429)
+            self.assertEqual(room['challenge_id'], value['challenge_id'])
+            self.assertFalse(room.get('processing'))
+        room['processing'] = True
+        with self.assertRaises(HTTPException) as duplicate:
+            audio.analyze(wav(), room['id'], 1, value['challenge_id'], value['phrase'])
+        self.assertEqual(duplicate.exception.status_code, 429)
+        self.assertTrue(room['processing'])
+        for _ in range(4):
+            self.assertTrue(audio.ADMISSION.acquire(blocking=False))
+        self.assertFalse(audio.ADMISSION.acquire(blocking=False))
+        for _ in range(4):
+            audio.ADMISSION.release()
 
     def test_busy_and_authenticated_endpoints(self):
         _, room = self.room()

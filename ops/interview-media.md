@@ -22,6 +22,10 @@ npm run build
 
 默认模型脚本仅下载 MediaPipe 人脸检测、SSD MobileNet V2 物体检测与 CAM++ 声纹，不下载 SenseVoice；只有显式传入 `--include-local-asr` 才下载该实验识别模型。前端模型必须随静态目录发布；WASM 由构建命令从固定 npm 依赖复制，不依赖运行时 CDN。首次声纹模型加载有额外耗时，可在服务启动后的内部健康预热中调用 `services.interview_audio.models(speaker_only=True)`。
 
+要在容器中启用声音核验，构建后端时在原有构建参数上追加 `--build-arg INSTALL_INTERVIEW_AUDIO=1`。保留原有职业助手安装选项。该步骤安装 `requirements-interview.txt`、按固定 SHA-256 核对 CAM++ 模型，并在构建期间打开模型。只构建默认镜像不会下载声音模型。离线构建可提前将校验一致的 `speaker.onnx` 放到 `backend/resources/interview-models/`。构建后用求职者身份查看 `/api/interview/audio/status` 的 `configured` 和 `speaker_configured`，并实际走完口令、回答和报告导出。单独查看 `/voice/status` 只能判断在线朗读依赖。
+
+声音比对共用一个 CPU 推理入口，同一房间一次提交一段音频。最多另有三段等待，每段最多等待一秒。超出容量返回 429，不消费口令。原始录音仅在核验请求期间留在内存。正常结束会请求释放声音会话和面试资料，浏览器异常退出时，超过两小时的失效会话由服务每分钟清理一次。
+
 当前会话与声纹采用进程内临时保存，与既有面试上下文一致。该服务应运行单个 API worker；若扩展多个 worker/实例，需要先使用共享会话存储及路由粘性。不要仅增加 worker 后直接上线。
 
 ## 识别通道
@@ -48,6 +52,7 @@ API 模式仍在 CPU 本地做 CAM++ 声音比对，不再加载 SenseVoice；�
 - 浏览器：WebRTC 回声消除 + RNNoise WASM；持续约 400ms 的信号才启动录制，停顿约 1.1 秒分段。浏览器识别只提交最终结果，录音仅发送声纹比对，不调用服务器转写。
 - 只有转写成功且声音比对通过的有效文字，才能打断面试官；短暂杂音、短识别词和明显播音回声不触发打断。回答与 TTS 的回声消除仍建议佩戴耳机。
 - 不播音时隐藏说话视频，展示从原视频提取的闭嘴静帧；播音时播放原视频。这不是逐字口型驱动。
+- 支持 Web Worker 和 OffscreenCanvas 时，检测器在独立线程执行，每次只传递一帧。兼容路径使用同一套本地模型和判定条件。离开页面暂停采集，任一设备断开时释放另一设备，关闭麦克风或摄像头后按界面提示重新检查。降低动态效果时，面试官朗读仍可用，形象保持静帧。
 - MediaPipe CPU 每 500ms 检测人脸与疑似手机，连续异常 2 帧暂停，连续正常 3 帧恢复。没有人脸、多人、画面暂停、检测失败时不能继续；手机提示仅针对模型能识别的可见手机，不声称检测任意物品或画面外设备。
 - 随机口令的浏览器转写按顺序核对，口令 90 秒过期且仅允许一次尝试；声音每个回答片段比对，超过 3 分钟需要新口令复核。客户端转写不提供强真实性保证。
 - 原始摄像头视频不上传；录音在内存处理，不落盘；声纹仅本次会话使用，退出/结束删除，最长 2 小时过期。服务器进程重启会要求重新录入。
@@ -61,6 +66,7 @@ node frontend/tests/interviewVoice.test.mjs
 node frontend/tests/interviewMedia.test.mjs
 node frontend/tests/interviewRecognition.test.mjs
 npm --prefix frontend run build
+python backend/tests/check_interview_ui.py
 ```
 
 CPU 模型本地初测：Windows 开发机，单线程，8 秒原数字人中文录音，模型冷加载约 1.57s；3 次热运行 ASR 0.406–0.431s、CAM++ 0.088–0.098s。不含网络、分段停顿、LLM 与 TTS，不代表云服务器多人并发结果。云服务器上线前需实测同机的端到端 P50/P95 和 1/2/4 用户并发。

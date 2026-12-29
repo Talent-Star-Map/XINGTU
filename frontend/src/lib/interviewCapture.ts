@@ -35,18 +35,25 @@ export class InterviewCapture {
   private duration = 0
   private speech = false
   private disposed = false
-  constructor(private onSegment: (wav: Blob) => void, private onActivity: () => void) {}
+  constructor(private onSegment: (wav: Blob) => void, private onActivity: () => void, private onDisconnect?: () => void) {}
   async start() {
-    this.context = new AudioContext({ sampleRate: 48000 })
-    await this.context.resume()
     const media = await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1,
     } })
     if (this.disposed) { media.getTracks().forEach(t => t.stop()); return }
     this.media = media
+    const input = media.getAudioTracks()[0]
+    input.enabled = this.enabled
+    input.addEventListener('ended', () => { if (!this.disposed) this.onDisconnect?.() }, {once:true})
+    // This context analyses the microphone. Voice playback has its own output.
+    const options = {sampleRate:48000, sinkId:{type:'none'}}
+    this.context = new AudioContext(options)
+    await this.context.resume()
+    if (this.disposed) return
     const wasmBinary = await loadRnnoise({ url: wasmURL, simdUrl: simdURL })
     if (this.disposed) return
     await this.context.audioWorklet.addModule(workletURL)
+    if (this.disposed) return
     await this.context.audioWorklet.addModule(`${import.meta.env.BASE_URL}media/interview/audio-capture.js`)
     if (this.disposed) return
     this.rnnoise = new RnnoiseWorkletNode(this.context, { wasmBinary, maxChannels: 1 })
@@ -56,7 +63,12 @@ export class InterviewCapture {
     this.capture.port.onmessage = e => this.frame(e.data)
     this.context.createMediaStreamSource(media).connect(this.rnnoise).connect(this.capture).connect(this.context.destination)
   }
-  setEnabled(value: boolean) { if (this.enabled !== value) this.clear(); this.enabled = value }
+  setEnabled(value: boolean) {
+    if (this.disposed || this.enabled === value) return
+    this.clear()
+    this.enabled = value
+    for (const track of this.media?.getAudioTracks() ?? []) track.enabled = value
+  }
   get audioTrack() { return this.processed?.stream.getAudioTracks()[0] }
   private clear() { this.chunks = []; this.pre = []; this.activeMs = 0; this.silentMs = 0; this.duration = 0; this.speech = false }
   private frame(frame: Float32Array) {
@@ -82,7 +94,9 @@ export class InterviewCapture {
     }
   }
   dispose() {
+    if (this.disposed) return
     this.disposed = true; this.enabled = false; this.clear()
+    if (this.capture) this.capture.port.onmessage = null
     this.media?.getTracks().forEach(t => t.stop()); this.capture?.disconnect()
     this.processed?.stream.getTracks().forEach(t => t.stop()); this.processed?.disconnect()
     this.rnnoise?.destroy(); this.rnnoise?.disconnect(); void this.context?.close().catch(() => {})

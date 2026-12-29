@@ -13,7 +13,7 @@ class Handler(SimpleHTTPRequestHandler):
 server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 origin = f'http://127.0.0.1:{server.server_port}'
-output = ROOT/'tmp/interview-ui'
+output = Path(os.getenv('INTERVIEW_RESULTS', ROOT/'tmp/interview-ui'))
 output.mkdir(parents=True, exist_ok=True)
 
 def mock(route):
@@ -28,6 +28,14 @@ def mock(route):
         data = {'success':True,'data':{'ready':True,'nodes':nodes}}
     elif path == '/api/interview/bootstrap': data = {'target_role':'前端开发工程师','resume_title':'我的前端简历','profile_available':True,'skills':['React']}
     elif path == '/api/interview/voice/status': data = {'configured':False}
+    elif path == '/api/interview/audio/status': data = {'configured':True,'speaker_configured':True}
+    elif path == '/api/interview/audio/session' and route.request.method == 'POST':
+        data = {'session_id':'offline', 'challenge_id':'challenge', 'phrase':'我正在参加星图面试。星光，阳光，河流，森林，苹果。','enrolled':False}
+    elif path == '/api/interview/audio/verify':
+        assert route.request.post_data_buffer.startswith(b'RIFF')
+        from urllib.parse import unquote
+        transcript = unquote(route.request.headers['x-interview-transcript'])
+        data = {'accepted':True,'text':transcript,'reason':''}
     elif path == '/api/interview/prepare': data = {'context_id':'offline-context','target_questions':7,'resume_title':'我的前端简历','job_evidence_count':3,'question_bank_count':5}
     elif path == '/api/interview/conversation':
         body = route.request.post_data_json
@@ -46,56 +54,73 @@ try:
     with sync_playwright() as p:
         exe = os.getenv('CHROMIUM_PATH', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe')
         browser = p.chromium.launch(executable_path=exe, headless=True, args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'])
-        page = browser.new_page(viewport={'width':1440,'height':1000}, permissions=['camera','microphone'])
-        errors = []; page.on('pageerror', lambda err: errors.append(str(err)))
-        page.route(origin+'/api/**', mock)
-        page.add_init_script("""localStorage.setItem('xingtu_token','offline-test');localStorage.setItem('xingtu_role','jobseeker');
-        Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{name:'Microsoft Huihui',lang:'zh-CN',voiceURI:'huihui'}],addEventListener(){},removeEventListener(){},cancel(){},speak(u){setTimeout(()=>u.onstart?.(),0);setTimeout(()=>u.onend?.(),50)}}});
-        window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
-        window.SpeechRecognition=class{start(){window.__lastRecognition=this;window.__recognitionStarts=(window.__recognitionStarts||0)+1}stop(){this.onend?.()}abort(){}};
-        """)
+        page = browser.new_page(viewport={'width':1440,'height':1000})
+        errors = []
+        page.on('pageerror', lambda err: errors.append(str(err)))
+        page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
+        page.route(origin + '/api/**', mock)
+        page.add_init_script("localStorage.setItem('xingtu_token','offline-test');localStorage.setItem('xingtu_role','jobseeker')")
+        page.add_init_script(path=Path(__file__).with_name('interview_devices.js'))
+
+        def button(name):
+            return page.get_by_role('button', name=name, exact=True)
+
+        def say(text, seconds):
+            page.wait_for_function('!!interviewQA.asr', timeout=15000)
+            assert page.evaluate('interviewQA.processed')
+            page.evaluate("([s,n]) => interviewQA.say(s,n)", [text,seconds])
+
         page.goto(origin+'/#/interview')
-        expect(page.get_by_role('button',name='开始面试 · 自动准备资料')).to_be_visible()
+        consent = button('同意本次声音核验并检查设备')
+        expect(consent).to_be_visible()
         expect(page.get_by_text('我的前端简历',exact=True)).to_be_visible()
-        expect(page.get_by_text('资料暂时无法读取，开始时将重新准备。', exact=True)).to_have_count(0)
+        assert page.evaluate('interviewQA.cameraCalls + interviewQA.micCalls') == 0
+        button('从岗位图谱选择').click()
         page.get_by_role('button', name='软件研发').click()
         page.get_by_role('button', name='Web前端开发').click()
         expect(page.get_by_role('textbox', name='目标岗位')).to_have_value('Web前端开发')
         assert page.get_by_placeholder('粘贴与目标岗位相关的项目经历或岗位要求，无需填写姓名、电话等个人信息。').count()==0
         page.screenshot(path=str(output/'setup.png'))
-        page.get_by_role('button',name='开始面试 · 自动准备资料').click()
+        consent.click()
+        phrase = '我正在参加星图面试。星光，阳光，河流，森林，苹果。'
+        say(phrase, 5.8)
+        expect(button('开始面试 · 自动准备资料')).to_be_enabled(timeout=16000)
+        button('开始面试 · 自动准备资料').click()
+        preview = page.locator('video[aria-label="我的画面"]')
         expect(page.get_by_text('你的回答提到了实践。第1道问题，请介绍你如何定位问题。',exact=True)).to_be_visible()
-        page.wait_for_function('window.__recognitionStarts > 0')
-        assert page.locator('video').nth(1).evaluate('(v)=>!!v.srcObject')
-        initial_height = page.locator('video').nth(1).bounding_box()['height']
-        assert initial_height >= 300, 'camera preview should be prominent on desktop'
-        page.get_by_role('button',name='缩小我的画面').click()
-        assert page.locator('video').nth(1).bounding_box()['height'] < initial_height
-        page.get_by_role('button',name='放大我的画面').click()
+        assert preview.evaluate('(v)=>!!v.srcObject')
+        initial_height = preview.bounding_box()['height']
+        assert initial_height >= 300
+        button('缩小我的画面').click()
+        assert preview.bounding_box()['height'] < initial_height
+        button('放大我的画面').click()
+        button('暂停麦克风').click()
+        page.wait_for_function('!interviewQA.asr && interviewQA.tracks.filter(t => t.kind === "audio").every(t => !t.enabled)')
+        button('恢复麦克风').click()
         page.screenshot(path=str(output/'room.png'))
-        page.evaluate('''() => {
-          const result = [{ transcript: '我会先检查日志和指标，再验证改进。' }]; result.isFinal = true;
-          window.__lastRecognition.onresult({ resultIndex: 0, results: [result] });
-        }''')
-        expect(page.get_by_text('你的回答提到了实践。第2道问题，请介绍你如何定位问题。',exact=True)).to_be_visible(timeout=15000)
         assert page.get_by_role('textbox',name='文字回答').count() == 0
-        assert page.get_by_role('region', name='面试官字幕').count() == 1
-        for i in range(2,8):
-            page.wait_for_function('window.__lastRecognition != null')
-            page.evaluate("""(i) => {
-              const result = [{transcript:'我通过日志和压测验证改进，这是第'+i+'次实践。'}]; result.isFinal=true;
-              window.__lastRecognition.onresult({resultIndex:0,results:[result]});
-            }""", i)
+        for i in range(1,8):
+            expect(page.get_by_role('region',name='面试官字幕')).to_be_visible()
+            say(f'我通过日志和压测验证改进，这是第{i}次实践。',2.8)
             if i<7:
                 expect(page.get_by_text(f'你的回答提到了实践。第{i+1}道问题，请介绍你如何定位问题。',exact=True)).to_be_visible(timeout=15000)
-            else: expect(page.get_by_text('面试完成，看看你的练习反馈',exact=True)).to_be_visible(timeout=15000)
-        assert page.locator('video').nth(1).evaluate('(v)=>!v.srcObject || v.srcObject.getTracks().every(t=>t.readyState==="ended")')
+        expect(page.get_by_text('面试完成，看看你的练习反馈',exact=True)).to_be_visible(timeout=15000)
+        expect(page.get_by_role('article')).to_have_count(7)
+        assert page.evaluate('interviewQA.tracks.every(t=>t.readyState==="ended")')
         page.screenshot(path=str(output/'report.png'))
-        assert not errors, errors
-        page.get_by_role('button',name='再练一次',exact=True).click()
+        button('再练一次').click()
+        button('留在这里').click()
+        expect(page.get_by_role('article')).to_have_count(7)
+        button('再练一次').click()
+        button('离开并清除').click()
         page.set_viewport_size({'width':390,'height':844})
-        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'mobile horizontal overflow'
+        expect(consent).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.evaluate('interviewQA.deny=true')
+        consent.click()
+        expect(page.get_by_role('alert')).to_contain_text('权限')
+        assert not errors, errors
         browser.close()
-    print('PASS: interview setup, automatic camera/listening, scroll conversation, seven-question report and mobile layout')
+    print('PASS: explicit consent, role selection, real local RNNoise and presence detection, seven answers, report, device cleanup and mobile denial')
 finally:
     server.shutdown()

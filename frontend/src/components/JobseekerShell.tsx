@@ -96,13 +96,19 @@ export default function JobseekerShell({ onLogout }: Props) {
     const attempt = ++navigation.current
     if (p !== readHash() && beforeLeave.current && !(await beforeLeave.current())) return
     if (attempt !== navigation.current) return
-    if (next) updateParams(next)
+    if (p === 'interview') {
+      updateParams({ interviewRole:next?.interviewRole, interviewContext:next?.interviewContext })
+    } else if (next) updateParams(next)
     setPageState(p)
     setMobileMenu(false)
     if (readHash() !== p) window.location.hash = `#/${p}`
   }, [updateParams])
 
   useEffect(() => {
+    if (page !== 'interview') {
+      setParams(prev => prev.interviewRole || prev.interviewContext
+        ? { ...prev, interviewRole:undefined, interviewContext:undefined } : prev)
+    }
     if (page === 'ai-chat') setChatVisited(true)
   }, [page])
 

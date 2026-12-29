@@ -33,7 +33,17 @@ WORKDIR /app
 COPY requirements.txt runtime-constraints.txt ./
 # pip 走国内镜像，避免下载慢/挂死
 RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ -r requirements.txt -c runtime-constraints.txt
+# Opt in at image build time. Confirm the actual CPU model opens before shipping.
+ARG INSTALL_INTERVIEW_AUDIO=0
+COPY requirements-interview.txt ./
+RUN if [ "$INSTALL_INTERVIEW_AUDIO" = "1" ]; then \
+      pip install --no-cache-dir --only-binary=:all: -r requirements-interview.txt -c runtime-constraints.txt; \
+    fi
 COPY . .
+RUN if [ "$INSTALL_INTERVIEW_AUDIO" = "1" ]; then \
+      python scripts/setup_interview_models.py --audio-only \
+      && python -c "from services.interview_audio import models; assert models(speaker_only=True)[1].dim > 0"; \
+    fi
 # Optional official agent SDK gets its own environment: its Starlette/MCP
 # dependencies must never upgrade the application's pinned FastAPI runtime.
 ARG INSTALL_CAREER_SDK=0

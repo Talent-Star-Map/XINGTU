@@ -11,7 +11,7 @@ export class InterviewRecognition {
   static available() { return !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition) }
   setTrack(track: MediaStreamTrack | undefined) { this.track = track }
   setEnabled(enabled: boolean) {
-    if (this.enabled === enabled) return
+    if (this.enabled === enabled && (enabled || (!this.recognizer && !this.final))) return
     this.enabled = enabled
     if (enabled) this.start()
     else { this.generation++; clearTimeout(this.restart); this.recognizer?.abort(); this.recognizer = null; this.final = ''; this.ended?.() }
@@ -24,19 +24,20 @@ export class InterviewRecognition {
     this.recognizer = rec
     rec.lang = 'zh-CN'; rec.continuous = true; rec.interimResults = true
     rec.onresult = (event: any) => {
-      if (generation !== this.generation) return
+      if (generation !== this.generation || this.recognizer !== rec) return
       // Only final results are submitted. Interim fragments cannot interrupt the avatar.
       for (let i = event.resultIndex; i < event.results.length; i++) {
         if (event.results[i].isFinal) this.final = (this.final + event.results[i][0].transcript).slice(0, 512)
       }
     }
     rec.onerror = (event: any) => {
-      if (generation !== this.generation || event.error === 'aborted' || event.error === 'no-speech') return
+      if (generation !== this.generation || this.recognizer !== rec || event.error === 'aborted' || event.error === 'no-speech') return
       this.enabled = false
       this.failed(event.error === 'not-allowed' ? '浏览器语音识别未获麦克风权限，请允许后重新检查设备。' : '浏览器语音识别中断，请检查网络后重新检查设备。')
     }
     rec.onend = () => {
-      if (this.recognizer === rec) this.recognizer = null
+      if (generation !== this.generation || this.recognizer !== rec) return
+      this.recognizer = null
       this.ended?.()
       if (this.enabled && generation === this.generation) this.restart = setTimeout(() => this.start(), 200)
     }
@@ -49,12 +50,13 @@ export class InterviewRecognition {
   }
   async takeFinal(): Promise<string> {
     this.enabled = false; clearTimeout(this.restart)
-    const rec = this.recognizer
+    const rec = this.recognizer, generation = this.generation
     if (rec) await new Promise<void>(resolve => {
       const timer = setTimeout(resolve, 900)
       this.ended = () => { clearTimeout(timer); resolve() }
       try { rec.stop() } catch { clearTimeout(timer); resolve() }
     })
+    if (generation !== this.generation) return ''
     this.ended = null
     const text = this.final.trim()
     this.generation++; rec?.abort(); this.recognizer = null; this.final = ''

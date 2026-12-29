@@ -10,12 +10,28 @@ export class InterviewVoice {
   private started = 0
   constructor(private status: (playing: boolean) => void, private failed: (message: string) => void,
               private latency: (milliseconds: number) => void) {}
-  unlock() {
-    if (!this.context) this.context = new AudioContext()
-    void this.context.resume().catch(() => this.failed('浏览器暂停了音频，请点击重播语音。'))
+  private active = false
+  begin() {
+    this.stop()
+    const id = this.generation
+    const blocked = () => {
+      if (this.generation !== id) return
+      this.stop()
+      this.failed('浏览器无法播放音频，可直接阅读题目。')
+    }
+    try {
+      if (!this.context) this.context = new AudioContext()
+      void this.context.resume().catch(blocked)
+      this.active = true
+      this.started = performance.now()
+      return true
+    } catch {
+      blocked()
+      return false
+    }
   }
-  begin() { this.stop(); this.unlock(); this.started = performance.now() }
   enqueue(text: string) {
+    if (!this.active) return
     const generation = this.generation
     const signal = this.aborter.signal
     const work = this.synthesis.then(async () => {
@@ -56,7 +72,7 @@ export class InterviewVoice {
         if (this.started) { this.latency(Math.round(performance.now() - this.started)); this.started = 0 }
         this.status(true); source.start()
       })
-    }).catch(() => { if (generation === this.generation) this.failed('音频播放失败，请重试。') })
+    }).catch(() => { if (generation === this.generation) { this.stop(); this.failed('音频播放失败，请重试。') } })
   }
   async finish() {
     const generation = this.generation
@@ -65,8 +81,10 @@ export class InterviewVoice {
     return false
   }
   stop() {
+    this.active = false
     this.generation++; this.aborter.abort(); this.aborter = new AbortController()
-    this.source?.stop(); this.source = null; this.resolvePlaying?.(); this.resolvePlaying = null
+    try { this.source?.stop() } catch { /* Closed before playback began. */ }
+    this.source = null; this.resolvePlaying?.(); this.resolvePlaying = null
     this.synthesis = Promise.resolve(); this.playback = Promise.resolve(); this.status(false)
   }
   dispose() { this.stop(); void this.context?.close(); this.context = null }

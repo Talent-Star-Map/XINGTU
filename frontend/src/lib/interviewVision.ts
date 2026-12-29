@@ -1,4 +1,5 @@
-import { FaceDetector, FilesetResolver, ObjectDetector } from '@mediapipe/tasks-vision'
+import DetectorWorker from './interviewVision.worker?worker'
+import type { openDetectors } from './interviewDetectors'
 
 export type VisionState = { ready: boolean; allowed: boolean; message: string; faces: number; phone: boolean }
 export class PresenceGate {
@@ -18,38 +19,107 @@ export class PresenceGate {
   }
   reset() { this.valid = 0; this.badFace = 0; this.badPhone = 0; this.allowed = false }
 }
+type Observation = {faces:number; phone:boolean}
+type Result = Observation & {failed?:boolean; ready?:boolean}
+
 export class InterviewVision {
-  private face: FaceDetector | null = null
-  private objects: ObjectDetector | null = null
-  private timer: number | undefined
+  private worker: Worker | null = null
+  private fallback: Awaited<ReturnType<typeof openDetectors>> | null = null
+  private timer?: number
   private disposed = false
   private lastTime = -1
   private gate = new PresenceGate()
+  private pending?: (error?:Error) => void
+  private busySince = 0
+  private epoch = 0
+
   constructor(private update: (state: VisionState) => void) {}
-  async start(video: HTMLVideoElement) {
-    const base = `${import.meta.env.BASE_URL}models/interview/`
-    const files = await FilesetResolver.forVisionTasks(`${base}wasm`)
-    this.face = await FaceDetector.createFromOptions(files, { baseOptions: { modelAssetPath: `${base}face.tflite`, delegate: 'CPU' }, runningMode: 'VIDEO', minDetectionConfidence: 0.65 })
-    this.objects = await ObjectDetector.createFromOptions(files, { baseOptions: { modelAssetPath: `${base}objects.tflite`, delegate: 'CPU' }, runningMode: 'VIDEO', scoreThreshold: 0.65, categoryAllowlist: ['cell phone'] })
-    if (this.disposed) { this.dispose(); return }
-    this.update({ ready: true, allowed: false, message: '请正对摄像头，保持画面中只有本人。', faces: 0, phone: false })
-    this.timer = window.setInterval(() => {
-      if (this.disposed) return
-      if (video.readyState < 2 || video.paused || video.currentTime === this.lastTime) {
-        this.gate.reset()
-        this.update({ ready: true, allowed: false, message: '摄像头画面已暂停，请恢复摄像头。', faces: 0, phone: false }); return
+
+  // Exactly one outstanding command. Never queue old frames behind a slow detector.
+  private async ask(data:object, transfer:Transferable[], timeout:number) {
+    const worker = this.worker!
+    return new Promise<Result>((resolve,reject) => {
+      const timer = window.setTimeout(() => finish(new Error('视觉模型未响应，请重新检查设备。')),timeout)
+      const finish = (error?:Error, result?: Result) => {
+        clearTimeout(timer)
+        this.pending = undefined
+        worker.onmessage = null; worker.onerror = null
+        if (error || !result) reject(error)
+        else resolve(result)
       }
-      this.lastTime = video.currentTime
-      try {
-        const now = performance.now()
-        const faces = this.face!.detectForVideo(video, now).detections
-        const phone = this.objects!.detectForVideo(video, now).detections.length > 0
-        this.update(this.gate.next(faces.length, phone))
-      } catch {
-        this.gate.reset()
-        this.update({ ready: false, allowed: false, message: '画面检测中断，请重新检查设备。', faces: 0, phone: false })
-      }
-    }, 500)
+      this.pending = finish
+      worker.onmessage = ({data}:MessageEvent<Result>) => data.failed ? finish(new Error()) : finish(undefined,data)
+      worker.onerror = e => {e.preventDefault(); finish(new Error())}
+      try {worker.postMessage(data,transfer)} catch {finish(new Error())}
+    })
   }
-  dispose() { this.disposed = true; clearInterval(this.timer); this.face?.close(); this.objects?.close(); this.face = null; this.objects = null }
+
+  async start(video: HTMLVideoElement) {
+    const base = new URL(`${import.meta.env.BASE_URL}models/interview/`, window.location.href).href
+    if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function') {
+      try {
+        this.worker = new DetectorWorker()
+        await this.ask({base}, [], 30000)
+      } catch {
+        this.worker?.terminate(); this.worker = null
+      }
+    }
+    if (this.disposed) return
+    if (!this.worker) {
+      const {openDetectors} = await import('./interviewDetectors')
+      if (this.disposed) return
+      const detectors = await openDetectors(base)
+      if (this.disposed) {detectors.close(); return}
+      this.fallback = detectors
+    }
+    this.update({ready:true,allowed:false,message:'请正对摄像头，保持画面中只有本人。',faces:0,phone:false})
+    this.timer = window.setInterval(() => { void this.step(video) },500)
+  }
+
+  pause() {
+    this.epoch++
+    this.gate.reset()
+  }
+
+  private async step(video:HTMLVideoElement) {
+    if (this.disposed) return
+    const now = performance.now()
+    if (document.hidden || video.readyState < 2 || video.paused || video.currentTime === this.lastTime ||
+        (this.busySince && now - this.busySince > 1200)) {
+      this.pause()
+      this.update({ready:true,allowed:false,message:'摄像头画面已暂停，请恢复摄像头。',faces:0,phone:false})
+      return
+    }
+    if (this.busySince) return
+    this.lastTime = video.currentTime
+    this.busySince = now
+    const epoch = this.epoch
+    try {
+      let observation: Observation
+      if (this.worker) {
+        const frame = await createImageBitmap(video)
+        if (this.disposed || this.epoch !== epoch) {frame.close(); return}
+        try {observation = await this.ask({frame,now}, [frame], 4500)}
+        finally {frame.close()}
+      } else {
+        observation = this.fallback!.detect(video,now)
+      }
+      if (!this.disposed && !document.hidden && this.epoch === epoch && !video.paused) {
+        this.update(this.gate.next(observation.faces,observation.phone))
+      }
+    } catch {
+      if (!this.disposed && epoch === this.epoch) {
+        this.gate.reset()
+        this.update({ready:false,allowed:false,message:'画面检测中断，请重新检查设备。',faces:0,phone:false})
+      }
+    } finally {this.busySince = 0}
+  }
+
+  dispose() {
+    this.disposed = true
+    clearInterval(this.timer)
+    this.pending?.(new Error())
+    this.worker?.terminate(); this.worker = null
+    this.fallback?.close(); this.fallback = null
+  }
 }

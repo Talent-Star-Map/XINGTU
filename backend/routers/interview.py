@@ -175,6 +175,17 @@ def prepare_interview(req: PrepareRequest, me: dict = Depends(require_jobseeker)
     except Exception:
         raise HTTPException(503, '面试资料准备失败，请检查个人资料和岗位数据服务后重试') from None
 
+class ContextRelease(BaseModel):
+    context_id: str = Field(min_length=1, max_length=100)
+
+
+@router.delete('/context')
+def release_context(req: ContextRelease, me: dict = Depends(require_jobseeker)):
+    from services.interview_context import close_context
+    close_context(req.context_id, me['user_id'])
+    return {'closed': True}
+
+
 @router.post('/conversation')
 def conversation(req: InterviewRequest, me: dict = Depends(require_jobseeker)):
     if len(req.history) >= 30:
@@ -205,7 +216,11 @@ def conversation(req: InterviewRequest, me: dict = Depends(require_jobseeker)):
                     'focus': context['plan'][index-1]['focus']}
         current = context['plan'][index-1]
         # Keep resumes and evidence on the server; derive ownership solely from token.
-        selected_context = {**context, 'postings': context['postings'][:5]}
+        selected_context = {
+            'candidate': context['candidate'], 'skills': context['skills'], 'role': context['role'],
+            'postings': [{k: post[k] for k in ('title','skills','text')} for post in context['postings'][:5]],
+            'plan': [{'title': item['title'], 'focus': item['focus']} for item in context['plan']],
+        }
         messages.insert(0, {'role': 'user', 'content': json.dumps({
             'interview_context': selected_context, 'current_question': current, 'main_index': index,
             'clarification': clarification, 'interview_complete': complete_interview}, ensure_ascii=False)})

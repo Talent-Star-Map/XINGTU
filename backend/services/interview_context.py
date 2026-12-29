@@ -44,7 +44,7 @@ def sanitized_profile(profile):
             'projects': compact(profile.get('projects', []), ('name', 'description', 'technologies', 'highlights'), 4),
             'work': compact(profile.get('work', []), ('company', 'position', 'description', 'highlights'), 3),
             'education': compact(profile.get('education', []), ('institution', 'degree', 'field'), 2),
-            'resume': profile.get('source_resume', {})}
+            'resume': {'ai_generated': bool((profile.get('source_resume') or {}).get('ai_generated'))}}
 
 def read_profile(user_id):
     with get_session() as session:
@@ -60,9 +60,26 @@ def skill_evidence(role):
         if not patterns: return []
         patterns = [p.replace('%', '').replace('_', '').replace('\\', '') for p in patterns]
         query = query.filter(or_(*[CrawledJob.title.ilike('%' + p + '%') for p in patterns]))
-        rows = query.order_by(CrawledJob.crawl_time.desc()).limit(30).all()
+        rows = (query.with_entities(CrawledJob.id, CrawledJob.title, CrawledJob.skill_tags,
+                                    CrawledJob.source_url, CrawledJob.job_description)
+                .order_by(CrawledJob.crawl_time.desc(), CrawledJob.id.desc()).limit(10).all())
         return [{'id': row.id, 'title': row.title, 'skills': row.skill_tags or [],
-                 'source_url': row.source_url, 'text': (row.job_description or '')[:1500]} for row in rows[:10]]
+                 'source_url': row.source_url, 'text': (row.job_description or '')[:1500]} for row in rows]
+
+def expire_contexts():
+    with LOCK:
+        now = time.monotonic()
+        for key in list(ROOMS):
+            if ROOMS[key]['expires'] <= now:
+                del ROOMS[key]
+
+
+def close_context(identifier, user_id):
+    with LOCK:
+        room = ROOMS.get(identifier)
+        if room and room['owner'] == user_id:
+            del ROOMS[identifier]
+
 
 def prepare(user_id, role, target=7):
     profile = read_profile(user_id)
@@ -86,10 +103,9 @@ def prepare(user_id, role, target=7):
     plan.append({'title': '结合目标岗位，你最希望提升的能力是什么，你准备如何验证进步？', 'focus': '复盘与成长', 'source': '星图面试流程'})
     context = {'candidate': sanitized_profile(profile), 'postings': evidence, 'skills': skills, 'plan': plan[:target], 'role': role}
     identifier = secrets.token_urlsafe(24)
+    expire_contexts()
     with LOCK:
         now = time.monotonic()
-        for key in list(ROOMS):
-            if ROOMS[key]['expires'] < now: del ROOMS[key]
         if len(ROOMS) >= 256:
             raise HTTPException(503, '面试准备人数较多，请稍后重试')
         ROOMS[identifier] = {'owner': user_id, 'expires': now+TTL, 'context': context}

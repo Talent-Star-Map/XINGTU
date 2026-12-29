@@ -149,4 +149,12 @@ with patch.object(ic, 'read_profile', return_value=profile), patch.object(ic, 's
     titles = [row['title'] for row in ic.get_context(ready['context_id'], 1)['plan']]
     assert len(set(titles)) == 8
 assert ic.is_clarification('我想了解一下这个概念')
+assert '本人简历' not in str(ic.get_context(cid, 1)['candidate'])
+ic.close_context(cid, 2)
+assert ic.get_context(cid, 1)['role'] == '前端开发'
+ic.close_context(cid, 1)
+assert cid not in ic.ROOMS
+ic.ROOMS[ready['context_id']]['expires'] = 0
+ic.expire_contexts()
+assert ready['context_id'] not in ic.ROOMS
 print('PASS: automatic profile context, owner isolation, 6-8 question plan, clarification and completion')

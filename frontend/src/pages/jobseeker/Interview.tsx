@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Video, Mic, MicOff, Volume2, VolumeX, ArrowRight, RotateCcw, Download, Loader2, CheckCircle2, Camera, CameraOff, Send, Settings2, Sparkles, MessageCircle, Check, ChevronRight, Maximize2, Minimize2 } from 'lucide-react'
+import { Video, Mic, MicOff, Volume2, VolumeX, Download, Loader2, CheckCircle2, Camera, CameraOff, Settings2, Check, Maximize2, Minimize2 } from 'lucide-react'
+import ActionDialog from '../../components/ActionDialog'
+import LeavePrompt from '../../components/LeavePrompt'
+import './interview.css'
 import GraphRolePicker from '../../components/interview/GraphRolePicker'
 import { InterviewVoice } from '../../lib/interviewVoice'
 import { useInterviewMedia } from '../../components/interview/useInterviewMedia'
@@ -18,15 +21,35 @@ async function request(path: string, body: unknown, signal: AbortSignal) {
   return result
 }
 
+interface Prepared {
+  context_id:string; target_questions:number; resume_title:string; job_evidence_count:number; question_bank_count:number
+}
+interface Profile { profile_available:boolean; resume_title?:string; target_role?:string }
+
+function closeContext(id:string) {
+  if (id) void fetch('/api/interview/context', {
+    method:'DELETE', keepalive:true, headers:{'Content-Type':'application/json'}, body:JSON.stringify({context_id:id}),
+  }).catch(() => {})
+}
+function explain(e:unknown, fallback:string) {
+  return e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) && e.message.length <= 160 ? e.message : fallback
+}
+
 export default function Interview() {
-  const { params, setPage } = JSNav.use()
+  const { params, setPage, beforeLeave } = JSNav.use()
   const [stage, setStage] = useState<'setup' | 'session' | 'report'>('setup')
-  const [role, setRole] = useState(params.interviewRole || '')
-  const [background] = useState(params.interviewContext || '')
-  const [difficulty] = useState('基础')
-  const [contextId, setContextId] = useState('')
-  const [prepared, setPrepared] = useState<any>(null)
-  const [profileInfo, setProfileInfo] = useState<any>(null)
+  const [role, setRole] = useState((params.interviewRole || '').slice(0,120))
+  const roleEdited = useRef(false)
+  const selectRole = (value:string) => { roleEdited.current = true; setRole(value.slice(0,120)) }
+  const background = role.trim() === params.interviewRole?.trim() ? params.interviewContext || '' : ''
+  const difficulty = '基础'
+  const contextId = useRef('')
+  const [prepared, setPrepared] = useState<Prepared | null>(null)
+  const [profileInfo, setProfileInfo] = useState<Profile | null>(null)
+  const [retryTurn, setRetryTurn] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const [finishOpen, setFinishOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [profileError, setProfileError] = useState('')
   const [profileLoading, setProfileLoading] = useState(true)
   const [profileRevision, setProfileRevision] = useState(0)
@@ -35,37 +58,34 @@ export default function Interview() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [autoMic, setAutoMic] = useState(true)
   const [audioPending, setAudioPending] = useState(false)
-  const [notice, setNotice] = useState('')
-  const bottom = useRef<HTMLDivElement>(null)
-  const scrollArea = useRef<HTMLDivElement>(null)
-  const shouldFollow = useRef(true)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const panel = useRef<HTMLElement>(null)
   const answerRef = useRef('')
   const silenceTimer = useRef<number | undefined>(undefined)
-  const actions = useRef<{ advance: () => void; listen: () => void }>({ advance: () => {}, listen: () => {} })
+  const nextTurn = useRef<() => void>(() => {})
   const autoAllowed = useRef(true)
   const speechGeneration = useRef(0)
   const live = useRef({ busy: false, playing: false, question: '', stage: 'setup' })
-  const interrupted = useRef(false)
   const [question, setQuestion] = useState('')
   const [focus, setFocus] = useState('')
   const [history, setHistory] = useState<Turn[]>([])
   const [answer, setAnswer] = useState('')
   const [report, setReport] = useState<Report | null>(null)
+  const [exported, setExported] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [mediaError, setMediaError] = useState(false)
   const [speaking, setSpeaking] = useState(false)
-  const [intro, setIntro] = useState(false)
-  const [voiceEngine, setVoiceEngine] = useState('edge-tts')
+  const [engineChoice, setEngineChoice] = useState('auto')
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([])
   const [selectedVoiceURI, setSelectedVoiceURI] = useState('')
   const [voiceConfigured, setVoiceConfigured] = useState<boolean | null>(null)
   const [firstAudio, setFirstAudio] = useState<number | null>(null)
   const [firstToken, setFirstToken] = useState<number | null>(null)
   const voice = useRef<InterviewVoice | null>(null)
-  const [listening, setListening] = useState(false)
-  const [interim, setInterim] = useState('')
+  const voiceEngine = engineChoice !== 'auto' ? engineChoice
+    : voiceConfigured ? 'edge-tts' : selectedVoiceURI ? 'browser' : 'text'
   const [largePreview, setLargePreview] = useState(true)
   const [elapsed, setElapsed] = useState(0)
   const avatar = useRef<HTMLVideoElement>(null)
@@ -73,7 +93,7 @@ export default function Interview() {
   const controller = useRef<AbortController | null>(null)
   const alive = useRef(true)
   const locked = useRef(false)
-  const speechAvailable = typeof window !== 'undefined' && 'speechSynthesis' in window
+  const speechAvailable = typeof window !== 'undefined' && !!window.speechSynthesis && !!window.SpeechSynthesisUtterance
 
   useEffect(() => {
     if (!speechAvailable) return
@@ -81,7 +101,7 @@ export default function Interview() {
       const voices = window.speechSynthesis.getVoices().filter(v => /^(zh|cmn)/i.test(v.lang))
       setSystemVoices(voices)
       const preferred = voices.find(v => /xiaoxiao|xiaoyi|huihui|yaoyao|ting.?ting|meijia|sinji|晓晓|晓伊|慧慧|瑶瑶|婷婷|美嘉/i.test(v.name))
-      setSelectedVoiceURI(current => current || preferred?.voiceURI || '')
+      setSelectedVoiceURI(current => voices.some(v => v.voiceURI === current) ? current : preferred?.voiceURI || voices[0]?.voiceURI || '')
     }
     refresh()
     window.speechSynthesis.addEventListener('voiceschanged', refresh)
@@ -93,14 +113,11 @@ export default function Interview() {
     if (speechAvailable) window.speechSynthesis.cancel()
     voice.current?.stop()
     if (avatar.current) { avatar.current.muted = true; avatar.current.pause() }
-    setSpeaking(false); setIntro(false); setAudioPending(false)
+    setSpeaking(false); setAudioPending(false)
   }
-  const stopListening = () => {
-    clearTimeout(silenceTimer.current)
-    setListening(false)
-  }
+  const stopListening = () => clearTimeout(silenceTimer.current)
   const guardPaused = useRef(false)
-  const media = useInterviewMedia(preview, stage === 'session', autoMic,
+  const media = useInterviewMedia(preview, stage === 'session' && !!question && !busy, autoMic && !retryTurn && !finishOpen && !settingsOpen && !leaving,
     text => {
       if (live.current.stage !== 'session' || !autoAllowed.current) return
       const heard = text.trim()
@@ -110,33 +127,29 @@ export default function Interview() {
       // Only verified, substantial transcriptions can interrupt; no interim noise triggers.
       if (live.current.playing || live.current.busy) {
         if (canonical(heard).length < 4) return
-        interrupted.current = true; stopVoice(); controller.current?.abort()
+        stopVoice()
       }
       answerRef.current = (answerRef.current + heard).slice(0, 6000)
-      setAnswer(answerRef.current); setInterim('')
-      clearTimeout(silenceTimer.current)
-      silenceTimer.current = window.setTimeout(() => {
-        if (autoAllowed.current && !live.current.busy) actions.current.advance()
-      }, 650)
+      setAnswer(answerRef.current)
     },
     () => clearTimeout(silenceTimer.current),
     () => {
-      guardPaused.current = true; interrupted.current = true; clearTimeout(silenceTimer.current); stopVoice(); controller.current?.abort()
+      guardPaused.current = live.current.stage === 'session'
+      stopListening(); stopVoice()
     })
   const camera = media.camera
-  useEffect(() => { setListening(media.listening) }, [media.listening])
+  useEffect(() => { if (leaving) { stopListening(); stopVoice() } }, [leaving])
   useEffect(() => {
-    if (!media.allowed || !guardPaused.current || busy || stage !== 'session' || !autoMic) return
-    guardPaused.current = false
+    if (!media.allowed || !guardPaused.current || busy || stage !== 'session' || !autoMic || retryTurn || finishOpen) return
     const timer = window.setTimeout(() => {
-      if (answerRef.current.trim()) actions.current.advance()
-      else if (question) speak(question)
+      guardPaused.current = false
+      if (!answerRef.current.trim() && question) speak(question)
     }, 300)
     return () => clearTimeout(timer)
-  }, [media.allowed, busy, stage, autoMic, question])
+  }, [media.allowed, busy, stage, autoMic, question, retryTurn, finishOpen])
   useEffect(() => {
     alive.current = true
-    voice.current = new InterviewVoice(v => { if (alive.current) setSpeaking(v) }, message => { if (alive.current) { setError(message); setAudioPending(false) } }, ms => { if (alive.current) setFirstAudio(ms) })
+    voice.current = new InterviewVoice(v => { if (alive.current) setSpeaking(v) }, () => { if (alive.current) { setError('朗读中断，可以看字幕继续，或在声音设置切换朗读方式。'); setAudioPending(false) } }, ms => { if (alive.current) setFirstAudio(ms) })
     const statusController = new AbortController()
 
     void fetch('/api/interview/voice/status', { signal: statusController.signal, headers: { Authorization: `Bearer ${localStorage.getItem('xingtu_token') || ''}` } }).then(r => { if (!r.ok) throw new Error(); return r.json() }).then(r => setVoiceConfigured(r.configured)).catch(() => {})
@@ -144,6 +157,7 @@ export default function Interview() {
       alive.current = false
       clearTimeout(silenceTimer.current)
       statusController.abort()
+      closeContext(contextId.current); contextId.current = ''
       voice.current?.dispose()
       controller.current?.abort()
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
@@ -154,51 +168,50 @@ export default function Interview() {
     setProfileLoading(true); setProfileError('')
     fetch('/api/interview/bootstrap', { signal: abort.signal, headers: { Authorization: `Bearer ${localStorage.getItem('xingtu_token') || ''}` } })
       .then(async response => { const info = await response.json(); if (!response.ok) throw new Error(typeof info.detail === 'string' ? info.detail : `资料读取失败（${response.status}）`); return info })
-      .then(info => { if (abort.signal.aborted) return; setProfileInfo(info); if (!params.interviewRole) setRole(current => current || info.target_role || '') })
-      .catch(reason => { if (!abort.signal.aborted) setProfileError(reason.message || '个人资料读取失败，请重试') })
+      .then(info => { if (abort.signal.aborted) return; setProfileInfo(info); if (!roleEdited.current && !params.interviewRole) setRole((info.target_role || '').slice(0,120)) })
+      .catch(reason => { if (!abort.signal.aborted) setProfileError(explain(reason,'个人资料读取失败，请重试')) })
       .finally(() => { if (!abort.signal.aborted) setProfileLoading(false) })
     return () => abort.abort()
   }, [profileRevision, params.interviewRole])
 
   useEffect(() => {
-    if (!avatar.current || intro) return
-    avatar.current.muted = true
-    avatar.current.loop = speaking
-    if (speaking) void avatar.current.play().catch(() => {})
-    else avatar.current.pause()
-  }, [speaking, intro])
+    const video = avatar.current
+    if (!video) return
+    const preference = matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => {
+      video.muted = true
+      if (speaking && !preference.matches && !document.hidden) {
+        void video.play().catch(() => { if (alive.current) setMediaError(true) })
+      } else video.pause()
+    }
+    sync()
+    preference.addEventListener('change', sync)
+    return () => preference.removeEventListener('change', sync)
+  }, [speaking,stage])
   useEffect(() => {
     if (stage !== 'session') return
     const timer = window.setInterval(() => setElapsed(v => v + 1), 1000)
     return () => clearInterval(timer)
   }, [stage])
   useEffect(() => {
-    const handler = (event: BeforeUnloadEvent) => { if (stage === 'session') event.preventDefault() }
-    window.addEventListener('beforeunload', handler)
-    return () => window.removeEventListener('beforeunload', handler)
+    panel.current?.scrollTo({top:0})
+    heading.current?.focus({preventScroll:true})
   }, [stage])
-
-  useEffect(() => { answerRef.current = answer }, [answer])
   useEffect(() => {
-    if (shouldFollow.current) bottom.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' })
-  }, [history, question, interim, busy])
-  useEffect(() => {
-    if (stage !== 'session' || !autoMic || error) return
-    const timer = window.setTimeout(() => actions.current.listen(), 150)
-    return () => clearTimeout(timer)
-  }, [stage, autoMic, error])
-  useEffect(() => {
-    if (stage !== 'session' || busy || !autoMic || !answerRef.current.trim()) return
-    clearTimeout(silenceTimer.current)
-    silenceTimer.current = window.setTimeout(() => { if (alive.current && autoAllowed.current && media.allowed && !media.processing) actions.current.advance() }, 900)
-    return () => clearTimeout(silenceTimer.current)
-  }, [stage, busy, autoMic, media.allowed, media.processing])
+    if (stage !== 'session' || busy || retryTurn || !autoMic || !media.allowed || media.processing || finishOpen || settingsOpen || leaving || !answerRef.current.trim()) return
+    stopListening()
+    silenceTimer.current = window.setTimeout(() => {
+      if (alive.current && autoAllowed.current && !document.hidden) nextTurn.current()
+    }, 900)
+    return stopListening
+  }, [stage, busy, retryTurn, autoMic, media.allowed, media.processing, finishOpen, settingsOpen, leaving, answer])
 
   function speak(text: string) {
-    if (stage === 'session' && !media.allowed) return
+    if (!text || document.hidden || (stage === 'session' && !media.allowed)) return
+    if (voiceEngine === 'text') return
     stopVoice()
     if (voiceEngine === 'edge-tts') {
-      voice.current?.begin()
+      if (!voice.current?.begin()) return
       setAudioPending(true)
       const chunks = text.match(/[^。！？!?；;\n]{1,100}[。！？!?；;\n]?/g) || [text]
       chunks.forEach(chunk => voice.current?.enqueue(chunk))
@@ -209,65 +222,51 @@ export default function Interview() {
     const currentSpeech = speechGeneration.current
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = 'zh-CN'; utterance.rate = 0.95
-    const selectedVoice = window.speechSynthesis.getVoices().find(v => v.voiceURI === selectedVoiceURI)
+    const selectedVoice = systemVoices.find(v => v.voiceURI === selectedVoiceURI)
     if (!selectedVoice) { setError('尚未找到可用中文女声，请在声音列表选择并试听，或使用已配置的 Edge 晓晓在线语音 女声。'); return }
     utterance.voice = selectedVoice
     setAudioPending(true)
     utterance.onstart = () => {
       if (!alive.current || currentSpeech !== speechGeneration.current) return
       setSpeaking(true)
-      if (avatar.current) { avatar.current.muted = true; avatar.current.loop = true; void avatar.current.play().catch(() => {}) }
     }
     utterance.onend = () => { if (alive.current && currentSpeech === speechGeneration.current) { setSpeaking(false); setAudioPending(false) } }
     utterance.onerror = () => { if (alive.current && currentSpeech === speechGeneration.current) { setSpeaking(false); setAudioPending(false); setError('语音播放未完成，可以点击朗读题目重试。') } }
-    window.speechSynthesis.speak(utterance)
+    try { window.speechSynthesis.speak(utterance) } catch {
+      setSpeaking(false); setAudioPending(false); setError('朗读不可用，可切换声音或直接阅读题目。')
+    }
   }
-  function playIntro() {
-    stopVoice()
-    if (!avatar.current || stage === 'session') return
-    avatar.current.currentTime = 0; avatar.current.loop = false; avatar.current.muted = false
-    setIntro(true); setSpeaking(true)
-    void avatar.current.play().catch(() => { setSpeaking(false); setIntro(false); setError('视频播放失败，请重试或直接开始面试。') })
-  }
-  function startListening() {
-    if (media.allowed && autoAllowed.current && live.current.stage === 'session') setListening(true)
-  }
-  async function toggleCamera() {
-    if (media.camera) { stopVoice(); controller.current?.abort(); media.stop() }
-    else await media.prepare()
+  function turnOff() {
+    guardPaused.current = stage === 'session'
+    stopListening(); stopVoice(); media.stop()
   }
   async function advance() {
-    if (locked.current) return
-    if (!media.allowed) { setNotice('请保持本人在画面中并完成声音核验后继续。'); return }
+    if (locked.current || !media.allowed || media.processing || finishOpen || settingsOpen || leaving || document.hidden) return
     const starting = stage === 'setup'
-    interrupted.current = false
     if (starting ? !role.trim() : !answerRef.current.trim()) return
-    if (!starting && history.length >= 29) { setError('已达本次交流上限，请结束并生成报告。'); return }
-    locked.current = true; setBusy(true); setError(''); stopVoice()
-    voice.current?.unlock()
-    const submittedAnswer = answerRef.current.trim()
-    const nextHistory = starting ? [] : [...history, { question, answer: submittedAnswer, main_index: mainIndex }]
-    answerRef.current = ''; setAnswer('')
+    if (!starting && history.length >= 29) { setError('已达本次交流上限，请结束并生成报告。'); setRetryTurn(true); return }
+    locked.current = true; setBusy(true); setError(''); setRetryTurn(false); stopVoice()
+    const submitted = answerRef.current.trim()
+    const nextHistory = starting ? [] : [...history, {question, answer:submitted, main_index:mainIndex}]
     const ctrl = new AbortController(); controller.current = ctrl
     const timer = window.setTimeout(() => ctrl.abort(), 90000)
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-    const previousQuestion = question
-    const previousMainIndex = mainIndex
-    let committed = false
-    const previousStage = stage
-    shouldFollow.current = true
-    setStage('session'); setQuestion(''); setFocus('自由交流'); setFirstAudio(null); setFirstToken(null)
-    if (voiceEngine === 'edge-tts') { voice.current?.begin(); setAudioPending(true) }
-    let activeContext = contextId
+    setStage('session'); setQuestion(''); setFocus(''); setFirstAudio(null); setFirstToken(null)
+    setAnswer(''); answerRef.current = ''
+    panel.current?.scrollTo({top:0})
+    const onlineVoice = voiceEngine === 'edge-tts' && voice.current?.begin()
+    const generation = speechGeneration.current
+    const audible = () => generation === speechGeneration.current && !document.hidden
     let full = '', completed = false, interviewDone = false
     try {
       if (starting) {
         const ready = await request('prepare', { role: role.trim(), target_questions: targetCount }, ctrl.signal)
-        setPrepared(ready); activeContext = ready.context_id; setContextId(activeContext)
+        if (!alive.current || ctrl.signal.aborted) { closeContext(ready.context_id); return }
+        setPrepared(ready); contextId.current = ready.context_id
       }
-      const response = await fetch('/api/interview/conversation' , { method: 'POST', signal: ctrl.signal,
+      const response = await fetch('/api/interview/conversation', { method: 'POST', signal: ctrl.signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('xingtu_token') || ''}` },
-        body: JSON.stringify({ role: role.trim(), background, difficulty, history: nextHistory, context_id: activeContext }) })
+        body: JSON.stringify({ role: role.trim(), background, difficulty, history: nextHistory, context_id: contextId.current }) })
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}))
         throw new Error(typeof data.detail === 'string' ? data.detail : '面试服务不可用，请重试。')
@@ -280,7 +279,10 @@ export default function Interview() {
         if (event.type === 'context') { setMainIndex(event.main_index); setTargetCount(event.target_questions); setFocus(event.focus); interviewDone = event.complete }
         if (event.type === 'error') throw new Error(event.message)
         if (event.type === 'delta') { full += event.text; setQuestion(full) }
-        if (event.type === 'sentence' && voiceEngine === 'edge-tts') voice.current?.enqueue(event.text)
+        if (event.type === 'sentence' && onlineVoice && !interviewDone && audible()) {
+          setAudioPending(true)
+          voice.current?.enqueue(event.text)
+        }
         if (event.type === 'latency') setFirstToken(event.first_token_ms)
         if (event.type === 'done') completed = true
       }
@@ -293,43 +295,63 @@ export default function Interview() {
       }
       pending += decoder.decode(); if (pending.trim()) handle(pending)
       if (!completed || !full.trim()) throw new Error('回复未完整生成，请重试。')
-      committed = true
-      setHistory(nextHistory); setAnswer(''); answerRef.current = ''; interrupted.current = false; setInterim('')
-      if (voiceEngine === 'edge-tts') void voice.current?.finish().then(active => { if (active && alive.current) setAudioPending(false) })
-      else speak(full)
-      if (interviewDone) {
-        autoAllowed.current = false; setAutoMic(false)
-        const result = await request('report', { role: role.trim(), difficulty, history: nextHistory }, ctrl.signal)
-        setReport(result); setStage('report'); stopListening(); stopVoice()
-        media.stop()
+      if (!alive.current || ctrl.signal.aborted) return
+      setHistory(nextHistory)
+      if (!interviewDone && audible()) {
+        if (onlineVoice) void voice.current?.finish().then(active => { if (active && alive.current) setAudioPending(false) })
+        else if (voiceEngine === 'browser') speak(full)
       }
     } catch (e) {
       stopVoice()
-      if (alive.current) { if (!committed) { answerRef.current = [submittedAnswer, answerRef.current].filter(Boolean).join(' '); setAnswer(answerRef.current); setStage(previousStage); setQuestion(previousQuestion); setMainIndex(previousMainIndex); if (previousStage === 'setup') { media.stop() } } setError(e instanceof Error && e.name !== 'AbortError' ? e.message : (interrupted.current ? '' : '请求超时，请重试；你的回答仍在。')) }
+      if (!alive.current) return
+      answerRef.current = submitted; setAnswer(submitted)
+      setStage(stage); setQuestion(question); setMainIndex(mainIndex); setFocus(focus)
+      if (starting) {
+        closeContext(contextId.current); contextId.current = ''; setPrepared(null); setElapsed(0)
+      } else {
+        setRetryTurn(true)
+      }
+      setError(explain(e, starting ? '未能准备面试，请重试。' : '连接中断，刚才的回答已保留。'))
+      return
     } finally {
       void reader?.cancel().catch(() => {}); clearTimeout(timer); locked.current = false
       if (alive.current) setBusy(false)
     }
+    if (interviewDone) void generateReport(nextHistory)
   }
-  async function finishInterview() {
-    if (locked.current) return
-    const turns = answerRef.current.trim() ? [...history, { question, answer: answerRef.current.trim(), main_index: mainIndex }] : history
-    if (!turns.length) { setError('请先完成至少一轮回答。'); return }
-    locked.current = true; autoAllowed.current = false; setAutoMic(false); setBusy(true); stopListening(); stopVoice(); setError('')
+
+  async function generateReport(turns: Turn[]) {
+    if (locked.current || !turns.length) return
+    locked.current = true
+    setFinishOpen(false); setHistory(turns); setStage('report'); setReport(null)
+    setBusy(true); setError(''); setRetryTurn(false)
+    autoAllowed.current = false; setAutoMic(false); turnOff()
+    closeContext(contextId.current); contextId.current = ''
     const ctrl = new AbortController(); controller.current = ctrl
     const timer = window.setTimeout(() => ctrl.abort(), 90000)
     try {
-      const result: Report = await request('report', { role: role.trim(), background, difficulty, history: turns }, ctrl.signal)
-      setHistory(turns); setReport(result); setStage('report')
-      media.stop()
-    } catch (e) { if (alive.current) setError(e instanceof Error && e.name !== 'AbortError' ? e.message : '报告生成超时，请重试。') }
-    finally { clearTimeout(timer); locked.current = false; if (alive.current) setBusy(false) }
+      const result: Report = await request('report', { role:role.trim(), difficulty, history:turns }, ctrl.signal)
+      if (!result?.items?.length || result.items.length !== turns.length) throw new Error('反馈不完整，请重新生成。')
+      if (alive.current) setReport(result)
+    } catch (e) {
+      if (alive.current) setError(explain(e, '未能生成报告，请重新生成。'))
+    } finally {
+      clearTimeout(timer); locked.current = false
+      if (alive.current) setBusy(false)
+    }
   }
-
-  function reset() {
-    stopVoice(); stopListening(); media.stop()
-    autoAllowed.current = true; setAutoMic(true); setPrepared(null); setContextId(''); setMainIndex(1); answerRef.current = '';
+  function finishInterview() {
+    const turns = answerRef.current.trim() ? [...history, {question, answer:answerRef.current.trim(), main_index:mainIndex}] : history
+    void generateReport(turns)
+  }
+  async function reset() {
+    if (!exported && !(await beforeLeave?.current?.())) return
+    if (!alive.current || locked.current) return
+    setExported(false)
+    turnOff(); setRetryTurn(false); setFinishOpen(false); setFocus('')
+    autoAllowed.current = true; setAutoMic(true); setPrepared(null); setMainIndex(1); answerRef.current = ''
     setStage('setup'); setHistory([]); setReport(null); setAnswer(''); setElapsed(0); setError('')
+    setLargePreview(true); setFirstToken(null); setFirstAudio(null)
   }
   async function download() {
     if (!report || locked.current) return
@@ -359,9 +381,10 @@ export default function Interview() {
       document.body.appendChild(link)
       link.click()
       link.remove()
+      setExported(true)
       window.setTimeout(() => URL.revokeObjectURL(url), 5000)
     } catch (error) {
-      if (alive.current) setError(error instanceof Error && error.name !== 'AbortError' ? error.message : 'PDF 导出超时，请重试。')
+      if (alive.current) setError(explain(error, 'PDF 导出失败，请重新下载。'))
     } finally {
       clearTimeout(timer)
       locked.current = false
@@ -370,90 +393,211 @@ export default function Interview() {
   }
 
   live.current = { busy, playing: speaking || audioPending, question, stage }
-  actions.current = { advance: () => { void advance() }, listen: startListening }
-  async function startRoom() {
-    if (busy || media.loading || !role.trim()) return
-    if (!media.camera) { await media.prepare(); return }
-    if (!media.allowed) { setNotice('请正对摄像头，并完整朗读随机口令。'); return }
-    autoAllowed.current = true; setAutoMic(true); setNotice('')
-    if (voiceEngine === 'edge-tts') voice.current?.unlock()
-    await advance()
-  }
+  nextTurn.current = () => { void advance() }
   function toggleAuto() {
-    if (autoMic) { autoAllowed.current = false; setAutoMic(false); stopListening() }
-    else { autoAllowed.current = true; setAutoMic(true); setError('') }
+    autoAllowed.current = !autoMic
+    setAutoMic(!autoMic)
+    if (autoMic) stopListening()
   }
-  const status = stage === 'session' && !media.allowed ? '面试已暂停 · 请检查画面与声音' : media.processing ? '正在识别与核对声音' : busy ? '面试官正在思考' : audioPending || speaking ? '面试官正在说话' : listening ? '正在聆听你的回答' : stage === 'report' ? '本次面试已完成' : '准备就绪'
-
-  return <div className="mx-auto flex h-full min-h-[680px] max-w-[1400px] flex-col gap-4 p-4 md:p-6">
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-      <div><p className="mb-1 text-[11px] font-semibold tracking-widest" style={{ color: 'var(--color-primary)' }}>INTERVIEW STUDIO / 星图模拟面试</p><h1 className="text-xl font-bold md:text-2xl">把下一场面试，提前练好</h1></div>
-      <div className="flex items-center gap-2"><span className="rounded-full border px-3 py-2 text-xs" style={surface}>{stage === 'setup' ? '约 15–25 分钟 · 默认 7 道主问题' : `${mainIndex} / ${targetCount} 道主问题 · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`}</span><button aria-label="声音设置" onClick={() => setSettingsOpen(v => !v)} className="rounded-full border p-2" style={surface}><Settings2 className="h-4 w-4" /></button></div>
+  function startRoom() {
+    if (busy || media.loading || media.processing || !role.trim()) return
+    setError('')
+    if (!media.camera) { void media.prepare(); return }
+    if (!media.allowed) return
+    autoAllowed.current = true; guardPaused.current = false
+    setAutoMic(true)
+    void advance()
+  }
+  const inRoom = stage === 'session'
+  const checking = stage === 'setup'
+  const activeVoice = speaking || audioPending
+  const status = media.loading ? '正在检查设备' : media.processing ? '正在核验声音'
+    : media.challenge ? '请读出口令' : inRoom && !media.allowed ? '练习已暂停'
+    : speaking ? '面试官正在说话' : busy ? '正在准备题目' : retryTurn ? '等待重新提交'
+    : inRoom && !autoMic ? '麦克风已暂停' : media.listening ? '正在聆听' : media.allowed ? '设备已就绪' : '尚未开启设备'
+  const support = media.support
+  const enabled = !busy && !media.loading && !media.processing && !!role.trim() &&
+    support === 'available' && (!camera || media.allowed)
+  const label = media.loading ? '正在检查设备…' : media.processing ? '正在核验声音…'
+    : media.allowed ? '开始面试 · 自动准备资料' : camera ? '请完成画面与声音核验'
+    : !role.trim() ? '请先填写目标岗位' : '同意本次声音核验并检查设备'
+  const audioMode = voiceEngine === 'edge-tts' ? '在线朗读' : voiceEngine === 'browser' ? '系统朗读' : '只看字幕'
+  return <section className="xt-practice" data-stage={stage}>
+    <LeavePrompt guard={beforeLeave} onOpen={setLeaving} active={inRoom || (stage === 'report' && !exported)}
+      title="要离开本次面试吗？" stay={inRoom ? '继续面试' : '留在这里'} leave="离开并清除">
+      离开会清除本页的回答，未导出的反馈无法恢复。
+    </LeavePrompt>
+    <header className="iv-heading">
+      <div>
+        <p>{checking && !camera ? '模拟面试' : role}</p>
+        <h1 tabIndex={-1} ref={heading}>{checking ? '把下一场面试，提前练好' : inRoom ? '模拟面试' : '面试反馈'}</h1>
+      </div>
+      {inRoom && <span className="iv-time">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2,'0')}</span>}
+      {stage !== 'report' && <button aria-label="声音设置" className="iv-btn" aria-haspopup="dialog"
+        disabled={busy || media.processing || media.loading || !!media.challenge}
+        onClick={() => { stopVoice(); setSettingsOpen(true) }}><Settings2 size={17}/><span>{audioMode}</span></button>}
     </header>
-    {settingsOpen && <section className="flex shrink-0 flex-wrap items-center gap-3 rounded-xl border p-3 text-xs" style={surface}>
-      <label>声音引擎 <select disabled={busy} value={voiceEngine} onChange={e => { stopVoice(); setVoiceEngine(e.target.value) }} className="rounded border bg-transparent p-2"><option value="browser">系统中文女声</option><option value="edge-tts">Edge 晓晓在线语音</option></select></label>
-      {voiceEngine === 'browser' && <><select aria-label="中文声音" value={selectedVoiceURI} onChange={e => { stopVoice(); setSelectedVoiceURI(e.target.value) }} className="max-w-xs rounded border bg-transparent p-2"><option value="">请选择女声</option>{systemVoices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}</select><button onClick={() => speak('你好，我们开始今天的模拟面试。')}>试听</button></>}
-      {voiceEngine === 'edge-tts' && <span>{voiceConfigured ? '晓晓在线语音已就绪' : '在线语音未就绪，可使用系统女声'}</span>}
-      {firstToken !== null && <span>首字 {firstToken}ms</span>}{firstAudio !== null && <span>首段声音 {firstAudio}ms</span>}
-    </section>}
-    {(error || notice) && <div role={error ? 'alert' : 'status'} className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs leading-5 text-amber-900"><span>{error || notice}</span><div className="flex gap-3">{error && stage === 'session' && <button disabled={busy} onClick={() => { setError(''); if (answerRef.current.trim()) void advance(); else speak(question) }} className="font-semibold underline">重试</button>}<button onClick={() => { setError(''); setNotice('') }}>关闭</button></div></div>}
-    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)]">
-      <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl border" style={surface}>
-        <div className="relative min-h-[260px] flex-1 overflow-hidden bg-[#080c1b]">
-          <video ref={avatar} src={asset} preload="auto" playsInline muted onError={() => setMediaError(true)} onEnded={() => { if (intro) { setSpeaking(false); setIntro(false) } }} className={`absolute inset-0 h-full w-full object-contain ${speaking || intro ? '' : 'invisible'}`} aria-label="面试官" />
-          {!speaking && !intro && <img src={`${import.meta.env.BASE_URL}media/interview/interviewer-idle.jpg`} alt="面试官正在倾听" className="absolute inset-0 h-full w-full object-contain" />}
-          <span className="absolute left-3 top-3 flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-[11px] text-white"><span className={`h-1.5 w-1.5 rounded-full ${speaking || listening ? 'animate-pulse bg-emerald-400' : 'bg-slate-400'}`} />{status}</span>
-          {mediaError && <span className="absolute inset-0 flex items-center justify-center text-sm text-white">形象加载失败，不影响面试对话</span>}
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pb-4 pt-4 text-white"><h2 className="font-semibold">星图面试官</h2><p className="mt-1 text-[10px] text-white/60">AI合成形象</p></div>
+    {settingsOpen && <ActionDialog label="声音设置" onClose={() => {stopVoice(); setSettingsOpen(false)}}>
+      <div className="iv-dialog">
+        <h2>声音设置</h2>
+        <label>面试官朗读方式
+          <select value={engineChoice} onChange={e => {stopVoice(); setEngineChoice(e.target.value)}}>
+            <option value="auto">自动选择</option>
+            <option value="browser" disabled={!systemVoices.length}>系统中文语音</option>
+            <option value="edge-tts" disabled={!voiceConfigured}>在线朗读 · 晓晓</option>
+            <option value="text">只看字幕</option>
+          </select>
+        </label>
+        {voiceEngine === 'browser' && <label>中文声音
+          <select aria-label="中文声音" value={selectedVoiceURI} onChange={e => {stopVoice(); setSelectedVoiceURI(e.target.value)}}>
+            {systemVoices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+          </select>
+        </label>}
+        <p>当前{audioMode}。面试官的提问也会显示为字幕。回答仍需使用麦克风。</p>
+        {(firstToken !== null || firstAudio !== null) && <details><summary>本轮响应时间</summary>
+          {firstToken !== null && <p>首字 {firstToken} 毫秒</p>}{firstAudio !== null && <p>首段声音 {firstAudio} 毫秒</p>}
+        </details>}
+        <div className="iv-row">{voiceEngine !== 'text' && <button className="iv-btn" onClick={() => activeVoice ? stopVoice() : speak('你好，我们开始今天的模拟面试。')}>{activeVoice ? '停止试听' : '试听'}</button>}
+          <button className="iv-btn" style={primary} onClick={() => {stopVoice(); setSettingsOpen(false)}}>完成</button></div>
+      </div>
+    </ActionDialog>}
+    {finishOpen && <ActionDialog label="提前结束面试" onClose={() => setFinishOpen(false)}>
+      <div className="iv-dialog">
+        <h2>提前结束面试？</h2>
+        <p>将关闭摄像头和麦克风，根据已核验的 {history.length + (answer ? 1 : 0)} 次回答生成报告。本次练习无法继续。</p>
+        <div className="iv-row"><button className="iv-btn" style={primary} onClick={() => setFinishOpen(false)}>继续面试</button>
+          <button className="iv-btn" onClick={finishInterview}>结束并生成报告</button></div>
+      </div>
+    </ActionDialog>}
+    <div className="iv-split">
+      {stage !== 'report' && <aside className="iv-side" style={surface}>
+        <div className="iv-presence">
+          <img src={`${import.meta.env.BASE_URL}media/interview/interviewer-idle.jpg`} alt="AI 面试官"/>
+          {!mediaError && <video ref={avatar} src={asset} preload="none" loop playsInline muted
+            onError={() => setMediaError(true)} data-active={speaking} aria-label="面试官"/>}
         </div>
-        <div className="shrink-0 space-y-3 p-4"><div className="flex items-center gap-2 text-xs"><span className="h-2 w-2 rounded-full bg-emerald-500" />{stage === 'setup' ? '选择岗位，检查设备后开始' : status}</div>{stage === 'session' && <div className="flex gap-2"><button onClick={() => { stopVoice(); controller.current?.abort() }} className="flex flex-1 items-center justify-center gap-2 rounded-lg border p-2 text-xs" style={surface}><VolumeX className="h-3.5 w-3.5" />打断</button><button disabled={busy || (!history.length && !answer.trim())} onClick={finishInterview} className="flex-1 rounded-lg border p-2 text-xs disabled:opacity-40" style={surface}>结束面试</button></div>}</div>
-      </aside>
-      <main className="flex min-h-[540px] min-w-0 flex-col overflow-hidden rounded-2xl border" style={surface}>
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3" style={{ borderColor: 'var(--color-outline-variant)' }}><div className="flex items-center gap-2 text-sm font-semibold"><MessageCircle className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />{stage === 'setup' ? '今天，想挑战哪个岗位？' : `${role} · 面试现场`}</div><span className="text-[10px] opacity-50">{stage === 'setup' ? '检查设备与声音后开始' : '语音面试 · 分段识别'}</span></div>
-        <div className={`${stage === 'setup' && !camera ? 'hidden' : ''} relative shrink-0 overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950`}>
-          <div className={largePreview ? 'flex h-[340px] items-center justify-center md:h-[min(48vh,460px)]' : 'flex h-[240px] items-center justify-center md:h-[min(36vh,340px)]'}>
-            <video ref={preview} muted playsInline className="h-full w-full object-contain" style={{ transform: 'scaleX(-1)' }} />
+        <div className="iv-side-text">
+          <h2>星图面试官</h2>
+          <p role="status"><span className="iv-dot" data-live={media.listening || speaking}/>{status}</p>
+          <p className="iv-small">AI 合成形象</p>
+        </div>
+      </aside>}
+      <section aria-label="模拟面试练习区" className="iv-main" style={surface} ref={panel}>
+        {checking && <div className="iv-setup">
+          <label className="iv-role"><span>目标岗位</span>
+            <div><input aria-label="目标岗位" value={role} onChange={e => selectRole(e.target.value)} maxLength={120}
+              placeholder={profileLoading ? '正在读取求职意向…' : '输入岗位，如前端开发工程师'} />
+              {!!role.trim() && <Check aria-hidden size={16} className="xt-check-icon"/>}
+            </div>
+          </label>
+          <button className="iv-link" aria-expanded={pickerOpen} onClick={() => setPickerOpen(open => !open)}>
+            {pickerOpen ? '收起岗位图谱' : '从岗位图谱选择'}</button>
+          {pickerOpen && <GraphRolePicker value={role} onChange={value => { selectRole(value); setPickerOpen(false) }}/>}
+          {profileError ? <div role="alert" className="iv-error">{profileError}
+            <button className="iv-link" onClick={() => setProfileRevision(v => v + 1)}>重新读取资料</button></div>
+            : <div className="iv-sources">
+              <div><span>个人资料</span><span>{profileLoading ? '正在读取…' : profileInfo?.profile_available ? '已关联' : '暂无，可直接练习'}</span></div>
+              <div><span>最近简历</span><span>{profileLoading ? '正在读取…' : profileInfo?.resume_title || '暂无，按岗位要求练习'}</span></div>
+            </div>}
+          <div className="iv-row iv-count"><span>主问题数量</span>
+            <div role="group" aria-label="主问题数量">{[6,7,8].map(n => <button key={n} className="iv-btn" aria-pressed={targetCount === n}
+              onClick={() => setTargetCount(n)} style={targetCount === n ? primary : surface}>{n} 道</button>)}</div>
           </div>
-          {!camera && <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-slate-400"><CameraOff className="h-4 w-4" />{stage === 'report' ? '摄像头已关闭' : '摄像头未开启，面试已暂停'}</div>}
-          <span className="absolute bottom-3 left-3 rounded-full bg-black/50 px-3 py-1.5 text-[11px] text-white/80">我的画面 · 仅本地预览</span>
-          <button onClick={() => setLargePreview(v => !v)} aria-label={largePreview ? '缩小我的画面' : '放大我的画面'} aria-pressed={largePreview} className="absolute right-14 top-3 flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-2 text-xs text-white">{largePreview ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}{largePreview ? '缩小' : '放大'}</button><button onClick={toggleCamera} className="absolute right-3 top-3 rounded-full bg-black/50 p-2 text-white" aria-label={camera ? '关闭摄像头' : '开启摄像头'}>{camera ? <Camera className="h-4 w-4" /> : <CameraOff className="h-4 w-4" />}</button>
-        </div>
-        {(camera || media.error) && stage !== 'report' && <section className="shrink-0 space-y-2 border-b px-5 py-3 text-xs" style={surface}>
-          <p role="status" className={media.vision.allowed ? 'text-emerald-600' : 'text-amber-700'}>{media.vision.allowed ? '本人画面检测正常' : media.vision.message}{media.processing ? ' · 正在识别与核验，请稍候' : ''}</p>
-          {media.challenge && <div className="rounded-xl bg-blue-50 p-3 leading-6 text-blue-950"><strong>{media.enrolled ? '请朗读随机口令，复核后继续' : '录入本次练习声音 · 请完整朗读（至少 4 秒）'}</strong><p className="text-base font-semibold">{media.challenge.phrase}</p><p>读完后停顿即可提交。请保持本人在画面中。</p><button disabled={media.processing || media.loading} onClick={media.newChallenge} className="underline disabled:opacity-40">更换口令</button></div>}
-          {media.error && <p role="alert" className="text-amber-700">{media.error} <button disabled={media.loading || media.processing} onClick={media.prepare} className="underline">重新检查设备</button></p>}
-          <p>浏览器语音识别 · 本平台仅做本次声音比对</p>
-          {media.enrolled && !media.challenge && <p className="text-emerald-600">本次声音已录入；回答时比对声音，定期随机口令复核。</p>}
+          {!media.challenge && !media.enrolled && <p className="iv-hint">开始后将结合你的经历、岗位要求和题库提问。请在安静的环境佩戴耳机，听完问题后直接回答。</p>}
+          {support === 'loading' ? <p role="status" className="iv-hint">正在检查语音服务…</p> :
+            support === 'unsupported' ? <div className="iv-error" role="alert">当前浏览器不支持声音核验。请用支持中文语音识别的 Chrome 或 Edge 打开星图的安全网址。</div>
+            : support === 'offline' ? <div className="iv-error" role="alert"><span>声音核验暂不可用，摄像头和麦克风未开启。</span>
+              <button className="iv-link" onClick={media.recheck}>重新检查服务</button></div>
+            : !camera && <p className="iv-small">检查设备需使用摄像头和麦克风。画面仅在本机检测。语音转写可能使用浏览器厂商的在线服务，星图接收分段录音做声音比对，不保存录音。结束时释放本次声音样本，异常退出后按会话时限清理。核验仅用于练习。</p>}
+        </div>}
+        {inRoom && <section aria-label="面试官字幕" className="iv-question">
+          <div className="iv-row iv-index"><strong>第 {mainIndex} / {targetCount} 题</strong><span>{focus}</span></div>
+          <div className="iv-progress" aria-hidden="true"><span style={{transform:`scaleX(${mainIndex / targetCount})`}}/></div>
+          <p aria-live="polite" aria-busy={busy}>{question || '面试官正在准备问题…'}</p>
+          {retryTurn && <div className="iv-error" role="alert">
+            <span>{error} 回答仍在，暂停自动提交。</span>
+            {history.length < 29 && <button disabled={busy || !media.allowed} onClick={() => void advance()} className="iv-link">重新提交回答</button>}
+          </div>}
         </section>}
-        <div ref={scrollArea} onScroll={() => { const el = scrollArea.current; if (el) shouldFollow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100 }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 md:p-5">
-          {stage === 'setup' ? <div className="space-y-5">
-            <div className="rounded-2xl p-4" style={{ background: 'var(--color-primary-fixed)' }}><div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--color-primary)' }}><Sparkles className="h-4 w-4" />你只需要选岗位，剩下的交给我</div><p className="mt-2 text-xs leading-6 opacity-70">我会结合你的个人资料、最近简历和岗位技能准备问题。先检查摄像头、麦克风并朗读随机口令录入声音。听完问题即可回答；离开画面、出现多人或检测到疑似手机时暂停，恢复后继续。</p></div>
-            <GraphRolePicker value={role} onChange={setRole} />
-            {profileError && <div role="alert" className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><span>{profileError}</span><button onClick={() => setProfileRevision(v => v+1)} className="shrink-0 font-semibold underline">重新读取资料</button></div>}
-            <label className="flex items-center gap-3 rounded-xl border px-4 py-3" style={surface}><span className="shrink-0 text-xs opacity-60">目标岗位</span><input aria-label="目标岗位" value={role} onChange={e => setRole(e.target.value)} maxLength={120} placeholder="也可以输入其他岗位" className="min-w-0 flex-1 bg-transparent text-sm outline-none" /><Check className="h-4 w-4" style={{ color: 'var(--color-primary)' }} /></label>
-            <div className="divide-y rounded-xl border px-4 text-xs" style={surface}>{[['个人资料', profileLoading ? '正在读取…' : profileError ? '读取失败，请重试' : profileInfo?.profile_available ? '已读取，开始时自动关联' : '尚未完善，可直接练习'], ['最近简历', profileLoading ? '正在读取…' : profileError ? '读取失败，暂无法确认简历' : profileInfo?.resume_title || '暂无简历，按岗位通用要求练习'], ['岗位技能', '开始时检索岗位技能要求'], ['面试题库', '按岗位和技能检索匹配题目']].map(([label,value]) => <div key={label} className="flex items-center justify-between gap-3 py-3"><span className="shrink-0 opacity-50">{label}</span><span className="truncate">{value}</span></div>)}</div>
-            <div className="flex items-center justify-between text-xs"><span className="opacity-60">本次主问题数量</span><div className="flex gap-1">{[6,7,8].map(n => <button key={n} aria-pressed={targetCount === n} onClick={() => setTargetCount(n)} className="rounded-lg border px-3 py-1.5" style={targetCount === n ? primary : surface}>{n} 道</button>)}</div></div>
-            <p className="text-[11px] leading-5 opacity-50">检查设备将申请摄像头和麦克风权限。画面检测在本地运行，不上传视频；降噪后的浏览器服务负责语音转写，降噪分段录音发送到本平台仅做声音比对，录音不落盘，声纹仅在本次会话中临时保存，结束即清除。声音比对和随机口令不能保证识别克隆声音，画面提醒也不作为作弊结论。建议佩戴耳机。</p>
-          </div> : <div className="space-y-5">
-            {prepared && <div className="text-center text-[10px] leading-5 opacity-50">已准备 {targetCount} 道主问题 · {prepared.resume_title ? '已关联最近简历' : '通用岗位练习'} · {prepared.job_evidence_count} 条岗位证据 · {prepared.question_bank_count} 道匹配题</div>}
-            {stage === 'session' && <section aria-label="面试官字幕" className="space-y-4 py-3">
-              <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--color-primary)' }}><Volume2 className="h-4 w-4" />面试官字幕 · 第 {mainIndex} / {targetCount} 题</div>
-              <p aria-live="polite" className="whitespace-pre-wrap text-lg font-medium leading-9 md:text-xl md:leading-10">{question || '面试官正在准备问题…'}</p>
-              <p className="text-xs opacity-50">{listening ? '麦克风已开启，直接说话即可。' : autoMic ? '正在连接麦克风…' : '麦克风已暂停。'}</p>
-            </section>}
-            {stage === 'report' && report && <section className="space-y-4 border-t pt-5" style={{ borderColor: 'var(--color-outline-variant)' }}><div className="flex items-center gap-2 text-base font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-500" />面试完成，看看你的练习反馈</div><p className="text-sm leading-7">{report.summary}</p>{report.items.map(item => <article key={item.index} className="space-y-2 rounded-xl border p-4 text-xs leading-6" style={surface}><h3 className="font-semibold">第 {item.index} 轮反馈</h3><blockquote className="border-l-2 border-blue-400 pl-3 opacity-60">“{item.quote}”</blockquote><p><strong>亮点：</strong>{item.strength}</p><p><strong>建议：</strong>{item.improvement}</p><details><summary className="cursor-pointer">参考回答思路</summary>{item.outline}</details></article>)}<p className="text-[10px] opacity-50">{report.notice}</p></section>}
+        {error && !retryTurn && <div role="alert" className="iv-error">
+          <span>{error}</span>
+          {stage === 'report' && !report ? <button className="iv-link" disabled={busy} onClick={() => void generateReport(history)}>重新生成报告</button>
+            : <button className="iv-link" onClick={() => setError('')}>关闭提示</button>}
+        </div>}
+        {stage !== 'report' && <>
+          <div className="iv-preview" hidden={!camera} data-large={largePreview}>
+            <video ref={preview} aria-label="我的画面" muted playsInline/>
+            <span>仅本地预览</span>
+            <div className="iv-row">
+              <button onClick={() => setLargePreview(v => !v)} aria-label={largePreview ? '缩小我的画面' : '放大我的画面'} aria-pressed={largePreview}>
+                {largePreview ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}</button>
+              <button onClick={turnOff} aria-label="关闭摄像头" title="同时关闭麦克风"><CameraOff size={17}/></button>
+            </div>
+          </div>
+          {media.loading && <div role="status" className="iv-row iv-notice"><Loader2 size={16} className="animate-spin"/>正在检查设备…
+            <button className="iv-link" onClick={turnOff}>取消</button></div>}
+          {camera && !media.loading && <div className="iv-notice">
+            <p role="status">{media.vision.allowed
+              ? media.processing ? '正在识别与核验声音…' : media.enrolled && !media.challenge ? '画面正常，声音已核验' : '画面正常'
+              : media.vision.message}</p>
+            {media.challenge && <div className="iv-challenge">
+              <strong>{media.enrolled ? '朗读口令，复核后继续' : '请读出口令，至少持续 4 秒'}</strong>
+              <p>{media.challenge.phrase}</p>
+              <div className="iv-row"><span>读完停顿后自动提交</span>
+                <button disabled={media.processing || media.loading} onClick={media.newChallenge} className="iv-link">更换口令</button></div>
+            </div>}
           </div>}
-          <div ref={bottom} />
-        </div>
-        <footer className="shrink-0 border-t p-4" style={{ borderColor: 'var(--color-outline-variant)' }}>
-          {stage === 'setup' ? <button onClick={startRoom} disabled={busy || media.loading || media.processing || !role.trim()} className="flex w-full items-center justify-center gap-2 rounded-xl p-3 text-sm font-semibold disabled:opacity-40" style={primary}>{busy || media.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}{media.loading ? '正在检查设备…' : media.allowed ? '开始面试 · 自动准备资料' : camera ? '请完成画面与声音核验' : '同意本次声音核验并检查设备'}</button> : stage === 'report' ? <div className="flex flex-wrap gap-2"><button onClick={download} disabled={downloading} className="flex items-center gap-2 rounded-lg px-4 py-2 text-xs disabled:opacity-50" style={primary}>{downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}{downloading ? '正在导出…' : '下载 PDF 报告'}</button><button onClick={reset} disabled={downloading} className="rounded-lg border px-4 py-2 text-xs" style={surface}>再练一次</button><button onClick={() => setPage('learning')} className="rounded-lg border px-4 py-2 text-xs" style={surface}>去学习中心</button></div> : <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3"><button disabled={!media.allowed} onClick={toggleAuto} aria-label={autoMic ? '暂停麦克风' : '恢复麦克风'} className="rounded-full border p-3" style={autoMic ? primary : surface}>{autoMic ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}</button><div><p className="text-xs font-medium">{autoMic ? '降噪聆听中' : '麦克风已暂停'}</p><p className="mt-1 text-[10px] opacity-50">降噪已开启 · 声音核对后接话 · 可手动打断</p></div></div>
-            <button disabled={busy || !question} onClick={() => speak(question)} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs" style={surface}><Volume2 className="h-4 w-4" />再听一遍</button>
-
-          </div>}
-
+          {media.error && <div role="alert" className="iv-error">{media.error}</div>}
+          {inRoom && !camera && !media.loading && <button className="iv-btn" onClick={media.prepare}>
+            <Camera size={17}/>重新检查设备</button>}
+        </>}
+        {inRoom && answer && <div className="iv-answer"><strong>你的回答</strong><p>{answer}</p></div>}
+        {inRoom && !answer && prepared && <p className="iv-small">
+          {prepared.resume_title ? '已关联简历' : '通用岗位练习'} · {prepared.job_evidence_count} 条岗位证据 · {prepared.question_bank_count} 道匹配题
+        </p>}
+        {stage === 'report' && <section aria-label="本次练习反馈" className="iv-results">
+          <p role="status" className="iv-hint">{exported ? '已发起下载，可在浏览器的下载列表中查看报告。' : '摄像头与麦克风已关闭。离开页面前可下载报告。'}</p>
+          {busy && <div role="status" className="iv-row"><Loader2 size={18} className="animate-spin"/>正在根据 {history.length} 次回答生成报告…</div>}
+          {report && <>
+            <h2 className="iv-row"><CheckCircle2 size={20} className="xt-check-icon"/>面试完成，看看你的练习反馈</h2>
+            <p>{report.summary}</p>
+            <p className="iv-small">{report.notice}</p>
+          </>}
+          {history.map((item,i) => {
+            const detail = report?.items[i]
+            return <article key={i} style={surface}>
+              <h3>第 {i+1} 轮{detail ? '反馈' : '回答'}</h3>
+              <p>{item.question}</p>
+              {detail && <>
+                <blockquote>“{detail.quote}”</blockquote>
+                <p><b>亮点　</b>{detail.strength}</p><p><b>建议　</b>{detail.improvement}</p>
+                <details><summary>参考回答思路</summary><p>{detail.outline}</p></details>
+              </>}
+              <details><summary>我的回答</summary><p>{item.answer}</p></details>
+            </article>
+          })}
+        </section>}
+        <footer className="iv-actions" style={surface}>
+          {checking ? (support === 'offline' || support === 'unsupported'
+            ? <button className="iv-btn" onClick={() => setPage('learning')}>去学习中心</button>
+            : <button className="iv-btn" disabled={!enabled} onClick={startRoom} style={primary}>
+              {media.loading || media.processing ? <Loader2 size={16} className="animate-spin"/> : <Video size={16}/>}{label}</button>)
+          : inRoom ? <>
+            <button className="iv-btn" disabled={!media.allowed || busy || retryTurn} onClick={toggleAuto}
+              aria-label={autoMic ? '暂停麦克风' : '恢复麦克风'} style={media.listening ? primary : surface}>
+              {autoMic ? <Mic size={17}/> : <MicOff size={17}/>}{autoMic ? '暂停' : '恢复'}</button>
+            {voiceEngine !== 'text' && <button className="iv-btn" disabled={!activeVoice && (busy || !question || !media.allowed)}
+              onClick={() => activeVoice ? stopVoice() : speak(question)}>
+              {activeVoice ? <VolumeX size={17}/> : <Volume2 size={17}/>}{activeVoice ? '打断' : '再听一遍'}</button>}
+            <button className="iv-btn" disabled={busy || media.processing || (!history.length && !answer.trim())} onClick={() => {stopVoice(); stopListening(); setFinishOpen(true)}}>结束面试</button>
+          </> : report ? <>
+            <button className="iv-btn" disabled={downloading} style={primary} onClick={download}>
+              {downloading ? <Loader2 size={16} className="animate-spin"/> : <Download size={16}/>}{downloading ? '正在导出…' : '下载 PDF 报告'}</button>
+            <button className="iv-btn" disabled={downloading} onClick={reset}>再练一次</button>
+            <button className="iv-btn" disabled={downloading} onClick={() => setPage('learning')}>去学习中心</button>
+          </> : null}
         </footer>
-      </main>
+      </section>
     </div>
-  </div>
+  </section>
 }
