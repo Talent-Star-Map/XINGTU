@@ -26,8 +26,14 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from anyio import CapacityLimiter
 from database import get_neo4j_driver, get_openai_embeddings
 from services.temporal_graph import cutoff_iso, latest_snapshots, rank_snapshots, snapshot_graph, snapshot_delta, utc_instant
+
+# Full snapshots are materialized in memory. The HTTP and agent entry points
+# share one budget per worker without blocking its event loop.
+snapshot_reads = CapacityLimiter(1)
+
 
 # NEO4J_MOCK 兜底分支移到文件末尾(否则 def 会覆盖 override)
 
@@ -436,15 +442,22 @@ def semantic_search_jobs(query: str, top_k: int = 20,
     throughput for complete temporal filtering; benchmark before scaling up.
     """
     cutoff = cutoff_iso(as_of)
-    rows = _latest_snapshot_rows(cutoff)
-    if not query.strip() or not rows:
+    if not query.strip():
         return []
-    try:
-        vector = get_openai_embeddings().embed_query(query)
-    except Exception:
-        # Do not expose provider errors/credentials. DB errors still propagate.
-        vector = None
-    return rank_snapshots(rows, query, top_k, cutoff, vector)
+    rows = _latest_snapshot_rows(cutoff)
+    vector = None
+    if any(row.get("embedding") for row in rows):
+        try:
+            vector = get_openai_embeddings().embed_query(query)
+        except Exception:
+            # Provider failures can use lexical evidence. DB errors still propagate.
+            pass
+    # Ranking already tries lexical search when no vectors can be compared.
+    # Reading the same snapshots again cannot add a lexical hit.
+    ranked = rank_snapshots(rows, query, top_k, cutoff, vector)
+    if ranked or as_of:
+        return ranked
+    return search_job_catalog(query, top_k)
 
 
 def _query_terms(query: str) -> List[str]:

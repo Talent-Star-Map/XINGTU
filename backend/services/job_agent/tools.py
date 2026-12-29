@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from anyio import to_thread
 from services import kg_service
 
 
@@ -16,21 +17,20 @@ from services import kg_service
 async def semantic_search(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     q = args.get("query", "")
     k = int(args.get("top_k", 10))
-    results = kg_service.semantic_search_jobs(q, k, args.get("as_of"))
-    if not results:
-        results = kg_service.fallback_keyword_search(q, k, args.get("as_of"))
-    return results
+    return await to_thread.run_sync(kg_service.semantic_search_jobs, q, k, args.get("as_of"),
+                                    limiter=kg_service.snapshot_reads)
 
 
 async def keyword_search(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     q = args.get("query", "")
     k = int(args.get("top_k", 10))
-    return kg_service.fallback_keyword_search(q, k, args.get("as_of"))
+    return await to_thread.run_sync(kg_service.fallback_keyword_search, q, k, args.get("as_of"),
+                                    limiter=kg_service.snapshot_reads)
 
 
 async def get_job_details(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     jid = int(args.get("job_id", 0))
-    detail = kg_service.get_job_detail(jid)
+    detail = await to_thread.run_sync(kg_service.get_job_detail, jid)
     if not detail:
         return f"找不到 job_id={jid} 的岗位"
     return detail
@@ -41,23 +41,23 @@ async def get_job_evolution(args: Dict[str, Any], user_id: Optional[int] = None)
     metric = args.get("metric", "salary_avg")
     from_d = args.get("from")
     to_d = args.get("to")
-    series = kg_service.get_job_evolution(jid, metric, from_d, to_d)
+    series = await to_thread.run_sync(kg_service.get_job_evolution, jid, metric, from_d, to_d)
     return {"metric": metric, "series": series}
 
 
 async def get_job_changes(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     jid = int(args.get("job_id", 0))
-    return kg_service.get_job_changes(jid)
+    return await to_thread.run_sync(kg_service.get_job_changes, jid)
 
 
 async def get_job_skill_deltas(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
-    return kg_service.get_job_skill_deltas(int(args["job_id"]))
+    return await to_thread.run_sync(kg_service.get_job_skill_deltas, int(args["job_id"]))
 
 
 async def get_skill_co_occurrence(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     sk = args.get("skill", "")
     limit = int(args.get("limit", 20))
-    return kg_service.get_co_occurring(sk, limit)
+    return await to_thread.run_sync(kg_service.get_co_occurring, sk, limit)
 
 
 async def get_user_profile(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
@@ -76,18 +76,18 @@ async def get_gap_analysis(args: Dict[str, Any], user_id: Optional[int] = None) 
     if not user_id:
         return {"logged_in": False}
     jid = int(args.get("job_id", 0))
-    return kg_service.get_gap_analysis(user_id, jid)
+    return await to_thread.run_sync(kg_service.get_gap_analysis, user_id, jid)
 
 
 async def get_personal_recommend(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     if not user_id:
         return {"logged_in": False}
     limit = int(args.get("limit", 5))
-    return kg_service.get_personal_recommend(user_id, limit)
+    return await to_thread.run_sync(kg_service.get_personal_recommend, user_id, limit)
 
 
 async def get_overview(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
-    return kg_service.get_overview()
+    return await to_thread.run_sync(kg_service.get_overview)
 
 
 async def snapshot_at(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
@@ -95,14 +95,15 @@ async def snapshot_at(args: Dict[str, Any], user_id: Optional[int] = None) -> An
     if not date:
         return {"error": "snapshot_at requires an explicit ISO date"}
     limit = int(args.get("limit", 100))
-    return kg_service.get_snapshot_at(date, limit)
+    return await to_thread.run_sync(kg_service.get_snapshot_at, date, limit,
+                                    limiter=kg_service.snapshot_reads)
 
 
 async def timeline_anchors(args: Dict[str, Any], user_id: Optional[int] = None) -> Any:
     from_d = args.get("from")
     to_d = args.get("to")
     bucket = args.get("bucket", "month")
-    return kg_service.get_timeline_anchors(from_d, to_d, bucket)
+    return await to_thread.run_sync(kg_service.get_timeline_anchors, from_d, to_d, bucket)
 
 
 # ────────────────────────────────────────────────────────────

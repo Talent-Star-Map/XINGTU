@@ -39,6 +39,7 @@ class GraphReads(unittest.IsolatedAsyncioTestCase):
         app.include_router(kg.router)
         loop_thread = threading.get_ident()
         calls = []
+        from services.job_agent import tools
         active = 0
         peak = 0
         lock = threading.Lock()
@@ -60,10 +61,29 @@ class GraphReads(unittest.IsolatedAsyncioTestCase):
                 results = await asyncio.gather(
                     client.post('/api/kg/semantic-search', json={'query': 'SQL'}),
                     client.get('/api/kg/snapshot/at?date=2026-08-01'),
+                    tools.snapshot_at({'date': '2026-08-01'}),
+                    tools.semantic_search({'query': 'SQL'}),
                 )
-        self.assertEqual([r.json()['data'] for r in results], [[{'id': 1}], [{'id': 1}]])
+        self.assertEqual([r.json()['data'] for r in results[:2]] + results[2:], [[{'id': 1}]] * 4)
         self.assertEqual(peak, 1)
         self.assertNotIn(loop_thread, calls)
+
+    async def test_no_vectors_no_provider_no_duplicate_scan_no_future_fallback(self):
+        app = FastAPI()
+        app.include_router(kg.router)
+        rows = [{'job_id_ref': 1, 'source_job_id': 1, 'title': 'Python', 'source': 'test',
+                 'captured_at': '2026-05-01T10:00:00Z'}]
+        with patch.object(kg.kg_service, '_latest_snapshot_rows', return_value=rows) as read, \
+             patch.object(kg.kg_service, 'get_openai_embeddings') as embed, \
+             patch.object(kg.kg_service, 'search_job_catalog', return_value=[{'id': 2}]) as catalog:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local') as client:
+                for query, as_of, expected in [('Python', '2026-06-01', [1]), ('SQL', '2026-06-01', []),
+                                                ('SQL', None, [2])]:
+                    r = await client.post('/api/kg/semantic-search', json={'query': query, 'as_of': as_of})
+                    self.assertEqual([item['id'] for item in r.json()['data']], expected)
+            self.assertEqual(read.call_count, 3)
+            catalog.assert_called_once()
+            embed.assert_not_called()
 
     async def test_personal_reads_share_identity_with_the_personal_graph(self):
         app = FastAPI()

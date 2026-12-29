@@ -11,7 +11,7 @@ routers/kg.py — 岗位图谱 API 层
 from datetime import datetime
 from typing import Optional
 
-from anyio import CapacityLimiter, to_thread
+from anyio import to_thread
 from fastapi import APIRouter, Query, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -34,10 +34,6 @@ def _err(message: str, status: int = 400):
     return JSONResponse(status_code=status,
                          content={"success": False, "data": None, "message": message})
 
-
-# Historical reads materialize all eligible snapshots. Keep the former
-# one-at-a-time budget per worker without occupying its HTTP event loop.
-_snapshot_reads = CapacityLimiter(1)
 
 
 # ────────────────────────────────────────────────────────────
@@ -296,7 +292,7 @@ async def snapshot_at(
     date: str = Query(..., description="ISO date 2026-08-01"),
     limit: int = Query(100, le=300),
 ):
-    return _ok(await to_thread.run_sync(kg_service.get_snapshot_at, date, limit, limiter=_snapshot_reads))
+    return _ok(await to_thread.run_sync(kg_service.get_snapshot_at, date, limit, limiter=kg_service.snapshot_reads))
 
 
 @router.get("/snapshot/timeline")
@@ -323,7 +319,7 @@ class SemanticSearchBody(BaseModel):
 async def semantic_search(body: SemanticSearchBody):
     if not body.query.strip():
         raise HTTPException(400, "query 不能为空")
-    return await to_thread.run_sync(_semantic_search, body, limiter=_snapshot_reads)
+    return await to_thread.run_sync(_semantic_search, body, limiter=kg_service.snapshot_reads)
 
 
 def _semantic_search(body: SemanticSearchBody):
@@ -331,9 +327,6 @@ def _semantic_search(body: SemanticSearchBody):
         results = kg_service.semantic_search_jobs(body.query, body.top_k, body.as_of)
     except ValueError:
         raise HTTPException(400, "as_of must be an ISO 8601 date/time")
-    if not results:
-        # 降级:关键词
-        results = kg_service.fallback_keyword_search(body.query, body.top_k, body.as_of)
     return _ok(results)
 
 
