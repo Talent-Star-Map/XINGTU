@@ -19,8 +19,7 @@ from sqlalchemy import inspect, text
 
 from database import Jobseeker, Resume, ResumeSection
 
-# 技能分隔符：中英文逗号、顿号、分号、斜杠、竖线、换行
-_SKILL_SPLIT = re.compile(r'[,，、;；/|｜\n\r\t]+')
+from services.skill_claims import split_labels
 
 
 def split_skills(raw) -> list[str]:
@@ -33,7 +32,7 @@ def split_skills(raw) -> list[str]:
             items.extend(split_skills(x))
         return items
     out: list[str] = []
-    for part in _SKILL_SPLIT.split(str(raw)):
+    for part in split_labels(raw):
         name = part.strip().strip('·-—*• ')
         if name and len(name) <= 40 and name not in out:
             out.append(name)

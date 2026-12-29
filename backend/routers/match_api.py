@@ -22,6 +22,7 @@ from routers.jobs import load_job_by_id, load_jobs_by_ids
 from services.job_market import current_market, learning_frequencies, build_market
 from services.match_cache import MatchCache
 from services.match_analyzer import compute_match_score, extract_profile_features, SCORE_VERSION
+from services.skill_claims import family, split_labels
 from services.match_contract import complete_profile, cache_fingerprint
 
 router = APIRouter(prefix='/api/match', tags=['match'])
@@ -98,7 +99,7 @@ def _profile(req, user, user_id):
             except (OSError, ValueError, AttributeError):
                 pass
     if not skills and getattr(req, 'use_profile_skills', True):
-        skills = [s.strip() for s in re.split(r'[,，、;；\n]+', user.skills or '') if s.strip()]
+        skills = split_labels(user.skills)
         source = 'profile_field'
     if not skills:
         return None
@@ -210,8 +211,7 @@ def api_match_recommend(
     by_id = {job['id']: job for job in fresh}
     candidate_jobs = [by_id[i] for i in live.candidates(profile['skills'])]
     # Only inputs that affect these scores belong in the cache key.
-    from services.skill_synonyms import normalize_preprocess
-    relevant = {normalize_preprocess(tag) for job in candidate_jobs for tag in job['skills']}
+    relevant = {family(tag) for job in candidate_jobs for tag in job['skills']}
     popularity = {tag: market.popularity.get(tag, 0.0) for tag in relevant}
     key = cache_fingerprint(profile, candidate_jobs, user_id=user_id, n=n, popularity=popularity)
     response = {'success': True, 'score_version': SCORE_VERSION,
@@ -224,14 +224,13 @@ def api_match_recommend(
     for job in candidate_jobs:
         result = compute_match_score(profile, job, skill_popularity=popularity)
         have_skills = [s["skill"] for s in result["skills"]["have"]]
-        miss_high = [s["skill"] for s in result["skills"]["miss"] if s.get("priority") == "high"]
-        # 推荐理由：命中技能数 + 核心命中 + 主要缺口（前端轮播卡片直接展示）
-        core_hit = sum(1 for s in result["skills"]["have"] if s.get("is_core"))
-        reason = f"命中 {len(have_skills)}/{len(job.get('skills', []))} 项技能"
-        if core_hit:
-            reason += f"（含 {core_hit} 项核心）"
+        order = {"high": 0, "medium": 1, "low": 2}
+        missing = sorted(result["skills"]["miss"], key=lambda s: order[s["priority"]])
+        miss_high = [s["skill"] for s in missing]
+        total = len(have_skills) + len(missing)
+        reason = f"资料覆盖 {len(have_skills)}/{total} 项技能"
         if miss_high:
-            reason += f"，缺口：{'、'.join(miss_high[:2])}"
+            reason += f"，待补充或确认{'、'.join(miss_high[:2])}"
         scores.append({
             "job_id": job["id"],
             "job": job,
@@ -243,7 +242,7 @@ def api_match_recommend(
             "grade": result["grade"],
             "matched_count": len(result["skills"]["have"]),
             "matched_skills": have_skills[:5],
-            "job_skill_count": len(job.get("skills", [])),
+            "job_skill_count": total,
             "top_missing": miss_high[:3],
             "recommend_reason": reason,
             "matched_skills_full": have_skills,

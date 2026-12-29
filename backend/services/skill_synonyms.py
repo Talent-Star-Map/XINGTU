@@ -276,7 +276,7 @@ _CASE_MAP = {
 
 # Version suffixes are optional on these products. Digits can also be an
 # intrinsic part of a name (S3, EC2, D3, ISO 27001, ...).
-_VERSION = re.compile(
+VERSIONED_SKILL = re.compile(
     r'^(python|py|java|jdk|vue|react|angular|html|css|php|swift|c\+\+|mysql|'
     r'postgresql|node\.js|nodejs|ubuntu|centos|spring boot|springboot|typescript|'
     r'pytorch|tensorflow|webpack|mongodb|redis|kafka|spark|hadoop)\s*v?\d+(?:\.\d+)*$'
@@ -296,7 +296,7 @@ def normalize_preprocess(skill: str) -> str:
         return ""
 
     if s[-1].isdecimal():
-        match = _VERSION.fullmatch(s)
+        match = VERSIONED_SKILL.fullmatch(s)
         if match:
             s = match[1]
     if s.endswith(_SUFFIXES):

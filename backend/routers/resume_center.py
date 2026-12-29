@@ -552,21 +552,29 @@ def _flatten_resume_skills(sections: dict[str, dict]) -> list[str]:
     技能区块为空时退回工作/项目里填的技术栈——用户常常只在这两处写了技术名词，
     直接判 0 分会误伤。
     """
-    skills: list[str] = []
-    for cat in (sections.get('skills') or {}).get('categories', []) or []:
-        for s in cat.get('skills', []) or []:
-            name = str(s).strip()
-            if name and name not in skills:
-                skills.append(name)
-    if skills:
-        return skills
+    from services.skill_claims import split_labels
+
+    def names(rows, key):
+        skills = {}
+        for row in rows if isinstance(rows, list) else []:
+            labels = row.get(key) if isinstance(row, dict) else None
+            if isinstance(labels, str):
+                labels = [labels]
+            for tag in labels if isinstance(labels, list) else []:
+                if isinstance(tag, str):
+                    for part in split_labels(tag):
+                        skills.setdefault(part)
+        return list(skills)
+
+    listed = names((sections.get('skills') or {}).get('categories'), 'skills')
+    if listed:
+        return listed
+    projects = []
     for key in ('work_experience', 'projects'):
-        for item in (sections.get(key) or {}).get('items', []) or []:
-            for t in item.get('technologies', []) or []:
-                name = str(t).strip()
-                if name and name not in skills:
-                    skills.append(name)
-    return skills
+        items = (sections.get(key) or {}).get('items')
+        if isinstance(items, list):
+            projects.extend(items)
+    return names(projects, 'technologies')
 
 
 @router.post('/{resume_id}/analyze')
@@ -615,7 +623,7 @@ def resume_analyze(resume_id: int, req: ResumeAnalyzeReq, token: str = Depends(r
     # The public API echoes yuan. The shared scorer compares monthly K.
     profile['salary_min'] = (req.salary_min or req.salary_max) / 1000
     profile['salary_max'] = (req.salary_max or req.salary_min) / 1000
-    years_text = str(personal.get('yearsOfExperience') or '').strip()
+    years_text = str(personal.get('yearsOfExperience', '')).strip()
     if years_text:
         years = _parse_experience(years_text)
         if years is not None:

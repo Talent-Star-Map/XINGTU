@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from fastapi import HTTPException
 from sqlalchemy.orm import load_only
 from services.enterprise_verification import approved, require_approved_enterprise
-from services.skill_synonyms import normalize_preprocess, normalize_skill
+from services.skill_claims import evidence, requirements, split_labels
 
 from database import get_session, Job, Jobseeker, MatchRecord
 
@@ -25,9 +25,7 @@ def split_skills(skills_str: str) -> List[str]:
     把技能字符串按多种分隔符切分成列表。
     支持: 英文逗号 / 中文逗号 / 顿号 / 分号（中英）/ 斜杠 / 竖线
     """
-    if not skills_str:
-        return []
-    return [s.strip() for s in re.split(r'[,，、;；/|｜]+', str(skills_str)) if s.strip()]
+    return split_labels(skills_str)
 
 
 def parse_skills(skills_str: str) -> List[str]:
@@ -170,7 +168,7 @@ def get_province(city: str) -> str:
 #   2. 天花板 CEIL=92   — 每维度最高 92 分，即使完美匹配也留 8 分区分空间
 #   3. 区间内梯度打分   — 落在要求区间内不直接给满分，按偏离中点程度给 85~92
 #   4. 区间外平滑衰减   — 高斯衰减到保底线，不会骤降到 0
-#   5. 匹配质量分级     — 直接匹配(1.0) > 同义词匹配(0.9) > 邻近技能(0.45)
+#   5. 技能按资料覆盖比例计算，技能顺序不改变分数
 #
 # 最终各维度分数范围: 20 ~ 92，总分范围约 20 ~ 92，有充足区分度
 
@@ -182,48 +180,12 @@ TOTAL_FLOOR = 15   # 严重不匹配的最低分
 TOTAL_CEIL  = 95   # 完美匹配的最高分
 
 
-# 已知易混淆的包含对 — 子串成立但语义不同的技能（黑名单防误判）
-_CONFUSABLE_CONTAINMENT = {('java', 'javascript'), ('javascript', 'java')}
-
-
-def _containment_match(jd_skill_lower: str, seek_set_lower: set) -> bool:
-    """
-    子串包含匹配（L3 级部分匹配）:
-        JD 技能是求职者技能的子串（或反之），如 "pytorch" ⊂ "pytorch框架"。
-
-    防误判规则:
-        - 较短一方长度 ≥ 4（排除 "js"⊂"json" 这类短词误判）
-        - 黑名单对（java ⊄ javascript，语义不同不算匹配）
-    """
-    if len(jd_skill_lower) < 4:
-        return False
-    for s in seek_set_lower:
-        if len(s) < 4:
-            continue
-        if (jd_skill_lower, s) in _CONFUSABLE_CONTAINMENT or (s, jd_skill_lower) in _CONFUSABLE_CONTAINMENT:
-            continue
-        if jd_skill_lower in s or s in jd_skill_lower:
-            return True
-    return False
-
-
 def calc_skill_match_weighted(
     job_skills_str: str,
     seeker_skills_str: str,
     idf_weights: Optional[Dict[str, float]] = None,
 ) -> int:
-    """
-    技能匹配度（TF-IDF 加权 + 匹配质量分级 + 保底机制）
-
-    匹配质量四级分档:
-        - L1 直接匹配:    权重 1.0（技能名完全一致）
-        - L2 同义词匹配:  权重 0.9（如 "Python3"↔"Python"，查 skill_synonyms.SYNONYM_MAP）
-        - L3 子串包含:    权重 0.7（如 "pytorch" ⊂ "pytorch框架"，≥4字符防误判）
-        - L4 邻近技能:    权重 0.45（如 JD要K8s，求职者有Docker，查 ADJACENT_SKILLS）
-        - 无匹配:        权重 0
-
-    最终分数 = FLOOR + raw_ratio × (CEIL - FLOOR)，范围 20~92
-    """
+    """Legacy 20–92 scale, backed by the shared qualification rules."""
     detail = calc_skill_match_detailed(job_skills_str, seeker_skills_str, idf_weights)
     return detail['score']
 
@@ -234,9 +196,7 @@ def calc_skill_match_detailed(
     idf_weights: Optional[Dict[str, float]] = None,
 ) -> dict:
     """
-    技能匹配详细分析（增强版）— 返回分数 + 核心技能缺失数 + 匹配率
-
-    供 calc_adjustments() 使用，实现核心技能硬门槛等严格逻辑。
+    兼容早期脚本的返回结构。按岗位去重要求计算覆盖率，无必选标注时不推断核心项。
 
     返回:
         {
@@ -247,76 +207,16 @@ def calc_skill_match_detailed(
           'job_skill_count': int,     # 岗位要求技能总数
         }
     """
-    from services.skill_synonyms import is_synonym, best_match_in_profile, has_adjacent_skill
-
-    job_skills = [s.strip() for s in (job_skills_str or '').split(',') if s.strip()]
-    seek_skills = [s.strip() for s in (seeker_skills_str or '').split(',') if s.strip()]
-
-    # 岗位无技能要求 → 给 CEIL（不是 100），留区分空间
-    if not job_skills:
-        return {'score': CEIL, 'core_miss_count': 0, 'match_ratio': 1.0,
-                'seeker_skill_count': len(seek_skills), 'job_skill_count': 0}
-
-    # 求职者无技能 → 保底线（不是 0）
-    if not seek_skills:
-        return {'score': FLOOR, 'core_miss_count': len(job_skills), 'match_ratio': 0.0,
-                'seeker_skill_count': 0, 'job_skill_count': len(job_skills)}
-
-    seek_set_lower = {s.lower() for s in seek_skills}
-
-    # 核心技能分界点（前 1/3 为核心）
-    core_threshold = max(len(job_skills) // 3, 1)
-    core_miss_count = 0  # 核心技能缺失计数（用于硬门槛惩罚）
-
-    total_weight = 0.0
-    matched_weight = 0.0
-
-    for idx, jd_skill in enumerate(job_skills):
-        s_lower = jd_skill.lower()
-
-        # IDF 权重（默认 1.0）
-        idf = 1.0
-        if idf_weights and s_lower in idf_weights:
-            idf = idf_weights[s_lower]
-
-        # 核心技能增益（从 1.5 提升到 2.0，强化核心技能重要性）
-        core_bonus = 2.0 if idx < core_threshold else 1.0
-        weight = idf * core_bonus
-        total_weight += weight
-
-        # 匹配质量四级分档（严格递减，用于区分人才）
-        if s_lower in seek_set_lower:
-            # L1 直接匹配 → 1.0（技能名完全一致）
-            matched_weight += weight * 1.0
-        else:
-            matched = best_match_in_profile(jd_skill, seek_skills)
-            if matched:
-                # L2 同义词匹配 → 0.9（如 "Python3"↔"Python"）
-                matched_weight += weight * 0.9
-            elif _containment_match(s_lower, seek_set_lower):
-                # L3 子串包含匹配 → 0.7（如 "pytorch" ⊂ "pytorch框架"）
-                matched_weight += weight * 0.7
-            elif has_adjacent_skill(jd_skill, seek_skills):
-                # L4 邻近技能 → 0.45（如 JD要K8s，求职者有Docker）
-                matched_weight += weight * 0.45
-            else:
-                # 无匹配 — 核心技能缺失则计数（触发硬门槛惩罚）
-                if idx < core_threshold:
-                    core_miss_count += 1
-
-    if total_weight == 0:
-        return {'score': FLOOR, 'core_miss_count': core_miss_count, 'match_ratio': 0.0,
-                'seeker_skill_count': len(seek_skills), 'job_skill_count': len(job_skills)}
-
-    # 原始匹配率 0~1 → 映射到 FLOOR~CEIL 区间
-    raw_ratio = matched_weight / total_weight
-    score = FLOOR + raw_ratio * (CEIL - FLOOR)
+    job = requirements(split_skills(job_skills_str))
+    person = split_skills(seeker_skills_str)
+    covered = job.keys() & evidence(person).keys()
+    ratio = len(covered) / max(len(job), 1)
     return {
-        'score': int(min(max(score, FLOOR), CEIL)),
-        'core_miss_count': core_miss_count,
-        'match_ratio': raw_ratio,
-        'seeker_skill_count': len(seek_skills),
-        'job_skill_count': len(job_skills),
+        'score': int(FLOOR + ratio * (CEIL - FLOOR)),
+        'core_miss_count': 0,  # No required/preferred distinction in raw tags.
+        'match_ratio': ratio,
+        'seeker_skill_count': len(requirements(person)),
+        'job_skill_count': len(job),
     }
 
 
@@ -579,10 +479,10 @@ def calc_total_score(skill: int, exp: int, edu: int, location: int, salary: int)
 
 
 def skill_keys(raw, *, aliases=False):
-    # Expand one side only: different skills may share an ambiguous abbreviation.
-    if aliases:
-        return frozenset(alias for skill in split_skills(raw) for alias in normalize_skill(skill) if alias)
-    return frozenset(filter(None, map(normalize_preprocess, split_skills(raw))))
+    # The job supplies requirements. Only the person's evidence may also
+    # cover a broader version of the named technology.
+    names = split_skills(raw)
+    return frozenset(requirements(names) if aliases else evidence(names))
 
 
 def has_skill_overlap(job_skills_str: str, seeker_skills_str: str) -> bool:

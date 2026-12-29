@@ -10,7 +10,7 @@ from services.enterprise_verification import approved
 from services.match_engine import (
     JOB_FIELDS, PROFILE_FIELDS, apply_pool_normalization, request_scorer, skill_keys, split_skills,
 )
-from services.skill_synonyms import normalize_skill
+from services.skill_claims import requirements
 
 
 def removal_block(session, job):
@@ -103,11 +103,11 @@ def candidates(session, eid, job_id, keyword, page, size, mode=''):
     ranked = []
     for pool in pools.values():
         apply_pool_normalization([row[0] for row in pool])
-        tags = [(name, set(normalize_skill(name))) for name in split_skills(pool[0][2].skills_required)]
+        tags = requirements(split_skills(pool[0][2].skills_required))
         for fit, record, job, status, keys in pool:
             if (mode == 'high' and fit['match_score'] < 85) or (mode == 'pending' and status != 'pending'):
                 continue
-            skills = [name for name, aliases in tags if not keys.isdisjoint(aliases)]
+            skills = [name for key, name in tags.items() if key in keys]
             if query and not any(query in text.casefold() for text in [candidate_name(record), job.title, *skills]):
                 continue
             ranked.append((record, job, status, fit, skills))
@@ -132,10 +132,10 @@ def compare_inputs(session, eid, ids):
     if len({job.id for _, job, *_ in rows}) != 1:
         raise HTTPException(422, '请选择同一岗位的候选人进行对比')
     job = rows[0][1]
-    labels = split_skills(job.skills_required)
+    labels = requirements(split_skills(job.skills_required))
     score = request_scorer()
     projected = {record: _project(record, job, status, score(job, seeker),
-                                  [name for name in labels if not keys.isdisjoint(normalize_skill(name))])
+                                  [name for key, name in labels.items() if key in keys])
                  for record, _, status, seeker, keys in rows}
     return [projected[i] for i in ids], {
         'title': job.title, 'skills_required': labels,

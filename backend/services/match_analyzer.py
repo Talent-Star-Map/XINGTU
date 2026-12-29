@@ -1,32 +1,20 @@
-"""
-人岗匹配分析器 —— 两层分离
-
-第一层 extract_profile_features(): 输出标准化候选人画像
-第二层 compute_match_score():     纯评分函数（可复用于企业端批量匹配）
-第三层 calc_miss_priority():      缺失技能优先级 + reason（建议 #4）
-
-赛题硬指标：JD解析/简历提取/人岗匹配 ≥90%
-
-@owner: 我和吴家（新岗位发现+求职端趋势+企业端市场洞察）
-"""
+"""Shared, deterministic diagnosis for job discovery, learning and recruiting."""
 
 from __future__ import annotations
-import re, os, json, math
 from typing import Callable, Optional
 
 # ──────────────────────────────────────────────
 # Shared fit contract; recommendations and enterprise priority remain separate.
 from services.match_contract import SCORE_VERSION, WEIGHTS, dimensions, location_score, salary_range_k
-# Match credits are bounded; provenance never multiplies any credit.
-CREDIT_SYNONYM = 0.9
-CREDIT_CONTAINMENT = 0.7
-CREDIT_ADJACENT = 0.0
+from services.skill_claims import evidence, family, forms, related, requirements, split_labels
+from services.skill_synonyms import learning_name
+
 DIMENSION_FORMULA = {
-    "skill":        "Σ(weight × level_credit) / Σ(jd_weights)；exact 1.0 / synonym 0.9 / containment 0.7；多源出现不加分",
+    "skill":        "资料中有对应记录的技能数 ÷ 岗位去重技能数。别名只计一次，相关技能不加分。",
     "location":     "同城90，同省72，远程/不限75，信息缺失55，异地25",
-    "experience":   "区间内 85~100 梯度；「X年以上」≥X 饱和 90+；不足高斯衰减(sigma=lo/3)；超出缓衰减至 60",
-    "education":    "达到岗位学历要求100；每差一级减25；用户未填写60，岗位无明确要求80",
-    "salary":       "有重叠: 50+覆盖率×50；无重叠: 50×exp(-(gap/15K)²/2)",
+    "experience":   "区间内按年限计 85–100 分。年限缺失计 50 分，岗位明确不限时计 80 分。",
+    "education":    "达到要求计 100 分，每差一级减 25 分。资料缺失计 60 分，岗位明确不限时计 80 分。",
+    "salary":       "比较月薪范围，交集占较宽区间的比例越大得分越高。单一金额落在区间内计 100 分，无法比较计 70 分。",
 }
 
 
@@ -87,7 +75,7 @@ def extract_profile_features(
 
     elif source_type == "skill_list":
         # 直接是技能列表（来自 profile.skills 字段）
-        skills = [s.strip() for s in source if s and s.strip()]
+        skills = [part for s in source if isinstance(s, str) for part in split_labels(s)]
         education = ""
         experience_years = None
         method = "profile_field"
@@ -133,98 +121,47 @@ def compute_match_score(
     if quality_context is None:
         quality_context = {}
 
-    jd_skills = list(dict.fromkeys(s.strip() for s in job.get("skills", []) if isinstance(s, str) and s.strip()))
+    jd_skills = requirements(job.get("skills") or [])
+    known = evidence(profile["skills"])
+    have, miss = [], []
+    used = set()
 
-    # ── 技能匹配 ──
-    have, miss, extra = [], [], []
-    jd_total_weight = 0.0
-    weighted_score = 0.0
-
-    profile_set_lower = {s.strip().lower() for s in profile["skills"] if s.strip()}
-    jd_set_lower = {s.strip().lower() for s in jd_skills if s.strip()}
-
-    from services.skill_synonyms import (
-        is_synonym, best_match_in_profile,
-        has_adjacent_skill, containment_match, normalize_preprocess, learning_name,
-    )
-
-    for idx, jd_skill in enumerate(jd_skills):
-        s_lower = jd_skill.strip().lower()
-        if not s_lower:
-            continue
-        # 核心度权重：JD 技能列表前 1/3 为核心技能（+0.2）
-        is_core = 0.2 if idx < max(len(jd_skills) // 3, 1) else 0.0
-        weight = 1.0 + is_core
-        jd_total_weight += weight
-
-        # 查找 profile 中的匹配技能（四级分档）
-        matched_skill = best_match_in_profile(jd_skill, profile["skills"])
-        q_info = quality_context.get(jd_skill, {})
-        verified = q_info.get("verified", False)
-        # Source corroboration describes provenance only.
-
-        if matched_skill:
-            # L1 直接匹配 → 1.0 / L2 同义词匹配 → 0.9（如 "Python3"↔"Python"）
-            exact = normalize_preprocess(jd_skill) == normalize_preprocess(matched_skill)
-            credit = 1.0 if exact else CREDIT_SYNONYM
-            weighted_score += weight * credit
-
+    for key, label in jd_skills.items():
+        matched = known.get(key)
+        if matched:
+            used.add(family(matched))
+            info = quality_context.get(matched, quality_context.get(label, {}))
             have.append({
-                "skill": jd_skill,
-                "matched_as": matched_skill,
-                "confidence": q_info.get("confidence", 0.75),
-                "verified": verified,
-                "is_core": is_core > 0,
-                "match_level": "exact" if exact else "synonym",
-                "matched_in_text": True,
+                "skill": label, "matched_as": matched,
+                "confidence": info.get("confidence", 0.75), "verified": info.get("verified", False),
+                "is_core": False,
+                "match_level": "exact" if label.casefold() == matched.casefold() else "synonym",
+                "matched_in_text": info.get("matched_in_text"),
             })
-        else:
-            # L3 子串包含（如 JD "ReactJS" ⊃ 用户 "React"）→ 0.7 部分得分
-            contain_skill = containment_match(jd_skill, profile["skills"])
-            if contain_skill:
-                weighted_score += weight * CREDIT_CONTAINMENT
-                have.append({
-                    "skill": jd_skill,
-                    "matched_as": contain_skill,
-                    "confidence": 0.6,
-                    "verified": verified,
-                    "is_core": is_core > 0,
-                    "match_level": "containment",
-                    "matched_in_text": True,
-                })
-            else:
-                if skill_popularity is None:
-                    if frequency_loader is not None:
-                        skill_popularity = frequency_loader()
-                    elif all_jobs:
-                        from services.job_market import build_market
-                        skill_popularity = build_market((i, j.get("skills")) for i, j in enumerate(all_jobs)).popularity
-                    else:
-                        skill_popularity = {}
-                priority, reason = calc_miss_priority(jd_skill, job, profile["skills"], quality_context, skill_popularity)
-                adjacent = has_adjacent_skill(jd_skill, profile["skills"])
-                if adjacent:
-                    # L4 邻接技能只提示可迁移基础，不能当作已经掌握。
-                    # 仍列入 miss 诚实展示缺口，建议文案会标注「有邻接基础」
-                    weighted_score += weight * CREDIT_ADJACENT
-                miss.append({
-                    "skill": jd_skill,
-                    "learning_name": learning_name(jd_skill),
-                    "priority": priority,
-                    "reason": reason,
-                    "is_core": is_core > 0,
-                    "adjacent": adjacent,
-                })
-
-    # 加分项：用户有但 JD 不需要的技能
-    for ps in profile["skills"]:
-        ps_lower = ps.strip().lower()
-        if not ps_lower:
             continue
-        if ps_lower not in jd_set_lower and not any(is_synonym(ps_lower, jds) for jds in jd_set_lower):
-            extra.append(ps)
 
-    skill_score = weighted_score / max(jd_total_weight, 1) * 100
+        if skill_popularity is None:
+            if frequency_loader is not None:
+                skill_popularity = frequency_loader()
+            elif all_jobs:
+                from services.job_market import build_market
+                skill_popularity = build_market((i, j.get("skills")) for i, j in enumerate(all_jobs)).popularity
+            else:
+                skill_popularity = {}
+        foundation, relation = related(label, known)
+        if foundation:
+            used.add(family(foundation))
+        priority, reason = calc_miss_priority(label, skill_popularity, relation)
+        miss.append({
+            "skill": label, "learning_name": label if len(forms(label)) > 1 else learning_name(label),
+            "priority": priority, "reason": reason, "is_core": False,
+            "adjacent": bool(foundation), "related_as": foundation,
+            "check_version": relation == "核对版本",
+        })
+
+    # Raw tag order is a collection detail, not evidence of a mandatory skill.
+    extra = [s for s in requirements(profile["skills"]).values() if family(s) not in used]
+    skill_score = 100 * len(have) / max(len(jd_skills), 1)
 
     # ── 经验匹配 ──
     exp_score = calc_experience_score(profile.get("experience_years"), job.get("experience", ""))
@@ -247,7 +184,7 @@ def compute_match_score(
     grade = "S" if overall >= 90 else "A" if overall >= 80 else "B" if overall >= 70 else "C" if overall >= 60 else "D"
 
     # ── 改进建议 ──
-    recommendations = generate_recommendations(have, miss, job, quality_context, all_jobs, skill_popularity)
+    recommendations = generate_recommendations(miss)
 
     # ── 具体比较文本 ──
     comparison = {
@@ -256,7 +193,7 @@ def compute_match_score(
     }
 
     # ── 自然语言总结 ──
-    summary = generate_summary(have, miss, job, overall, grade, comparison)
+    summary = generate_summary(have, miss, comparison)
 
     # ── learning_path 入参 ──
     learning_path_input = {
@@ -277,8 +214,15 @@ def compute_match_score(
             'salary': not profile.get('salary_min') and not profile.get('salary_max'),
             'location': not (profile.get('target_city') or profile.get('city')),
         }.items() if missing],
+        "unavailable_job_information": [key for key, missing in {
+            'experience': not job.get('experience'),
+            'education': not job.get('education'),
+            'salary': not comparison['salary'] and bool(profile.get('salary_min') or profile.get('salary_max')),
+            'location': not job.get('location'),
+        }.items() if missing],
         "skills": {"have": have, "miss": miss, "extra": extra},
         "summary": summary,
+        "comparison": comparison,
         "recommendations": recommendations,
         "learning_path_input": learning_path_input,
         "raw_inputs_snapshot": {
@@ -296,55 +240,15 @@ def compute_match_score(
 # 第三层：缺失技能优先级（建议 #4）
 # ──────────────────────────────────────────────
 
-def calc_miss_priority(
-    jd_skill: str,
-    job: dict,
-    profile_skills: list[str],
-    quality_context: dict,
-    skill_popularity: Optional[dict] = None,
-) -> tuple[str, str]:
-    """
-    priority = f(岗位核心度, JD出现频次, 与已有技能邻近度, 学习成本)
-    返回：("high"|"medium"|"low", reason_str)
-    skill_popularity: 预计算的技能频率字典，避免重复遍历全部岗位
-    """
-    from services.skill_synonyms import has_adjacent_skill, normalize_preprocess
-
-    jd_skills = list(dict.fromkeys(s.strip() for s in job.get("skills", []) if isinstance(s, str) and s.strip()))
-    idx = next((i for i, s in enumerate(jd_skills) if s == jd_skill), len(jd_skills))
-    is_core = idx < max(len(jd_skills) // 3, 1)
-
-    freq = (skill_popularity or {}).get(normalize_preprocess(jd_skill), 0.0)
-    adjacent = has_adjacent_skill(jd_skill, profile_skills)
-
-    score = 0
-    reasons = []
-
-    if is_core:
-        score += 3
-        reasons.append("核心技能")
-
-    if freq > 0.5:
-        score += 2
-        reasons.append("高频需求")
-    elif freq >= 0.15:
-        score += 1
-        reasons.append("常见技能")
-
-    if adjacent:
-        score += 1
-        reasons.append("邻接技能已掌握")
-
-    # 核心技能 + 任何出现率 → high
-    if is_core:
-        score = max(score, 4)
-
-    # 高频技能（出现率>50%）最低 medium
-    if freq > 0.5 and score < 2:
-        score = 2
-
-    priority = "high" if score >= 4 else "medium" if score >= 2 else "low"
-    reason_str = "、".join(reasons) if reasons else "基础技能"
-
-    return priority, reason_str
-
+def calc_miss_priority(label: str, popularity: dict[str, float], relation: str) -> tuple[str, str]:
+    """Learning order describes the sample and user's starting point only."""
+    frequency = popularity.get(family(label), 0)
+    if relation == '核对版本':
+        return "medium", "需核对版本"
+    if frequency > 0.5:
+        return "high", "超过半数招聘样本提到这项技能"
+    if frequency >= 0.15:
+        return "medium", "至少 15% 的招聘样本提到这项技能"
+    if relation:
+        return "medium", relation
+    return "low", "资料中暂未找到这项技能"

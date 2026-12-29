@@ -153,7 +153,6 @@ def get_target(job_key):
 def retrieve_jobs(query, context, limit=5):
     """Bound SQL recall, rank on actual skills. Graph IDs never become market IDs."""
     from database import get_session, CrawledJob
-    from services.skill_synonyms import canonical_name
     words = list(dict.fromkeys(re.findall(r'[A-Za-z][A-Za-z0-9+#.]*|[\u4e00-\u9fff]{2,12}', query)))[:8]
     skills = context.get('profile', {}).get('skills', [])
     if not words:
@@ -175,17 +174,15 @@ def retrieve_jobs(query, context, limit=5):
     finally:
         session.close()
 
-    known = {canonical_name(s) for s in skills if isinstance(s, str)}
-    for job in result:
-        matched = [s for s in job['skills'] if isinstance(s, str) and canonical_name(s) in known]
-        job['matched_skills'] = matched
-        job['recommendation_basis'] = '已填技能交集：' + '、'.join(matched) if matched else '符合本次检索方向，能力是否匹配还需核对'
     from services.match_analyzer import extract_profile_features,compute_match_score
     features=extract_profile_features(skills,'skill_list')
     basic=context.get('profile',{}).get('basic',{})
     features.update(education=basic.get('degree',''),experience_years=basic.get('years'),target_city=city)
     for job in result:
         analysis=compute_match_score(features,job,{}, {},result)
+        matched = [s['skill'] for s in analysis['skills']['have']]
+        job['matched_skills'] = matched
+        job['recommendation_basis'] = '已填技能交集：' + '、'.join(matched) if matched else '符合本次检索方向，能力是否匹配还需核对'
         job['fit_score']=analysis['overall']
         job['score_version']=analysis.get('score_version')
         job['missing_information']=analysis.get('missing_information',[])

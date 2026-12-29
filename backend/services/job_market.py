@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import chain
 from services.public_snapshot import PublicSnapshot
 
-from services.skill_synonyms import canonical_name, normalize_preprocess, normalize_skill
+from services.skill_claims import evidence, family, forms, requirements
 from services.posting_evidence import recruitment_filter
 
 
@@ -17,6 +17,7 @@ from services.posting_evidence import recruitment_filter
 class SkillMarket:
     postings: dict[str, list[int]]
     popularity: dict[str, float]
+    versioned: dict[int, frozenset[str]]
     total: int
     tagged: int
 
@@ -25,33 +26,43 @@ class SkillMarket:
         # A pair of aliases in one profile must not receive two votes.
         groups = {}
         for name in skills:
-            key = normalize_preprocess(name)
+            key = family(name)
             if key:
-                groups.setdefault(canonical_name(name), set()).update(self.postings.get(key, ()))
+                groups.setdefault(key, self.postings.get(key, ()))
         counts = Counter(chain.from_iterable(groups.values()))
-        # A deterministic tie break preserves the original order of the pool.
-        return sorted(counts, key=lambda job_id: (-counts[job_id], job_id))[:limit]
+        # Version-specific posts require at least one supported claim. Count
+        # family-only interest as a tie-breaker, never a qualification.
+        known = evidence(skills).keys()
+        direct = {job_id: len(keys & known) for job_id, keys in self.versioned.items() if job_id in counts}
+        eligible = (job_id for job_id in counts if direct.get(job_id, 1))
+        return sorted(eligible, key=lambda i: (-direct.get(i, counts[i]), -counts[i], i))[:limit]
 
 
 def build_market(rows) -> SkillMarket:
     postings = {}
-    variants = {}
+    variants, versioned = {}, {}
     total = tagged = 0
     for job_id, tags in rows:
         total += 1
         unique = set()
+        needs_version = False
         for tag in tags if isinstance(tags, list) else ():
             if not isinstance(tag, str):
                 continue
             if tag not in variants:
-                variants[tag] = tuple(normalize_skill(tag))
-            unique.update(variants[tag])
+                variants[tag] = forms(tag)
+            keys = variants[tag]
+            if keys:
+                unique.add(keys[-1])
+                needs_version |= len(keys) > 1
+        if needs_version:
+            versioned[job_id] = frozenset(requirements(tags))
         if unique:
             tagged += 1
         for key in unique:
             postings.setdefault(key, []).append(job_id)
     frequency = {k: round(len(ids) / total, 3) for k, ids in postings.items()}
-    return SkillMarket(postings, frequency, total, tagged)
+    return SkillMarket(postings, frequency, versioned, total, tagged)
 
 
 def _scan() -> SkillMarket:

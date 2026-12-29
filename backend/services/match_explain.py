@@ -1,104 +1,63 @@
-"""
-人岗匹配解释层（从 match_analyzer.py 拆出）
-
-职责：
-  - generate_summary():           诊断结果的自然语言总结
-  - generate_recommendations():   按缺失技能优先级生成改进建议
-
-v2 变更（2026-08-29）：
-  - generate_recommendations 新增 skill_popularity 参数：调用方已预计算
-    全岗位池技能频率时直接查表，不再对每个 miss 技能重复遍历 1500+ 岗位
-    （旧版在 10 个 miss 时会多跑 10 次全池统计）。
-  - 建议文案区分「完全缺失 / 有邻接技能」两种情形，给用户更准确的预期。
-
-@owner: 张boy（人岗匹配模块）
-"""
-
-from __future__ import annotations
-from typing import Optional
+"""Describe what the current documents support and what still needs checking."""
 
 
-def generate_summary(have: list[dict], miss: list[dict], job: dict,
-                     overall: float, grade: str,
-                     comparison: Optional[dict] = None) -> str:
-    """自然语言总结，包含经验和薪资的具体比较"""
-    title = job.get("title", "目标岗位")
-    have_count = len(have)
-    miss_count = len(miss)
-    high_priority = sum(1 for s in miss if s.get("priority") == "high")
+def _duration(years):
+    months = round(years * 12)
+    if abs(months / 12 - years) < .001:
+        whole, remain = divmod(months, 12)
+        parts = [f"{whole} 年"] if whole or not remain else []
+        if remain:
+            parts.append(f"{remain} 个月")
+        return " ".join(parts)
+    return f"{round(years, 2):g} 年"
 
-    parts = []
-    parts.append(f"您的匹配度为 {int(overall)} 分（等级 {grade}），与「{title}」共 {have_count} 项技能匹配")
 
-    if comparison and comparison.get('experience'):
-        exp = comparison['experience']
-        if exp.get('user_exp') is not None:
-            if exp.get('diff', 0) == 0:
-                parts.append(f"经验完全匹配（{exp['user_exp']:.0f}年 vs JD要求{exp['jd_exp']}）")
-            elif exp['diff'] > 0:
-                parts.append(f"经验超出要求（{exp['user_exp']:.0f}年 vs JD要求{exp['jd_exp']}，多{exp['diff']:.0f}年）")
-            else:
-                parts.append(f"经验略有差距（{exp['user_exp']:.0f}年 vs JD要求{exp['jd_exp']}，差{abs(exp['diff']):.0f}年）")
-        elif exp.get('jd_exp'):
-            parts.append(f"JD要求{exp['jd_exp']}（您未填写工作经验）")
-
-    if comparison and comparison.get('salary'):
-        sal = comparison['salary']
-        if sal.get('overlap') is not None:
-            if sal['overlap'] > 0:
-                parts.append(f"薪资范围重叠度{sal['overlap']*100:.0f}%（期望{sal['user_range']} vs JD {sal['jd_range']}）")
-            else:
-                dist = sal.get('distance', 0)
-                parts.append(f"薪资无重叠（期望{sal['user_range']} vs JD {sal['jd_range']}，相差约{dist}K）")
-
-    if miss_count > 0:
-        parts.append(f"存在 {miss_count} 项技能缺口")
-        if high_priority > 0:
-            parts.append(f"其中 {high_priority} 项为高优缺口")
+def generate_summary(have, miss, comparison=None) -> str:
+    total = len(have) + len(miss)
+    if total:
+        parts = [f"你的资料覆盖了 {len(have)}/{total} 项岗位技能"]
+        if miss:
+            priority = sorted(miss, key=_order)
+            parts.append("优先核对" + "、".join(s["skill"] for s in priority[:2]))
     else:
-        parts.append("已与该岗位基本匹配，建议投递")
+        parts = ["该岗位没有可比对的技能标签"]
 
-    return "，".join(parts) + "。"
-
-
-def _popularity_lookup(skill: str, skill_popularity: Optional[dict],
-                       all_jobs: Optional[list[dict]], job: dict) -> float:
-    """查技能流行度：优先用预计算表，否则回退全池统计（离线兜底用）"""
-    if skill_popularity is not None:
-        from services.skill_synonyms import normalize_preprocess
-        return skill_popularity.get(normalize_preprocess(skill), 0.0)
-    if all_jobs:
-        from services.skill_synonyms import get_skill_popularity
-        return get_skill_popularity(skill, all_jobs)
-    return 0.0
-
-
-def generate_recommendations(have: list[dict], miss: list[dict], job: dict,
-                             quality_context: dict,
-                             all_jobs: Optional[list[dict]] = None,
-                             skill_popularity: Optional[dict] = None) -> list[str]:
-    """按缺失技能优先级生成改进建议（最多 5 条）
-
-    skill_popularity: 预计算的技能频率表（recommend 接口传入，避免逐技能全池遍历）
-    """
-    recs = []
-    miss_sorted = sorted(
-        miss,
-        key=lambda s: ({"high": 0, "medium": 1, "low": 2}.get(s.get("priority", "low"), 2))
-    )
-
-    for item in miss_sorted[:5]:
-        skill = item["skill"]
-        freq = _popularity_lookup(skill, skill_popularity, all_jobs, job)
-        reason = item.get("reason", "")
-        adjacent = item.get("adjacent", False)
-        base = "有相关邻接技能，" if adjacent else ""
-
-        if freq > 0.5:
-            recs.append(f"优先补 {skill}（该技能在 {freq*100:.0f}% 的目标岗位中出现，{base}{reason}）")
-        elif item.get("priority") == "high":
-            recs.append(f"建议掌握 {skill}（岗位要求的核心技能，{base}{reason}）")
+    comparison = comparison or {}
+    exp = comparison.get('experience')
+    if exp:
+        years = exp['user_exp']
+        gap = exp['diff']
+        if gap < 0:
+            parts.append(f"经验比岗位要求少 {_duration(-gap)}")
+        elif gap > 0:
+            parts.append(f"经验比岗位列出的年限多 {_duration(gap)}")
         else:
-            recs.append(f"可选学 {skill}（{base}{reason}）")
+            parts.append(f"{_duration(years)}经验符合岗位年限要求")
 
-    return recs
+    sal = comparison.get('salary')
+    if sal:
+        if sal['common'] is None:
+            parts.append(f"期望与岗位月薪相差 {sal['distance']:g}K")
+        else:
+            low, high = sal['common']
+            shared = f"{low:g}K" if low == high else f"{low:g}–{high:g}K"
+            parts.append(f"双方月薪范围的交集为 {shared}")
+    return "。".join(parts) + "。"
+
+
+def _order(item):
+    return {"high": 0, "medium": 1, "low": 2}.get(item.get("priority"), 2)
+
+
+def generate_recommendations(miss: list[dict]) -> list[str]:
+    suggestions = []
+    for item in sorted(miss, key=_order)[:5]:
+        skill = item["skill"]
+        source = item.get("related_as")
+        if item.get("check_version"):
+            suggestions.append(f"岗位提到 {skill}，资料中写的是 {source}。请核对项目实际使用的版本。")
+        elif source:
+            suggestions.append(f"你有 {source} 的相关基础。请补充使用 {skill} 的具体经历，或先安排练习。")
+        else:
+            suggestions.append(f"如果用过 {skill}，请在对应项目中说明自己的工作和结果。")
+    return suggestions
