@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../lib/textInput'
 import { useState, useEffect, useRef, useLayoutEffect } from 'react'
 import { X, Send, Loader2 } from 'lucide-react'
 
@@ -181,7 +182,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
             ref={field} value={input} maxLength={2000} aria-label="输入消息"
             onChange={e => edit(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat && e.keyCode !== 229) {
+              if (e.key === 'Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat) {
                 e.preventDefault()
                 handleSend()
               }

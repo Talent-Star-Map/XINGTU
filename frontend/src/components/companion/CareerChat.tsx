@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, ArrowUpRight, BriefcaseBusiness, FilePenLine, FolderGit2, History,
@@ -222,7 +223,7 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
       <textarea className={expanded ? 'is-expanded' : ''} ref={field} value={draft.text} onChange={e => update({ text: e.target.value })} maxLength={4000}
         rows={compact ? 1 : 2} aria-label="和小星对话" placeholder={busy ? '可以先写下一个问题…' : '输入岗位、技能或你的经历…'}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !busy
+          if (e.key === 'Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat && !e.shiftKey && !e.altKey && !busy
               && window.matchMedia('(pointer: fine)').matches) {
             e.preventDefault()
             e.currentTarget.form?.requestSubmit()

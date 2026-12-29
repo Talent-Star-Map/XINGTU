@@ -1,3 +1,4 @@
+import LiveSearchInput from '../LiveSearchInput'
 import { useState } from 'react'
 import { Check, Plus, Search, X } from 'lucide-react'
 
@@ -54,8 +55,8 @@ export default function ManualSkillInput({ tags, onTagsChange }: Props) {
     <div className="flex gap-2 xt-search">
       <div className="relative flex-1 min-w-0">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 xt-muted pointer-events-none" />
-        <input value={search} onChange={e => setSearch(e.target.value)} maxLength={80}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
+        <LiveSearchInput value={search} onValueChange={setSearch} maxLength={80}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); add() } }}
           aria-label="搜索或添加技能" placeholder="搜索或输入技能名称" className="w-full pl-10 pr-8" />
         {!!search && <button onClick={() => setSearch('')} aria-label="清除技能搜索"
           className="absolute top-1/2 right-1 -translate-y-1/2 p-2"><X className="size-4" /></button>}

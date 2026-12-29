@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useMatchSession } from '../../lib/matchSession'
 
@@ -111,7 +112,7 @@ export default function LearningChat({ jobId, title, phases, remaining }: Props)
       </div>
       <div className="p-4 border-t flex gap-2" style={{ borderColor: 'var(--color-outline-variant)' }}>
         <input maxLength={2000} value={draft} ref={input} onChange={e => setDraft(e.target.value)} readOnly={pending}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) void send() }}
+          onKeyDown={e => { if (e.key === 'Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat) void send() }}
           aria-label="学习问题" placeholder={pending ? '等待回答…' : '输入学习问题'} className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-sm"
           style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }} />
         <button onClick={pending ? editAgain : send} disabled={!pending && !draft.trim()}

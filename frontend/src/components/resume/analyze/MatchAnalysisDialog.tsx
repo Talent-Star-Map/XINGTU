@@ -1,3 +1,4 @@
+import LiveSearchInput from '../../LiveSearchInput'
 import { useMatchSession } from '../../../lib/matchSession'
 import { useRef, useEffect, useState } from 'react'
 import ActionDialog from '../../ActionDialog'
@@ -166,7 +167,7 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
             <fieldset className="flex-1 min-h-0 min-w-0 overflow-auto px-6 py-4" disabled={analyzing}>
               <div className="relative mb-3">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
-                <input ref={searchField} aria-label="搜索目标岗位" value={keyword} onChange={e => { setKeyword(e.target.value); setSelected(null); setProblem('') }}
+                <LiveSearchInput ref={searchField} aria-label="搜索目标岗位" value={keyword} onValueChange={term => { setKeyword(term); setSelected(null); setProblem('') }}
                   placeholder="搜岗位名、公司或技能，如 Python、后端"
                   className="w-full h-10 pl-9 pr-3 rounded-xl text-sm border outline-none"
                   style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />

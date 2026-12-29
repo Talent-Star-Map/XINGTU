@@ -1,3 +1,4 @@
+import LiveSearchInput from '../LiveSearchInput'
 import { useMemo, useRef, useState } from 'react'
 import { ChevronRight, Search, X } from 'lucide-react'
 import { kind, type GraphNode } from './JobGraphCanvas'
@@ -35,7 +36,7 @@ export default function NodeListPanel({ nodes, onSelect, primary }: Props) {
   return <aside className="kg-list" aria-label="节点目录">
     <div className="kg-search">
       <Search size={15} aria-hidden />
-      <input ref={field} aria-label="搜索节点" value={query} type="text" onChange={e=>search(e.target.value)}
+      <LiveSearchInput ref={field} aria-label="搜索节点" value={query} type="text" onValueChange={search}
         onKeyDown={e=>{if(e.key==='Escape' && query){e.stopPropagation();search('')}}}
         placeholder={primary==='Recruitment' ? '在本页搜职位、企业或城市' : '搜索'+kind[primary].name} />
       {query ? <button onClick={()=>{search('');field.current?.focus()}} aria-label="清空搜索"><X size={16}/></button> :

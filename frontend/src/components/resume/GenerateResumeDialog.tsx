@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, ChevronDown, FileText, Loader2, Plus, Sparkles, X } from 'lucide-react'
 import type { EditorResume } from './editor/types'
@@ -243,7 +244,7 @@ export default function GenerateResumeDialog({
             <div className="compose-add">
               <input value={newSkill} aria-label="添加技能" placeholder="添加技能，多个用逗号分开" maxLength={300}
                 onChange={e => typeSkill(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); addSkill() } }}/>
+                onKeyDown={e => { if (e.key === 'Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat) { e.preventDefault(); addSkill() } }}/>
               <button type="button" disabled={!newSkill.trim()} onClick={addSkill}>添加</button>
             </div>
             <details open={!ctx.projectCount && !ctx.workCount && !ctx.hasBio || undefined}>

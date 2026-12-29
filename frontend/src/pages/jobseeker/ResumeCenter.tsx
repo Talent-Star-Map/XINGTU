@@ -1,3 +1,5 @@
+import LiveSearchInput from '../../components/LiveSearchInput'
+import { isCompositionKey } from '../../lib/textInput'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, LayoutGrid, List, MoreHorizontal, Plus, Wand2, Pencil, Trash2, Share2, Loader2, FileText, X, Upload, Copy, Video } from 'lucide-react'
@@ -534,7 +536,7 @@ export default function ResumeCenter() {
         <div className="resume-filters max-w-[1400px] mx-auto px-4 sm:px-8 py-3 flex items-center justify-between gap-3">
           <div className="relative w-72">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
-            <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)} aria-label="搜索简历或岗位" type="search" placeholder="搜索简历"
+            <LiveSearchInput value={searchQuery} onValueChange={setSearchQuery} aria-label="搜索简历或岗位" type="search" placeholder="搜索简历"
               className="w-full h-9 pl-9 pr-3 rounded-lg text-sm border outline-none"
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
           </div>
@@ -619,7 +621,7 @@ export default function ResumeCenter() {
           {action.mode === 'rename' ?
             <input autoFocus maxLength={200} aria-label="简历新名称" value={renameDraft} disabled={!!busy}
               onChange={e => setRenameDraft(e.target.value)} onFocus={e => e.target.select()}
-              onKeyDown={e => { if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault() }}/> :
+              onKeyDown={e => { if (isCompositionKey(e.nativeEvent) && e.key === 'Enter') e.preventDefault() }}/> :
             <p>删除后无法恢复「{displayTitle(action.card)}」，这份简历的分享链接也会失效。</p>}
           {dialogError && <p role="alert">{dialogError}</p>}
           <div className="flex items-center justify-end gap-2">

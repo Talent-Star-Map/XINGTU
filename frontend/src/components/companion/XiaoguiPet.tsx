@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
@@ -185,7 +186,7 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
       if (!root.current?.contains(target) && !dock.current?.contains(target)) setOpen(false)
     }
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) closePanel()
+      if (event.key === 'Escape' && !event.defaultPrevented && !isCompositionKey(event)) closePanel()
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)

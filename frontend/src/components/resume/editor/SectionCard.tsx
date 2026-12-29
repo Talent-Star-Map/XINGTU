@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../lib/textInput'
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Sparkles, ArrowUp, ArrowDown, Trash2, Loader2 } from 'lucide-react'
 import { SECTION_ICONS } from './icons'
@@ -64,6 +65,7 @@ function SectionCardImpl({
             onChange={(e) => setRenameValue(e.target.value)}
             onBlur={commitRename}
             onKeyDown={(e) => {
+              if (isCompositionKey(e.nativeEvent) || e.repeat) return
               if (e.key === 'Enter') commitRename()
               if (e.key === 'Escape') { setRenameValue(title); setIsRenaming(false) }
             }}

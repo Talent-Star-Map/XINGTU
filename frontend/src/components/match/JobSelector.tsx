@@ -1,3 +1,4 @@
+import LiveSearchInput from '../LiveSearchInput'
 import { useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown, Check } from 'lucide-react'
 import { useLocations } from './regionData'
@@ -89,7 +90,7 @@ export default function JobSelector({
       <div className="xt-search flex items-center gap-2 sm:gap-3 flex-wrap">
         <div className="relative flex-1 min-w-0">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 pointer-events-none" />
-          <input ref={input} value={keyword} onChange={e => onFiltersChange({ ...filters, keyword: e.target.value })}
+          <LiveSearchInput ref={input} value={keyword} onValueChange={term => onFiltersChange({ ...filters, keyword: term })}
             placeholder={recommended ? '搜索全部岗位' : '搜索职位、技能或公司'}
             aria-label="搜索职位、技能或公司" className="w-full pl-10 pr-10" />
           {keyword && <button onClick={() => { onFiltersChange({ ...filters, keyword: '' }); input.current?.focus() }}

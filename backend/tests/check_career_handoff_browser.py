@@ -1,7 +1,7 @@
 """Run with Playwright and the local Vite app. All API calls stay in memory."""
 import os
 from collections import Counter
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -54,6 +54,11 @@ def exercise(browser, width):
     page.goto(os.getenv("CAREER_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/") + "/#/ai-chat")
     field = page.get_by_role("textbox", name="和小星对话")
     field.fill(original)
+    # On some IMEs the confirmation key arrives just after compositionend.
+    for event in ({"key": "Enter", "isComposing": True}, {"key": "Enter", "keyCode": 229}):
+        field.dispatch_event("keydown", event)
+    expect(field).to_have_value(original)
+    assert not turns
     page.get_by_role("button", name="添加 GitHub 仓库").click()
     url = "https://github.com/example/fixture"
     repo = page.get_by_role("textbox", name="GitHub 仓库")
@@ -218,10 +223,59 @@ def exercise_attachments(browser, width):
     page.close()
 
 
+def exercise_search_composition(browser, width):
+    """The original results stay usable while the system input method is open."""
+    page = browser.new_page(viewport={"width": width, "height": 810}, has_touch=width < 500)
+    requests = []
+
+    def mock(route):
+        url = urlsplit(route.request.url)
+        if url.hostname not in {"localhost", "127.0.0.1"}:
+            return route.abort()
+        if not url.path.startswith("/api/"):
+            return route.continue_()
+        if url.path == "/api/jobs":
+            query = parse_qs(url.query).get("keyword", [""])[0]
+            requests.append(query)
+            return route.fulfill(json={"success": True, "total": 1, "data": [
+                {"id": 1, "title": query or "原岗位", "company": "示例公司", "skills": ["Python"]},
+            ]})
+        route.fulfill(json={"success": True, "data": []})
+
+    page.route("**/*", mock)
+    page.add_init_script("""
+        localStorage.xingtu_role = 'jobseeker'
+        localStorage.xingtu_token = 'fixture'
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:1, username:'测试'})
+    """)
+    page.goto(os.getenv("CAREER_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/") + "/#/match")
+    box = page.get_by_label("搜索职位、技能或公司")
+    expect(page.get_by_role("button", name="原岗位 示例公司")).to_be_visible()
+    box.focus()
+    cdp = page.context.new_cdp_session(page)
+    for fragment in ("kai", "kai fa"):
+        cdp.send("Input.imeSetComposition", {
+            "text": fragment, "selectionStart": len(fragment), "selectionEnd": len(fragment),
+        })
+        page.wait_for_timeout(350)  # Each pause outlasts the normal keyboard debounce.
+        expect(box).to_have_value(fragment)
+        expect(page.get_by_role("button", name="原岗位 示例公司")).to_be_visible()
+        assert requests == [""], requests
+    cdp.send("Input.insertText", {"text": "开发"})
+    expect(page.get_by_role("button", name="开发 示例公司")).to_be_visible()
+    expect(box).to_be_focused()
+    assert requests == ["", "开发"], requests
+    box.fill("")
+    expect(page.get_by_role("button", name="原岗位 示例公司")).to_be_visible()
+    assert requests == ["", "开发", ""], requests
+    page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         chromium = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         for viewport in (320, 1440):
+            exercise_search_composition(chromium, viewport)
             exercise(chromium, viewport)
             exercise_attachments(chromium, viewport)
         chromium.close()

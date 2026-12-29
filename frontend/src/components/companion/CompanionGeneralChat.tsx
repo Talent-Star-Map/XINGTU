@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Send, Square, RotateCcw } from 'lucide-react'
 
@@ -91,7 +92,7 @@ export default function CompanionGeneralChat({ active, authenticated }: { active
       <textarea id="xiaogui-chat-input" ref={input} value={draft} onChange={event => setDraft(event.target.value)} maxLength={2000} rows={2} disabled={!authenticated}
         placeholder={authenticated ? '和小星聊聊…' : '登录后开启聊天'}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(draft) }
+          if (event.key === 'Enter' && !event.shiftKey && !isCompositionKey(event.nativeEvent) && !event.repeat) { event.preventDefault(); void send(draft) }
         }} />
       {sending ? <button type="button" className="xiaogui-chat-send" aria-label="停止回答" onClick={() => request.current?.abort()}><Square size={16} /></button>
         : <button type="submit" className="xiaogui-chat-send" disabled={!authenticated || !draft.trim()} aria-label="发送消息"><Send size={18} /></button>}

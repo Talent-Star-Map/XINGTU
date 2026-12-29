@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, Loader2, RefreshCw, Search } from 'lucide-react'
 import { LoadIssue, Pager, Panel } from '../../components/Management'
@@ -150,7 +151,7 @@ export default function AdminClassificationReview({beforeLeave}:{beforeLeave?:Le
       <label className="hire-search"><Search size={17}/>
         <input type="search" disabled={!!busy} aria-label="搜索待分类岗位" maxLength={150} placeholder="搜索岗位名称或企业" value={term}
           onCompositionStart={()=>setComposing(true)} onCompositionEnd={e=>{setTerm(e.currentTarget.value);setComposing(false)}}
-          onKeyDown={e=>{if (e.key==='Enter' && !e.nativeEvent.isComposing) apply()}} onChange={e=>setTerm(e.target.value)}/>
+          onKeyDown={e=>{if (e.key==='Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat) apply()}} onChange={e=>setTerm(e.target.value)}/>
       </label>
       <select aria-label="审核状态" disabled={!!busy} value={status} onChange={e=>filter(e.target.value)}>
         <option value="all">全部状态</option>

@@ -1,3 +1,4 @@
+import LiveSearchInput from '../../components/LiveSearchInput'
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Mail, RefreshCw, Search, X } from 'lucide-react'
 import ChatDialog from '../../components/ChatDialog'
@@ -145,8 +146,8 @@ export default function TalentSearch() {
         </select>
         <label className="hire-search">
           <Search size={17}/>
-          <input type="search" maxLength={100} value={query} aria-label="搜索候选人代号、岗位或匹配技能" placeholder="搜索代号、岗位或匹配技能"
-            onChange={e=>setQuery(e.target.value)}/>
+          <LiveSearchInput type="search" maxLength={100} value={query} aria-label="搜索候选人代号、岗位或匹配技能" placeholder="搜索代号、岗位或匹配技能"
+            onValueChange={setQuery}/>
         </label>
       </div>
       <div className="hire-result-state">

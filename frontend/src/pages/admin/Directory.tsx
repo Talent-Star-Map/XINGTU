@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../lib/textInput'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Search, X } from 'lucide-react'
 import { LoadIssue, Pager, Panel } from '../../components/Management'
@@ -62,7 +63,7 @@ export function useDirectory<T extends {id:number}>({route,title,placeholder,siz
         <input aria-label="搜索" type="search" value={term} maxLength={180}
           placeholder={placeholder} onChange={e => setTerm(e.target.value)}
           onCompositionStart={()=>setComposing(true)} onCompositionEnd={e=>{setTerm(e.currentTarget.value);setComposing(false)}}
-          onKeyDown={e=>{if (e.key === 'Enter' && !e.nativeEvent.isComposing) apply()}}/>
+          onKeyDown={e=>{if (e.key === 'Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat) apply()}}/>
       </label>
       {filter && <select aria-label={filter.label} value={value} onChange={e=>{
         setValue(e.target.value)
