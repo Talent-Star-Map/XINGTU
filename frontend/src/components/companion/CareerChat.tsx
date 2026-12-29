@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import CareerMemoryFact from './CareerMemoryFact'
 import { petAsset } from '../../lib/companion'
-import { useCareerSession } from './useCareerSession'
+import { useCareerView } from './CareerProvider'
 import { draftUrl } from '../../lib/resumeLinks'
 import { MessageRow, Results } from './CareerResults'
 import './career-chat.css'
@@ -17,8 +17,8 @@ const prompts = [
   { text: '近期岗位的技能要求有哪些变化？', icon: TrendingUp, detail: '查看岗位趋势' },
 ]
 
-export default function CareerChat({ compact = false, active = true }: { compact?: boolean; active?: boolean }) {
-  const session = useCareerSession(active)
+export default function CareerChat({ compact = false }: { compact?: boolean }) {
+  const session = useCareerView()
   const live = useRef(session)
   live.current = session
   const { threads, tid, select, refresh, newThread, messages, status, events, failure, fail,
@@ -71,12 +71,12 @@ export default function CareerChat({ compact = false, active = true }: { compact
     showBelow(false)
     expand(false)
     toggleRepo(false)
-  }, [tid, active])
+  }, [tid])
 
   // Do not jump to the bottom when a person has scrolled up to check an earlier answer.
   useLayoutEffect(() => {
     const el = log.current
-    if (!el || !active || empty) return
+    if (!el || empty) return
     const latest = messages[messages.length - 1]
     if (latest?.role === 'user' && latest.id !== lastSent.current) {
       lastSent.current = latest.id
@@ -92,7 +92,7 @@ export default function CareerChat({ compact = false, active = true }: { compact
     if (answer && !failure && !events.length && answer.offsetHeight > el.clientHeight - 48) {
       el.scrollTop = Math.max(0, answer.offsetTop - 42)
     } else el.scrollTop = el.scrollHeight
-  }, [active, empty, events, messages, status, failure, slow, memory])
+  }, [empty, events, messages, status, failure, slow, memory])
 
   function jump() {
     stick.current = true
@@ -122,6 +122,7 @@ export default function CareerChat({ compact = false, active = true }: { compact
       </div>
     </div>
 
+    <div className="career-transcript">
     <div className="career-scroll" ref={log} onScroll={e => {
       const el = e.currentTarget
       stick.current = el.scrollHeight - el.clientHeight - el.scrollTop < 36
@@ -163,13 +164,14 @@ export default function CareerChat({ compact = false, active = true }: { compact
             fail(undefined)
             field.current?.focus()
           }}>填回原问题</button>}
-          {failure.recover && <button className="career-link" onClick={refresh}>重新连接</button>}
+          {failure.recover && <button className="career-link" onClick={() => void refresh()}>重新连接</button>}
           {!failure.retry && !failure.recover && <button className="career-link" onClick={() => fail(undefined)}>知道了</button>}
         </div>
       </div>}
     </div>
 
     {below && <button className="career-below" onClick={jump}><ArrowDown size={16}/>查看最新消息</button>}
+    </div>
     {memory && <aside className="career-memory" aria-label="个人记忆">
       <div className="career-row"><strong>个人记忆</strong><button className="career-link" onClick={() => setMemory(null)}>关闭</button></div>
       <label><input type="checkbox" checked={remember} disabled={disabled} onChange={e => void toggleRemember(e.target.checked)}/>
@@ -191,17 +193,19 @@ export default function CareerChat({ compact = false, active = true }: { compact
       toggleRepo(false)
       void send()
     }}>
+      <div className="career-materials">
       {!!draft.files.length && <div className="career-files">
         {draft.files.map(item => <span key={item.id}>
           <span>{item.name}</span><button type="button" aria-label={'移除' + item.name} onClick={() => removeFile(item)}><X size={16}/></button>
         </span>)}
       </div>}
       {(uploading || !!draft.files.length) && <p role="status">{uploading ? '正在上传…' : '文件仅用于本次提问，1 小时后失效。'}</p>}
-      {!compact && (repo || draft.github) && <div className="career-repo">
+      {(repo || draft.github) && <div className="career-repo">
         <input type="url" value={draft.github} onChange={e => update({ github: e.target.value })} maxLength={300}
           placeholder="GitHub 公开仓库链接，只读不执行" aria-label="GitHub 仓库"/>
         <button type="button" aria-label="移除仓库" onClick={() => { toggleRepo(false); update({ github: '' }) }}><X size={17}/></button>
       </div>}
+      </div>
       <textarea className={expanded ? 'is-expanded' : ''} ref={field} value={draft.text} onChange={e => update({ text: e.target.value })} maxLength={4000}
         rows={compact ? 1 : 2} aria-label="和小星对话" placeholder={busy ? '可以先写下一个问题…' : '输入岗位、技能或你的经历…'}
         onKeyDown={e => {

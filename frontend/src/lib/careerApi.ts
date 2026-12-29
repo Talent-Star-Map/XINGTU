@@ -1,10 +1,13 @@
 export type CareerEvent = { event: string; [key: string]: any }
 export type CareerThread = { id: string; title: string; metadata?: Record<string, any> }
 const initialization = new Map<string, Promise<CareerThread[]>>()
-const token = () => localStorage.getItem('xingtu_token') || ''
+export function careerToken() {
+  try { return localStorage.getItem('xingtu_token') || '' }
+  catch { return '' }
+}
 export async function careerApi(path: string, method = 'GET', body?: unknown) {
   const response = await fetch('/api/career-assistant' + path, {
-    method, headers: { Authorization: `Bearer ${token()}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    method, headers: { Authorization: `Bearer ${careerToken()}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const data = await response.json()
@@ -13,7 +16,7 @@ export async function careerApi(path: string, method = 'GET', body?: unknown) {
 }
 export async function careerTurn(thread: string, body: unknown, onEvent: (e: CareerEvent) => void, signal: AbortSignal) {
   const response = await fetch(`/api/career-assistant/threads/${thread}/turn`, {
-    method: 'POST', signal, headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', signal, headers: { Authorization: `Bearer ${careerToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
   if (!response.ok || !response.body) {
     const error = await response.json().catch(() => ({}))
@@ -49,11 +52,11 @@ export function careerThreadKey() {
   } catch {return 'xingtu_career_thread:current'}
 }
 export function initializeCareer() {
-  const actor=token()
+  const actor=careerToken()
   if (!initialization.has(actor)) {
     const promise=(async()=>{
       let rows=await careerApi('/threads') as CareerThread[]
-      if (!rows.length && token()===actor) rows=[await careerApi('/threads','POST')]
+      if (!rows.length && careerToken()===actor) rows=[await careerApi('/threads','POST')]
       return rows
     })().finally(()=>initialization.delete(actor))
     initialization.set(actor,promise)

@@ -43,7 +43,9 @@ function loadPreferences() {
 
 function petViewport() {
   const scale = (parseFloat(getComputedStyle(document.documentElement).zoom) || 1) * (parseFloat(getComputedStyle(document.body).zoom) || 1)
-  return { width: window.innerWidth / scale, height: window.innerHeight / scale, scale }
+  const visual = window.visualViewport
+  return { width: window.innerWidth / scale, height: Math.min(visual?.height ?? innerHeight, innerHeight) / scale,
+    top: (visual?.offsetTop || 0) / scale, scale }
 }
 
 function clampToViewport(point: Point, size: number): Point {
@@ -83,8 +85,9 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   const root = useRef<HTMLDivElement>(null)
   const size = PET_SIZES[preferences.size]
   const effectiveSize = docked ? 36 : preferences.collapsed ? 52 : size
-  const view = petViewport()
-  const panelScale = Math.min(PET_PANEL_SCALES[preferences.size], Math.max(0.1, (view.width - 24) / 360))
+  const [view, setView] = useState(petViewport)
+  const panelBase = Math.max(1, Math.min(360, view.width - 24))
+  const panelScale = docked || panelBase < 360 ? 1 : Math.min(PET_PANEL_SCALES[preferences.size], (view.width - 24) / panelBase)
   const enabled = (inHeader || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
   const chatActive = enabled && open && (docked || !preferences.collapsed) && panelMode === 'chat'
   const [chatVisited, setChatVisited] = useState(false)
@@ -137,14 +140,24 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   useEffect(() => {
     const media = matchMedia(smallScreen)
     const resize = () => {
+      const next = petViewport()
+      setView(old => old.width === next.width && old.height === next.height && old.top === next.top &&
+        old.scale === next.scale ? old : next)
       setSmall(media.matches)
-      if (!media.matches) setPosition(p => clampToViewport(p, effectiveSize))
+      if (!media.matches) setPosition(p => clampPetPosition(p, next.width, next.height, effectiveSize))
     }
     resize()
     window.addEventListener('resize', resize)
+    window.visualViewport?.addEventListener('resize', resize)
+    window.visualViewport?.addEventListener('scroll', resize)
     const zoom = new MutationObserver(resize)
     zoom.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-auth-layout'] })
-    return () => { window.removeEventListener('resize', resize); zoom.disconnect() }
+    return () => {
+      window.removeEventListener('resize', resize)
+      window.visualViewport?.removeEventListener('resize', resize)
+      window.visualViewport?.removeEventListener('scroll', resize)
+      zoom.disconnect()
+    }
   }, [effectiveSize])
 
   useEffect(() => {
@@ -174,7 +187,7 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     const observer = new ResizeObserver(measure)
     observer.observe(panel)
     return () => observer.disconnect()
-  }, [open, panelMode, panelScale, view.height])
+  }, [open, panelMode, panelScale, docked, view.height])
 
   useEffect(() => {
     if (docked || !motion.ready || !preferences.wander || preferences.collapsed || !animated || dragging || open || action !== 'idle' || queued || !enabled) return
@@ -226,7 +239,7 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   }
 
   if (!enabled) return null
-  const panelWidth = 360 * panelScale
+  const panelWidth = panelBase * panelScale
   const panelLeft = Math.max(12, Math.min(position.x + effectiveSize / 2 - panelWidth / 2, view.width - panelWidth - 12)) - position.x
   const actualPanelHeight = Math.min(panelHeight, view.height - 24)
   const fitTop = (top: number) => Math.max(12, Math.min(top, view.height - actualPanelHeight - 12))
@@ -244,9 +257,9 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   }
   const pet = <div ref={root} className={`xiaogui-pet${docked ? ' is-docked' : ''}${dragging ? ' is-dragging' : ''}${animated ? '' : ' is-paused'}`} style={docked ? undefined : { left: position.x, top: position.y, width: effectiveSize, height: effectiveSize, '--pet-size': `${size}px` } as CSSProperties}>
     <div className="xiaogui-live" role="status" aria-live="polite">{bubble}</div>
-    {docked && <button className="xiaogui-dock" aria-label="小星互动" aria-expanded={open} onClick={() => setOpen(v => !v)}><PetPortrait /></button>}
+    {docked && <button className="xiaogui-dock" aria-controls={open ? 'xiaogui-panel-content' : undefined} aria-label="小星互动" aria-expanded={open} onClick={() => setOpen(v => !v)}><PetPortrait /></button>}
     {!docked && bubble && !open && !preferences.collapsed && <div className={`xiaogui-bubble ${position.y < 100 ? 'below' : ''}`} aria-hidden="true" style={{ left: panelLeft, width: panelWidth }}>{bubble}</div>}
-    <section id="xiaogui-panel-content" hidden={!open || (!docked && preferences.collapsed)} className={`xiaogui-panel${panelMode === 'chat' ? ' xiaogui-panel--chat' : ''}`} aria-label="小星互动面板" style={{ position: 'fixed', left: panelX, top: panelTop, width: 360, maxHeight: (view.height - 24) / panelScale, transform: `scale(${panelScale})`, transformOrigin: 'top left' }}>
+    <section id="xiaogui-panel-content" hidden={!open || (!docked && preferences.collapsed)} data-short={view.height < 480 || undefined} className={`xiaogui-panel${panelMode === 'chat' ? ' xiaogui-panel--chat' : ''}`} aria-label="小星互动面板" style={{ position: 'fixed', left: panelX, top: panelTop + view.top, width: panelBase, maxHeight: (view.height - 24) / panelScale, transform: `scale(${panelScale})`, transformOrigin: 'top left' }}>
       <header><span className="xiaogui-avatar"><PetPortrait /></span><div><strong>小星</strong><span>{queued ? '等这个动作做完就来' : PET_LABELS[action]} · 你的星图伙伴</span></div><button aria-label="关闭互动面板" onClick={() => setOpen(false)}><X size={16} /></button></header>
       <div className="xiaogui-tabs" role="tablist" aria-label="小星功能">
         <button id="xiaogui-chat-tab" role="tab" aria-selected={panelMode === 'chat'} aria-controls="xiaogui-chat-content" onClick={() => setPanelMode('chat')}>和小星聊天</button>

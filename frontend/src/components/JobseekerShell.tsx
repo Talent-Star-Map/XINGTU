@@ -1,5 +1,6 @@
 import PageBoundary from './PageBoundary'
 import { useHeaderMenus } from './useHeaderMenus'
+import { CareerProvider } from './companion/CareerProvider'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import { useState, useRef, useEffect, useCallback, lazy, type ComponentType } from 'react'
@@ -85,7 +86,6 @@ export default function JobseekerShell({ onLogout }: Props) {
   const [params, setParams] = useState<JSNavParams>({})
   const beforeLeave = useRef<(() => Promise<boolean>) | null>(null)
   const navigation = useRef(0)
-  const [chatVisited, setChatVisited] = useState(() => readHash() === 'ai-chat')
   const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   const { theme, toggle } = useTheme()
 
@@ -113,7 +113,6 @@ export default function JobseekerShell({ onLogout }: Props) {
       return { ...prev, ...(clearMatch && {matchMode:undefined}),
         ...(clearInterview && {interviewRole:undefined, interviewContext:undefined}) }
     })
-    if (page === 'ai-chat') setChatVisited(true)
   }, [page])
 
   useEffect(() => {
@@ -144,6 +143,7 @@ export default function JobseekerShell({ onLogout }: Props) {
   })()
 
   return (
+    <CareerProvider>
     <div className="xt-shell xt-jobseeker flex flex-col h-full w-full">
       <header className="shrink-0 border-b z-50" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
         <div className="flex items-center justify-between pl-5 pr-6 h-16 max-w-[1440px] mx-auto">
@@ -240,22 +240,14 @@ export default function JobseekerShell({ onLogout }: Props) {
         <div className="max-w-[1440px] mx-auto h-full">
           <LearningProvider refreshKey={page}>
             <JSNav.Provider value={{ setPage, page, params, updateParams, beforeLeave }}>
-              {(chatVisited || page === 'ai-chat') && (
-                <div hidden={page !== 'ai-chat'} className="xt-screen h-full">
-                  <PageBoundary workspace>
-                    <JSAIChatPage />
-                  </PageBoundary>
-                </div>
-              )}
-              {page !== 'ai-chat' && (
-                <PageBoundary workspace key={page}>
-                  <div className="xt-screen h-full"><PageComp /></div>
-                </PageBoundary>
-              )}
+              <PageBoundary workspace key={page}>
+                <div className="xt-screen h-full"><PageComp /></div>
+              </PageBoundary>
             </JSNav.Provider>
           </LearningProvider>
         </div>
       </main>
     </div>
+    </CareerProvider>
   )
 }

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { careerApi, careerThreadKey, careerTurn, initializeCareer, type CareerEvent, type CareerThread } from '../../lib/careerApi'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { careerApi, careerThreadKey, careerToken as token, careerTurn, initializeCareer, type CareerEvent, type CareerThread } from '../../lib/careerApi'
 import { kgApi, type ChatAttachment } from '../kg/api'
 
 export type Message = { id: string; role: string; content: string; metadata?: { run_id?: string; events?: CareerEvent[] } }
@@ -8,7 +8,6 @@ type Command = { text: string; job?: string; query?: string }
 type Turn = { message: string; source_job_key?: string; job_query?: string; attachment_ids: string[]; github_url?: string; request_id: string }
 type Failure = { message: string; making?: boolean; job?: string; retry?: Turn; recover?: boolean; restoreText?: string }
 const empty: Draft = { text: '', github: '', files: [] }
-const token = () => localStorage.getItem('xingtu_token') || ''
 const key = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
 const waiting = ['pending', 'running', 'reviewing']
 const isResume = (text: string) => /简历|继续制作/.test(text)
@@ -44,21 +43,30 @@ export function useCareerSession(active: boolean) {
   const generation = useRef(0)
   const pending = useRef<AbortController | null>(null)
   const polling = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const resumePoll = useRef<(() => void) | null>(null)
+  const visible = useRef(false)
+  const lastRead = useRef(0)
   const uploadLock = useRef(false)
   const current = (seq: number) => seq === generation.current && actor.current === token()
 
   function update(patch: Partial<Draft>, id = tid) {
     const next = { ...drafts.current.get(id) || empty, ...patch }
-    drafts.current.set(id, next)
+    if (next.files.length || next.text || next.github) drafts.current.set(id, next)
+    else drafts.current.delete(id)
     showDraft(next)
+  }
+
+  function pausePoll() {
+    if (polling.current) clearTimeout(polling.current)
+    polling.current = null
   }
 
   function stop() {
     setStoppable('')
     setStopping(false)
     setStopNote('')
-    if (polling.current) clearTimeout(polling.current)
-    polling.current = null
+    pausePoll()
+    resumePoll.current = null
     pending.current?.abort()
     pending.current = null
     return ++generation.current
@@ -74,7 +82,7 @@ export function useCareerSession(active: boolean) {
       const rows: Message[] = running && cached && cached.runId === run.id
         ? cached.rows : await careerApi('/threads/' + id + '/messages')
       if (!current(seq)) return
-      polling.current = null
+      lastRead.current = Date.now()
       const live: CareerEvent[] = run?.events || []
       const done = rows.some(m => m.role === 'assistant' && m.metadata?.run_id === run?.id)
       const user = rows.find(m => m.role === 'user' && m.metadata?.run_id === run?.id)
@@ -86,7 +94,13 @@ export function useCareerSession(active: boolean) {
       setEvents(done ? [] : live.filter(e => !['status', 'error'].includes(e.event)))
       if (running) {
         setStatus(live.filter(e => e.event === 'status').pop()?.message || '正在恢复任务进度…')
-        polling.current = setTimeout(() => void sync(id, seq, recovery, { runId: run.id, rows }), 1500)
+        const resume = () => {
+          pausePoll()
+          resumePoll.current = null
+          if (current(seq)) void sync(id, seq, recovery, { runId: run.id, rows })
+        }
+        resumePoll.current = resume
+        if (visible.current) polling.current = setTimeout(resume, 1500)
         return
       }
       setStatus('')
@@ -157,11 +171,11 @@ export function useCareerSession(active: boolean) {
       if (!drafts.current.has(id)) drafts.current.set(id, initialDraft)
     }
     showDraft(drafts.current.get(id) || empty)
-    localStorage.setItem(careerThreadKey(), id)
+    try { localStorage.setItem(careerThreadKey(), id) } catch { /* Selection is optional. */ }
     await sync(id, seq)
   }
 
-  async function refresh() {
+  async function refresh(background = false) {
     const seq = stop()
     const nextActor = token()
     if (actor.current !== nextActor) {
@@ -175,13 +189,21 @@ export function useCareerSession(active: boolean) {
       setBusy(false)
     }
     actor.current = nextActor
-    setLoading(true)
+    if (!background) setLoading(true)
     fail(undefined)
     try {
       const list = await initializeCareer()
       if (!current(seq)) return
       setThreads(list)
-      const chosen = localStorage.getItem(careerThreadKey())
+      if (background && tid) {
+        // Never move a half-written message to a different thread on refocus.
+        const existing = list.find(t => t.id === tid)
+        if (existing) setRemember(existing.metadata?.memory_enabled !== false)
+        await sync(tid, seq)
+        return
+      }
+      let chosen = tid
+      try { chosen ||= localStorage.getItem(careerThreadKey()) || '' } catch { /* Use the newest thread. */ }
       await select(list.find(t => t.id === chosen) || list[0])
     } catch {
       if (!current(seq)) return
@@ -190,12 +212,29 @@ export function useCareerSession(active: boolean) {
     }
   }
 
+  // Keep an accepted turn alive across navigation. A hidden view never polls,
+  // but resumes the same run (including its retry key) when it becomes visible.
+  const wake = useEffectEvent(() => {
+    if (!actor.current || actor.current !== token()) void refresh()
+    else if (resumePoll.current) resumePoll.current()
+    else if (!loading && !busy && !setting && !uploading && !failure && tid &&
+      Date.now() - lastRead.current > 15_000) void refresh(true)
+  })
+  useEffect(() => () => { stop(); actor.current = '' }, [])
   useEffect(() => {
     if (!active) return
-    void refresh()
-    const check = () => { if (actor.current !== token()) void refresh() }
-    window.addEventListener('storage', check)
-    return () => { stop(); window.removeEventListener('storage', check) }
+    const check = () => {
+      visible.current = !document.hidden
+      if (visible.current) wake()
+      else pausePoll()
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      visible.current = false
+      pausePoll()
+      document.removeEventListener('visibilitychange', check)
+    }
   }, [active])
 
   async function newThread() {
@@ -253,8 +292,8 @@ export function useCareerSession(active: boolean) {
       ...(!command && draft.github.trim() ? { github_url: draft.github.trim() } : {}),
     }
     const seq = ++generation.current
-    if (polling.current) clearTimeout(polling.current)
-    polling.current = null
+    pausePoll()
+    resumePoll.current = null
     const controller = new AbortController()
     pending.current = controller
     setStoppable('')
@@ -293,6 +332,7 @@ export function useCareerSession(active: boolean) {
       }, controller.signal)
       if (!current(seq)) return
       if (!rejected && (answer || result.length)) {
+        lastRead.current = Date.now()
         setMessages(old => [...old, { id: runId || key(), role: 'assistant', content: answer, metadata: { run_id: runId, events: result } }])
         setEvents([])
       } else if (!rejected) {
@@ -309,7 +349,7 @@ export function useCareerSession(active: boolean) {
     } finally {
       if (current(seq)) {
         pending.current = null
-        if (!polling.current) { setBusy(false); setStatus('') }
+        if (!resumePoll.current) { setBusy(false); setStatus('') }
       }
     }
   }

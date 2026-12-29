@@ -1,9 +1,8 @@
 import CareerChat from './CareerChat'
 import CompanionGeneralChat from './CompanionGeneralChat'
+import { useHasCareerWorkspace } from './CareerProvider'
 export default function CompanionChat({ active, signedIn }: { active: boolean; signedIn: boolean }) {
-  let seeker = false
-  try { seeker = signedIn && localStorage.getItem('xingtu_role') === 'jobseeker' }
-  catch { /* Guest mode remains available. */ }
+  const seeker = useHasCareerWorkspace()
   if (!seeker) return <CompanionGeneralChat active={active} authenticated={signedIn} />
-  return <div className="h-[420px] max-h-[65vh]"><CareerChat compact active={active}/></div>
+  return active ? <div className="h-[420px] max-h-[65dvh]"><CareerChat compact/></div> : null
 }

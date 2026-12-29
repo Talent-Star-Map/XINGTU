@@ -1,66 +1,95 @@
-.xiaogui-pet { position: fixed; z-index: 85; isolation: isolate; font-family: Inter, 'Microsoft YaHei', sans-serif; color: #302a48; }
+.xiaogui-pet {
+  --pet-ink:#302a48;
+  --pet-surface:#fff;
+  --pet-border:#e4ddef;
+  --pet-brand:#66449e;
+  --pet-on-brand:#fff;
+  --pet-muted:#685775;
+  --pet-tint:#f5f1fa;
+  --pet-selected:#eee6fb;
+}
+[data-theme="dark"] .xiaogui-pet {
+  --pet-ink:#f1eefc;
+  --pet-surface:#1b2034;
+  --pet-border:#444b69;
+  --pet-brand:#d5bcff;
+  --pet-on-brand:#30214e;
+  --pet-muted:#c1bfdb;
+  --pet-tint:#2a304a;
+  --pet-selected:#413061;
+}
+.xiaogui-panel[data-short] {padding:9px;}
+.xiaogui-panel[data-short] header {position:absolute;top:10px;right:9px;padding:0;}
+.xiaogui-panel[data-short] header :is(div,.xiaogui-avatar) {display:none;}
+.xiaogui-panel[data-short] .xiaogui-tabs {margin:0 42px 5px 0;padding:2px;}
+.xiaogui-panel[data-short] .xiaogui-tabs button {padding:6px 2px;}
+.xiaogui-panel[data-short] .xiaogui-chat-hint {display:none;}
+@media (prefers-reduced-motion:no-preference) {
+  .xiaogui-pet:not(.is-paused) .xiaogui-panel:not([hidden]) {animation:xt-fade var(--xt-brief) var(--xt-ease);}
+}
+.xiaogui-pet { position: fixed; z-index: 85; isolation: isolate; font-family: Inter, 'Microsoft YaHei', sans-serif; color: var(--pet-ink); }
 .xiaogui-pet.is-dragging { transition: none; }
 .xiaogui-pet.is-paused { transition: none; }
 .xiaogui-character { width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; display: block; border-radius: 24px; outline-offset: 3px; }
 .xiaogui-character:active { cursor: grabbing; }
 .xiaogui-character:focus-visible { outline: 2px solid #8c7bce; }
-.xiaogui-character.is-collapsed { background: #f5f1ff; border: 1px solid #d8ccf4; box-shadow: 0 4px 20px #2c1e521c; color: #7053ac; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 18px; font-size: 11px; }
+.xiaogui-character.is-collapsed { background: var(--pet-tint); border: 1px solid var(--pet-border); box-shadow: 0 4px 20px #2c1e521c; color: var(--pet-brand); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 18px; font-size: 11px; }
 .xiaogui-portrait { display: block; position: relative; width: 34px; height: 34px; flex-shrink: 0; overflow: hidden; border-radius: 50%; background: #e9e0f9; pointer-events: none; }
 .xiaogui-portrait img { position: absolute; width: 185%; height: 185%; max-width: none; left: -42%; top: -16%; object-fit: contain; }
 .xiaogui-sprite { display: block; position: relative; width: 100%; height: 100%; transform-origin: 50% 90%; filter: drop-shadow(0 5px 4px #382b5724); }
 .xiaogui-sprite img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .xiaogui-fallback { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; color: #8974ce; font-size: 64px; background: #f2edfc; }
 .xiaogui-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.xiaogui-bubble { position: absolute; bottom: calc(100% + 8px); box-sizing: border-box; padding: 12px 16px; background: #fff; color: #524368; border: 1px solid #ddd2ee; box-shadow: 0 8px 24px #37244d15; font-size: 14px; line-height: 1.7; border-radius: 18px 18px 18px 5px; pointer-events: none; }
+.xiaogui-bubble { position: absolute; bottom: calc(100% + 8px); box-sizing: border-box; padding: 12px 16px; background: var(--pet-surface); color: var(--pet-ink); border: 1px solid var(--pet-border); box-shadow: 0 8px 24px #37244d15; font-size: 14px; line-height: 1.7; border-radius: 18px 18px 18px 5px; pointer-events: none; }
 .xiaogui-bubble.below { bottom: auto; top: calc(100% + 8px); }
-.xiaogui-panel { box-sizing: border-box; position: absolute; z-index: 2; background: #fff; border: 1px solid #e4ddef; border-radius: 22px; box-shadow: 0 16px 60px #36234f24, 0 2px 8px #36234f0a; padding: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; cursor: default; }
+.xiaogui-panel { box-sizing: border-box; position: absolute; z-index: 2; background: var(--pet-surface); border: 1px solid var(--pet-border); border-radius: 22px; box-shadow: 0 16px 60px #36234f24, 0 2px 8px #36234f0a; padding: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; cursor: default; }
 .xiaogui-panel.above { bottom: calc(100% + 10px); }
 .xiaogui-panel.below { top: calc(100% + 10px); }
 .xiaogui-panel header { display: flex; align-items: center; gap: 10px; padding-bottom: 14px; }
-.xiaogui-avatar { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 14px; color: #8b6bcc; background: #f0e9fb; font-size: 26px; }
+.xiaogui-avatar { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 14px; color: #8b6bcc; background: var(--pet-tint); font-size: 26px; }
 .xiaogui-panel header div { flex: 1; }
 .xiaogui-panel strong { display: block; font-size: 16px; }
-.xiaogui-panel header div > span { display: block; font-size: 12px; color: #82778f; margin-top: 2px; }
+.xiaogui-panel header div > span { display: block; font-size: 12px; color: var(--pet-muted); margin-top: 2px; }
 .xiaogui-panel button { cursor: pointer; }
 .xiaogui-panel button:focus-visible, .xiaogui-panel input:focus-visible { outline: 2px solid #8c7bce; outline-offset: 3px; }
-.xiaogui-panel header > button { border: 0; color: #82778f; background: #f6f3fa; border-radius: 50%; padding: 8px; }
+.xiaogui-panel header > button { border: 0; color: var(--pet-muted); background: var(--pet-tint); border-radius: 50%; padding: 8px; }
 .xiaogui-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.xiaogui-actions button { padding: 12px 2px; display: flex; flex-direction: column; align-items: center; gap: 8px; border-radius: 12px; border: 1px solid transparent; background: #f8f5fc; color: #665080; font-size: 13px; }
-.xiaogui-actions button:hover, .xiaogui-actions button[aria-pressed=true] { background: #eee6fb; border-color: #d7c8ef; }
+.xiaogui-actions button { padding: 12px 2px; display: flex; flex-direction: column; align-items: center; gap: 8px; border-radius: 12px; border: 1px solid transparent; background: var(--pet-tint); color: var(--pet-brand); font-size: 13px; }
+.xiaogui-actions button:hover, .xiaogui-actions button[aria-pressed=true] { background: var(--pet-selected); border-color: var(--pet-border); }
 .xiaogui-actions button:disabled, .companion-room-actions button:disabled { opacity: .55; cursor: default; }
-.xiaogui-size, .xiaogui-setting { display: flex; align-items: center; justify-content: space-between; font-size: 13px; padding: 11px 0; border-bottom: 1px solid #f0ecf5; }
-.xiaogui-size > div { display: flex; gap: 3px; background: #f6f3fa; padding: 3px; border-radius: 9px; }
-.xiaogui-size button { background: transparent; border: 0; color: #81728e; padding: 3px 10px; border-radius: 6px; }
-.xiaogui-size button[aria-pressed=true] { background: #fff; color: #6f4da2; box-shadow: 0 1px 5px #39214912; }
+.xiaogui-size, .xiaogui-setting { display: flex; align-items: center; justify-content: space-between; font-size: 13px; padding: 11px 0; border-bottom: 1px solid var(--pet-border); }
+.xiaogui-size > div { display: flex; gap: 3px; background: var(--pet-tint); padding: 3px; border-radius: 9px; }
+.xiaogui-size button { background: transparent; border: 0; color: var(--pet-muted); padding: 3px 10px; border-radius: 6px; }
+.xiaogui-size button[aria-pressed=true] { background: var(--pet-surface); color: var(--pet-brand); box-shadow: 0 1px 5px #39214912; }
 .xiaogui-setting input { accent-color: #8a68c1; width: 17px; height: 17px; cursor: pointer; }
 .xiaogui-panel footer { display: flex; justify-content: space-between; padding-top: 12px; gap: 8px; }
-.xiaogui-panel footer button, .xiaogui-wake { display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: #f5f1fa; color: #746084; padding: 8px 10px; border-radius: 9px; font-size: 12px; }
+.xiaogui-panel footer button, .xiaogui-wake { display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: var(--pet-tint); color: var(--pet-muted); padding: 8px 10px; border-radius: 9px; font-size: 12px; }
 .xiaogui-wake { width: 100%; margin-top: 8px; }
-.xiaogui-panel p { font-size: 11px; color: #978ba4; margin: 10px 0 0; text-align: center; }
+.xiaogui-panel p { font-size: 13px; color: var(--pet-muted); margin: 10px 0 0; text-align: center; }
 .xiaogui-panel[hidden], .xiaogui-panel [hidden] { display: none !important; }
 .xiaogui-panel--chat { height: 490px; display: flex; flex-direction: column; overflow: hidden; }
 .xiaogui-panel--chat > header { flex-shrink: 0; }
-.xiaogui-tabs { display: flex; padding: 4px; background: #f5f1fa; border-radius: 12px; gap: 4px; margin-bottom: 12px; flex-shrink: 0; }
-.xiaogui-tabs button { flex: 1; padding: 8px 6px; border: 0; border-radius: 9px; background: transparent; color: #8b7c99; font-size: 13px; }
-.xiaogui-tabs button[aria-selected=true] { color: #72529a; background: #fff; box-shadow: 0 2px 8px #4d365312; font-weight: 600; }
+.xiaogui-tabs { display: flex; padding: 4px; background: var(--pet-tint); border-radius: 12px; gap: 4px; margin-bottom: 12px; flex-shrink: 0; }
+.xiaogui-tabs button { flex: 1; padding: 8px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--pet-muted); font-size: 13px; }
+.xiaogui-tabs button[aria-selected=true] { color: var(--pet-brand); background: var(--pet-surface); box-shadow: 0 2px 8px #4d365312; font-weight: 600; }
 #xiaogui-chat-content { flex: 1; min-height: 0; display: flex; }
 .xiaogui-chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .xiaogui-chat-messages { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; padding: 2px 3px 12px 0; display: flex; flex-direction: column; gap: 12px; }
-.xiaogui-chat-message { max-width: 91%; align-self: flex-start; border-radius: 14px 14px 14px 4px; background: #f5f1fa; padding: 10px 12px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.xiaogui-chat-message.user { align-self: flex-end; background: #8871b3; color: #fff; border-radius: 14px 14px 4px 14px; }
+.xiaogui-chat-message { max-width: 91%; align-self: flex-start; border-radius: 14px 14px 14px 4px; background: var(--pet-tint); padding: 10px 12px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.xiaogui-chat-message.user { align-self: flex-end; background: var(--pet-brand); color: var(--pet-on-brand); border-radius: 14px 14px 4px 14px; }
 .xiaogui-chat-author { display: block; font-size: 11px; opacity: .7; margin-bottom: 3px; }
 .xiaogui-chat-message.failed { background: #f7ecf0; color: #86596b; }
 .xiaogui-chat-message button { border: 0; background: transparent; color: inherit; display: flex; align-items: center; gap: 4px; padding: 4px 0 0; font-size: 12px; }
-.xiaogui-chat-thinking { font-size: 13px; padding: 4px 10px; color: #8b779f; }
+.xiaogui-chat-thinking { font-size: 13px; padding: 4px 10px; color: var(--pet-muted); }
 .xiaogui-chat-form { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid #eee6f5; padding-top: 12px; flex-shrink: 0; }
-.xiaogui-chat-form textarea { border: 1px solid #e4d9ed; border-radius: 12px; background: #faf8fc; color: #42364f; font: inherit; font-size: 14px; line-height: 1.5; padding: 9px 11px; width: 100%; min-width: 0; resize: none; }
+.xiaogui-chat-form textarea { background: var(--pet-surface); border: 1px solid var(--pet-border); border-radius: 12px; color: var(--pet-ink); font: inherit; font-size: 16px; line-height: 1.5; padding: 9px 11px; width: 100%; min-width: 0; resize: none; }
 .xiaogui-chat-form textarea:focus { outline: 2px solid #c6b0e0; outline-offset: 1px; }
-.xiaogui-chat-form textarea::placeholder { color: #a092ac; }
-.xiaogui-chat-send { border: 0; border-radius: 12px; background: #8871b3; color: #fff; padding: 12px; height: 42px; flex-shrink: 0; }
+.xiaogui-chat-form textarea::placeholder { color: var(--pet-muted); }
+.xiaogui-chat-send { border: 0; border-radius: 12px; background: var(--pet-brand); color: var(--pet-on-brand); padding: 12px; height: 42px; flex-shrink: 0; }
 .xiaogui-chat button:disabled { opacity: .45; cursor: not-allowed; }
-.xiaogui-chat-hint { flex-shrink: 0; font-size: 10px; color: #a092ac; margin-top: 8px; text-align: center; }
+.xiaogui-chat-hint { flex-shrink: 0; font-size: 12px; color: var(--pet-muted); margin-top: 8px; text-align: center; }
 .xiaogui-panel .xiaogui-chat-error { font-size: 12px; text-align: left; margin: 0 0 8px; color: #aa526d; }
-.xiaogui-panel .xiaogui-chat-notice { font-size: 12px; text-align: left; margin: 0 0 8px; color: #89709c; }
+.xiaogui-panel .xiaogui-chat-notice { font-size: 12px; text-align: left; margin: 0 0 8px; color: var(--pet-muted); }
 @media print { .xiaogui-pet { display: none !important; } }
 
 .companion-room { height: 100%; overflow: auto; background: #f6f3fc; color: #30273e; font-family: Inter, 'Microsoft YaHei', sans-serif; }

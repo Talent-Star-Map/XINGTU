@@ -29,6 +29,7 @@
 .career-history select {position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;}
 .career-history select:focus-visible {opacity:1;}
 .career-history:focus-within {outline:2px solid var(--blue);}
+.career-transcript {position:relative;display:flex;flex:1;min-height:0;flex-direction:column;}
 .career-scroll {
   position:relative;flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;
   padding:1.5rem var(--edge); scrollbar-gutter:stable both-edges; overflow-wrap:anywhere;
@@ -93,17 +94,20 @@
 .career-ready,.career-response {margin-top:.6rem;}
 .career-ready > div {display:grid;gap:.6rem;}
 .career-response blockquote {padding-left:1rem;border-left:2px solid var(--line);color:var(--muted);}
-.career-below {position:absolute;align-self:center; bottom:10.5rem;border:1px solid var(--line);color:var(--blue);background:var(--panel);box-shadow:0 4px 16px rgb(16 43 98 / 8%);padding:.5rem .85rem;border-radius:2rem;display:flex;align-items:center;gap:.2rem;}
+.career-below {position:absolute;align-self:center; bottom:.5rem;border:1px solid var(--line);color:var(--blue);background:var(--panel);box-shadow:0 4px 16px rgb(16 43 98 / 8%);padding:.5rem .85rem;border-radius:2rem;display:flex;align-items:center;gap:.2rem;}
 .career-memory {flex:none;max-height:42%;overflow:auto;overscroll-behavior:contain;padding:1rem; background:var(--panel);border:1px solid var(--line);border-radius:1rem;overflow-wrap:anywhere;}
 .career-memory .career-row {justify-content:space-between;margin-top:0;}
 .career-memory .text-blue-600 {color:var(--blue);}
 .career-composer {
-  flex:none;max-height:48%;overflow:auto;overscroll-behavior:contain;width:min(var(--reading),calc(100% - 2 * var(--edge)));
+  flex:none;display:flex;flex-direction:column;max-height:max(9rem,52%);width:min(var(--reading),calc(100% - 2 * var(--edge)));
   border-radius:1.2rem;border:1px solid color-mix(in srgb,var(--muted) 30%,transparent);
   padding:.8rem .85rem .68rem; margin-bottom:max(1.45rem,env(safe-area-inset-bottom));
   background:var(--panel);box-shadow:0 4px 20px rgb(23 54 95 / 4%);
   transition:border-color var(--xt-brief) var(--xt-ease);
 }
+.career-materials {overflow:auto;overscroll-behavior:contain;min-height:0;}
+.career-materials:empty {display:none;}
+.career-composer > :is(textarea,.career-compose-tools) {flex:none;}
 .career-composer:focus-within {border-color:var(--blue);}
 .career-composer textarea {
   display:block; width:100%; border:0; outline:none; background:transparent; padding:.2rem .32rem;
@@ -147,7 +151,7 @@
   .career .career-compose-tools button:not(.career-send) {padding:.42rem;}
 }
 #xiaogui-chat-content > div:has(.career) {height:100%;max-height:none;min-width:0;width:100%;}
-.career.is-compact {--blue:#6644a0;--line:#e4ddef;--panel:white;--muted:#62546e;--color-on-surface:#282236;--color-on-primary:white;--edge:.38rem;}
+.career.is-compact {--blue:var(--pet-brand);--line:var(--pet-border);--panel:var(--pet-surface);--muted:var(--pet-muted);--color-on-surface:var(--pet-ink);--color-on-primary:var(--pet-on-brand);--edge:.38rem;}
 .career.is-compact .career-scroll {padding:.45rem .18rem;}
 .career.is-compact .career-welcome {padding:0;}
 .career.is-compact .career-welcome h2 {font-size:1rem;}
@@ -156,7 +160,20 @@
 .career.is-compact .career-prompts strong,.career.is-compact p {font-size:.86rem;text-align:left;color:var(--color-on-surface);margin:0;}
 .career.is-compact .career-tools {margin-inline:0;justify-content:space-between;width:100%;}
 .career.is-compact .career-head {padding:0;border:0;}
-.career.is-compact .career-composer {margin:0;width:100%;padding:.34rem;}
-.career.is-compact .career-composer textarea {height:2.2rem;font-size:.9rem;}
+.career.is-compact .career-composer {margin:0;width:100%;padding:.34rem;max-height:max(8rem,61%);}
+.career.is-compact .career-repo {margin-block:.25rem;}
+.career.is-compact .career-files {gap:.28rem;margin:0;}
+.career.is-compact .career-files > span {max-width:100%;padding:.2rem .3rem;}
+.career.is-compact .career-materials p {color:var(--muted);font-size:.8rem;}
+.career.is-compact:has(.career-memory) :is(.career-transcript, .career-composer) {display:none;}
+.career.is-compact .career-memory {flex:1;max-height:none;padding:.68rem;}
+.career.is-compact .career-composer textarea {height:2.4rem;font-size:16px;}
 .career.is-compact .career-compose-tools button {height:2rem;min-height:2rem;}
-.career.is-compact .career-below {bottom:6rem;}
+@media (max-height:480px) {
+  .career:not(.is-compact) .career-head {padding-block:.2rem;}
+  .career:not(.is-compact) .career-composer {margin-bottom:.25rem;padding:.3rem .55rem;}
+  .career:not(.is-compact) .career-composer textarea {height:2.4rem;}
+  .career:not(.is-compact) .career-composer textarea.is-expanded {height:3.6rem;}
+  .career:has(.career-memory) :is(.career-transcript,.career-composer) {display:none;}
+  .career .career-memory {flex:1;max-height:none;}
+}
