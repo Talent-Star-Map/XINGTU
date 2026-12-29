@@ -192,7 +192,9 @@ export default function JobSelector({
                   {job.has_source_link === false && ' · 无原链接'}
                 </span>
                 {rec && <span className="font-medium text-[var(--color-primary)] tabular-nums">
-                  匹配 {Math.round(rec.overall)} 分 · 资料覆盖 {rec.matched_count}/{rec.job_skill_count} 项技能
+                  匹配 {Math.round(rec.overall)} 分 · {rec.job_skill_count === 1
+                    ? '仅 1 项技能标签，需核对岗位要求'
+                    : `资料覆盖 ${rec.matched_count}/${rec.job_skill_count} 项技能`}
                 </span>}
                 {!!tags.length && hasSkills && <button className="relative xt-link flex items-center gap-1 ml-auto"
                   onClick={() => onDiagnose(job)}>

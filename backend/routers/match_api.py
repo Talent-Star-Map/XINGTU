@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from typing import Optional
 import os, re, json, glob, logging
 from datetime import datetime, timezone
-from collections import defaultdict
+from collections import Counter
 
 from database import get_session, get_user_model_by_role
 # 跨模块引用：routers/services 已分目录
@@ -166,6 +166,51 @@ class RecommendReq(BaseModel):
     resume_text: str | None = None
 
 
+def _recommendations(scores, n):
+    """Keep the best fit. Spread similar options without changing any score."""
+    ranked = sorted(scores, key=lambda s: (
+        s['overall'], s['matched_count'], bool(s['job'].get('has_source_link')),
+        s['job'].get('collected_at') or '', -s['job_id']), reverse=True)
+    if len(ranked) <= n:
+        return ranked
+
+    # Do not group all JavaScript roles (or all Java roles) by their first
+    # four characters. Defer repeated titles, then fill from the same list.
+    cap = max(n // 3, 3)
+    def role(row):
+        return re.split(r'[(（\[【]', row['title'] or '', maxsplit=1)[0].strip().casefold()
+
+    chosen = ranked[:n]
+    titles = {row['job_id']: role(row) for row in ranked}
+    seen = Counter(titles[r['job_id']] for r in chosen)
+    pending = list(range(n - 1, 0, -1))
+    # Within a small band, favor distinct roles and more than one supported
+    # skill. Always protect the best fit and keep displayed scores intact.
+    max_thin = (n + 1) // 2
+    thin = sum(r['matched_count'] == 1 for r in chosen)
+    for other in ranked[n:]:
+        title = titles[other['job_id']]
+        if seen[title] >= cap:
+            continue
+        if max(seen.values()) <= cap and thin <= max_thin:
+            break
+        for i in pending:
+            row = chosen[i]
+            if row['overall'] - other['overall'] > 10:
+                continue
+            old = titles[row['job_id']]
+            stronger = row['matched_count'] == 1 and other['matched_count'] > 1
+            if seen[old] > cap or (thin > max_thin and stronger):
+                pending.remove(i)
+                chosen[i] = other
+                seen[old] -= 1
+                seen[title] += 1
+                thin += (other['matched_count'] == 1) - (row['matched_count'] == 1)
+                break
+    chosen_ids = {row['job_id'] for row in chosen}
+    return [row for row in ranked if row['job_id'] in chosen_ids]
+
+
 @router.post('/recommend')
 def api_match_recommend(
     req: RecommendReq,
@@ -203,7 +248,11 @@ def api_match_recommend(
 
     n = n or req.n
     market = current_market()
-    ids = market.candidates(profile['skills'])
+    lookup = (market.generation, cache_fingerprint(profile))
+    ids = _results.get(user_id, lookup)
+    if ids is None:
+        ids = market.shortlist(profile)
+        _results.put(user_id, lookup, ids)
     fresh = load_jobs_by_ids(ids, include_description=False)
     # An edit during the short indexing window can remove the last skill in
     # common. Never recommend it just because its previous version qualified.
@@ -250,28 +299,7 @@ def api_match_recommend(
             "dimensions": result['dims'],
         })
 
-    scores.sort(key=lambda x: x["overall"], reverse=True)
-    # v2 推荐多样性：结果多于请求数时，同类岗位（标题主体相同，如多个"Java工程师"）
-    # 每类最多保留 3 条，避免 Top10 全是同质岗位；不足时从被裁掉的池子里回填
-    result_data = scores[:n]
-    if len(scores) > n:
-        def _cluster(title: str) -> str:
-            base = re.split(r'[(（\[【/··]', str(title))[0].strip()
-            return base[:4] if base else str(title)
-        picked, dropped = [], []
-        cluster_cnt: dict = defaultdict(int)
-        cap = max(n // 3, 3)  # 每类上限：n=10 → 3，避免一类岗位刷屏
-        for s in scores:
-            c = _cluster(s['title'])
-            if cluster_cnt[c] < cap:
-                cluster_cnt[c] += 1
-                picked.append(s)
-            else:
-                dropped.append(s)
-        # 多样性优先，不足 n 条时按原排序从被裁池回填
-        result_data = picked[:n]
-        if len(result_data) < n:
-            result_data += dropped[:n - len(result_data)]
+    result_data = _recommendations(scores, n)
     _results.put(user_id, key, result_data)
     return {**response, 'data': result_data, 'cache_hit': False}
 

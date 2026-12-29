@@ -54,6 +54,74 @@ class SkillMarketTests(unittest.TestCase):
         self.assertEqual(data.candidates(['Kubernetes', 'K8s', 'Python', 'Docker']), [1, 2])
         self.assertEqual(data.candidates(['Kubernetes', 'K8s', 'Python']), [1, 2])
 
+    def test_shortlist_scores_conditions_before_applying_the_limit(self):
+        from services.job_market import JobConditions, build_market
+        # More hits alone would fill all 50 places with unrelated requirements.
+        rows = [(i, ['SQL', 'Python', 'Go', 'Redis', 'Vue']) for i in range(50)]
+        rows += [(50, ['SQL', 'Python']), (51, ['Python3.11']), (52, ['SQL', 'Python'])]
+        fields = {i: JobConditions('8年', '硕士', '18-22K', '上海', True, 20) for i, _ in rows}
+        fields[50] = JobConditions('应届', '本科', '8-12K', '杭州', True, 10)
+        fields[51] = fields[50]
+        index = build_market(rows, fields)
+        profile = dict(skills=['Python', 'SQL'], target_city='杭州', education='本科',
+                       experience_years=0, salary_min=8, salary_max=12)
+        self.assertNotIn(50, index.candidates(profile['skills']))
+        result = index.shortlist(profile)
+        self.assertEqual((result[0], len(set(result))), (50, 50))
+        self.assertNotIn(51, result)
+        self.assertEqual(index.shortlist(dict(profile, skills=['Rust'])), [])
+        self.assertEqual(index.shortlist(profile, 1), [50])
+        self.assertEqual(index.shortlist(dict(profile, skills=['Python3.11']), 1), [51])
+        self.assertEqual(index.shortlist(dict(profile, target_city='上海', education='硕士',
+                                              experience_years=8, salary_min=18, salary_max=22), 1), [52])
+
+    def test_recommendation_preserves_leader_and_limits_substitution(self):
+        from routers.match_api import _recommendations
+        def row(i, score, matched=1, name=None, link=True, date=''):
+            return dict(job_id=i, title=name or str(i), overall=score, matched_count=matched,
+                        job=dict(has_source_link=link, collected_at=date))
+        def pick(rows, n):
+            return [r['job_id'] for r in _recommendations(rows, n)]
+        rows = [row(1, 99), row(2, 93), row(3, 92), row(4, 92), row(5, 84, 2), row(6, 81, 3)]
+        self.assertEqual(pick(rows, 4), [1, 2, 3, 5])
+        self.assertEqual(pick(rows, 1), [1])
+        # Four different Java positions must not share an arbitrary prefix cap.
+        names = ('Java开发', 'JavaScript', 'Java架构', 'Java测试', 'Python')
+        self.assertEqual(pick([row(i, 90-i, 2, name) for i, name in enumerate(names)], 4), [0, 1, 2, 3])
+        repeated = [row(i, 97-i, 2, '开发（杭州）') for i in range(5)]
+        self.assertEqual(pick(repeated + [row(5, 92), row(6, 80)], 4), [0, 1, 2, 5])
+        self.assertEqual(pick([row(1, 90, link=False), row(2, 90, date='2026-01-01'),
+                               row(3, 90, date='2026-02-01'), row(4, 90, 2)], 4), [4, 3, 2, 1])
+
+    def test_cached_shortlist_rechecks_openings_and_expires_with_public_snapshot(self):
+        from routers import match_api
+        from types import SimpleNamespace
+        person = SimpleNamespace(id=1, education='本科', experience='2年')
+        first = job_market.build_market([(1, ['SQL'])])
+        second = job_market.build_market([(2, ['SQL'])])
+        job = dict(id=1, title='数据分析', company='甲', skills=['SQL'])
+        def recommend():
+            return match_api.api_match_recommend(match_api.RecommendReq(skills=['SQL']), n=1, token='t')
+        with patch('database.verify_token', return_value={'user_id': 1}), \
+                patch.object(match_api, 'get_session') as session, \
+                patch.object(match_api, 'current_market', return_value=first) as scan, \
+                patch.object(match_api, 'load_jobs_by_ids', return_value=[job]) as fetch, \
+                patch.object(match_api, '_results', MatchCache()):
+            session.return_value.query.return_value.filter.return_value.first.return_value = person
+            self.assertEqual(recommend()['data'][0]['job_id'], 1)
+            with patch.object(job_market.SkillMarket, 'shortlist', side_effect=AssertionError('rescan')):
+                self.assertTrue(recommend()['cache_hit'])
+                fetch.return_value = [dict(job, salary='10-15K')]
+                self.assertEqual(recommend()['data'][0]['salary'], '10-15K')
+                fetch.return_value = [dict(job, skills=['Rust'])]
+                self.assertEqual(recommend()['data'], [])
+                fetch.return_value = []
+                self.assertEqual(recommend()['data'], [])
+            scan.return_value = second
+            fetch.return_value = [dict(job, id=2)]
+            self.assertEqual(recommend()['data'][0]['job_id'], 2)
+            fetch.assert_called_with([2], include_description=False)
+
     def test_salary_units_and_explanation(self):
         from services.dimension_scores import calc_salary_score, build_salary_comparison
         from services.posting_evidence import pay_label, source_link
