@@ -1,3 +1,4 @@
+import { useMatchSession } from '../../lib/matchSession'
 import { useState, useEffect } from 'react'
 import { BookOpen, Target, CheckCircle, Clock, ChevronRight, ArrowLeft, Trash2 } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
@@ -17,13 +18,14 @@ interface Report {
 }
 
 export default function LearningReport() {
+  const session = useMatchSession()
   const { setPage } = JSNav.use()
   const [history, setHistory] = useState<Report[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem('jt_diagnosis_history')
+      const raw = session.getItem('jt_diagnosis_history')
       if (raw) setHistory(JSON.parse(raw))
     } catch { /* ignore */ }
   }, [])
@@ -33,14 +35,14 @@ export default function LearningReport() {
   const deleteReport = (id: number) => {
     const next = history.filter(r => r.id !== id)
     setHistory(next)
-    localStorage.setItem('jt_diagnosis_history', JSON.stringify(next))
+    session.setItem('jt_diagnosis_history', JSON.stringify(next))
     if (activeId === id) setActiveId(null)
   }
 
   const clearAll = () => {
     setHistory([])
     setActiveId(null)
-    localStorage.removeItem('jt_diagnosis_history')
+    session.removeItem('jt_diagnosis_history')
   }
 
   // 详情视图

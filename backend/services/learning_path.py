@@ -5,7 +5,7 @@
 """
 
 from database import get_session, SkillResource
-from sqlalchemy import func
+from urllib.parse import quote_plus
 import time
 
 # ── 简单内存缓存（TTL 5 分钟）──
@@ -18,7 +18,7 @@ def _fetch_all_resources() -> dict[str, list[dict]]:
     """从数据库加载所有资源，按 skill_name 分组返回（带缓存）"""
     global _cache, _cache_ts
     now = time.time()
-    if _cache and (now - _cache_ts) < _CACHE_TTL:
+    if _cache_ts and (now - _cache_ts) < _CACHE_TTL:
         return _cache
 
     session = get_session()
@@ -36,8 +36,7 @@ def _fetch_all_resources() -> dict[str, list[dict]]:
         _cache = result
         _cache_ts = now
         return result
-    except Exception as e:
-        print(f'[learning_path] 加载资源失败: {e}')
+    except Exception:
         return _cache if _cache else {}
     finally:
         session.close()
@@ -65,7 +64,7 @@ def get_resources(skills: list[str]) -> list[dict]:
         elif skill_stripped.lower() in skill_lower_map:
             resources.extend(all_resources[skill_lower_map[skill_stripped.lower()]])
         # 3. 组合技能拆分
-        elif '+' in skill_stripped or '&' in skill_stripped:
+        elif '++' not in skill_stripped and ('+' in skill_stripped or '&' in skill_stripped):
             parts = [p.strip() for p in skill_stripped.replace('&', '+').split('+') if p.strip()]
             for part in parts:
                 if part in all_resources:
@@ -75,14 +74,14 @@ def get_resources(skills: list[str]) -> list[dict]:
                 else:
                     resources.append({
                         "name": f"{part} - 菜鸟教程",
-                        "url": f"https://www.runoob.com/?s={part}",
+                        "url": f"https://www.runoob.com/?s={quote_plus(part)}",
                         "type": "搜索",
                     })
         # 4. 未知技能 → 搜索兜底
         else:
             resources.append({
                 "name": f"{skill_stripped} - 菜鸟教程",
-                "url": f"https://www.runoob.com/?s={skill_stripped}",
+                "url": f"https://www.runoob.com/?s={quote_plus(skill_stripped)}",
                 "type": "搜索",
             })
     # 去重（按 url）

@@ -214,8 +214,10 @@ async def resume_parse(file: UploadFile = File(...), token: str = Depends(reques
         raise HTTPException(400, '仅支持 pdf / docx / doc / txt / 图片(png jpg webp bmp tif)')
 
     # 大小校验（建议 #8）
-    content = await file.read()
-    max_size = MAX_FILE_SIZE.get(ext, 5 * 1024 * 1024)
+    max_size = MAX_FILE_SIZE[ext]
+    content = await file.read(max_size + 1)
+    if not content:
+        raise HTTPException(400, '简历是空文件，请重新选择')
     if len(content) > max_size:
         raise HTTPException(400, f'文件过大，{ext.upper()} 最大 {max_size // 1024 // 1024}MB')
 
@@ -233,8 +235,8 @@ async def resume_parse(file: UploadFile = File(...), token: str = Depends(reques
 
     result.setdefault('data', {})['attachment'] = metadata(Path(path))
 
-    # PII 脱敏日志：只打印 uid + 文件名，不打印手机号/邮箱（建议 #8）
-    print(f'[resume-parse] uid={payload["user_id"]} file={file.filename} size={len(content)} method={result.get("data",{}).get("method","")}')
+    # Do not log original filenames; they frequently contain contact details.
+    print(f'[resume-parse] type={ext} size={len(content)}')
     return result
 
 @router.get('/resume-history')

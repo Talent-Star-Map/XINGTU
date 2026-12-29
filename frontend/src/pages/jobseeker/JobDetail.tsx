@@ -1,3 +1,4 @@
+import { useMatchSession } from '../../lib/matchSession'
 import { useState, useEffect } from 'react'
 import { ArrowLeft, MapPin, Building, Clock, Target, BookOpen, AlertCircle, Loader2, Database } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
@@ -18,52 +19,63 @@ interface JobDetailData {
   benefits?: string[]
   collected_at?: string
   source?: string
+  has_source_link?: boolean
 }
 
 const NOT_PROVIDED = '未标注'
 
 export default function JobDetail() {
+  const session = useMatchSession()
   const { setPage } = JSNav.use()
   const [job, setJob] = useState<JobDetailData | null>(null)
   const [loading, setLoading] = useState(true)
   const [skills, setSkills] = useState<string[]>([])
 
+  const [preview, setPreview] = useState('')
+  const [notice, setNotice] = useState('')
+  const [refresh, setRefresh] = useState(0)
   useEffect(() => {
-    let cancelled = false
-
-    try {
-      const raw = localStorage.getItem('jt_job_detail')
-      if (raw) setJob(JSON.parse(raw))
-      const skillsRaw = localStorage.getItem('jt_diagnosis_skills')
-      setSkills(skillsRaw ? JSON.parse(skillsRaw) : [])
-    } catch { /* ignore */ }
-
-    // 用列表里的摘要作为首屏，再用详情接口补全描述/要求等重字段
-    const load = async () => {
+    const controller = new AbortController()
+    let active = true
+    const timeout = window.setTimeout(() => controller.abort(), 12000)
+    setLoading(true)
+    setNotice('')
+    void (async () => {
       try {
-        const raw = localStorage.getItem('jt_job_detail')
-        const id = raw ? JSON.parse(raw)?.id : null
-        if (!id) { if (!cancelled) setLoading(false); return }
-        const r = await fetch(`/api/jobs/${id}`)
+        const summary = JSON.parse(session.getItem('jt_job_detail') || 'null')
+        if (!summary?.id) return
+        setJob(summary)
+        setPreview(summary.resumePreview?.job?.id === summary.id ? JSON.stringify(summary.resumePreview) : '')
+        const selected = JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
+        setSkills(Array.isArray(selected) ? selected : [])
+        const r = await fetch(`/api/jobs/${summary.id}`, { signal: controller.signal })
+        if (!active) return
+        if (r.status === 404) { setNotice('该岗位已下线'); return }
         const d = await r.json()
-        if (cancelled) return
-        if (d.success && d.data) setJob(prev => prev ? { ...prev, ...d.data } : d.data)
-      } catch { /* 详情页降级使用列表摘要 */ }
-      finally { if (!cancelled) setLoading(false) }
-    }
-    load()
-
-    return () => { cancelled = true }
-  }, [])
+        if (!r.ok || !d.success || !d.data) throw new Error()
+        if (active) setJob(d.data)
+      } catch {
+        if (active) setNotice('暂时无法加载详情，已保留岗位摘要。')
+      } finally {
+        window.clearTimeout(timeout)
+        if (active) setLoading(false)
+      }
+    })()
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout) }
+  }, [session, refresh])
 
   const handleDiagnose = () => {
     if (!job || skills.length === 0) return
-    localStorage.removeItem('jt_diagnosis_result') // 清除旧诊断结果，确保重新分析
-    localStorage.setItem('jt_diagnosis_job', JSON.stringify(job))
-    localStorage.setItem('jt_diagnosis_skills', JSON.stringify(skills))
+    const saved = preview
+      ? session.setItem('jt_diagnosis_result', preview)
+      : session.setItem('jt_diagnosis_job', JSON.stringify(job))
+        && session.setItem('jt_diagnosis_skills', JSON.stringify(skills))
+    if (!saved) { setNotice('无法保留岗位，请检查浏览器存储权限。'); return }
+    if (!preview) session.removeItem('jt_diagnosis_result')
     setPage('diagnosis')
   }
 
+  if (!job && loading) return <div role="status" className="p-6 text-sm">正在读取岗位…</div>
   if (!job) return (
     <div className="max-w-[1400px] mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
@@ -80,13 +92,11 @@ export default function JobDetail() {
         <ArrowLeft className="h-4 w-4" /> 返回岗位列表
       </button>
 
-      {loading && (
-        <div className="flex items-center gap-2 text-sm mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>
-          <Loader2 className="h-4 w-4 animate-spin" /> 正在加载岗位详情...
-        </div>
-      )}
+      {notice && <p role="status" className="mb-4 text-sm">{notice}
+        <button className="ml-2 underline" onClick={() => setRefresh(n => n + 1)}>重试</button>
+      </p>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 [overflow-wrap:anywhere]">
         {/* 主内容 */}
         <div className="space-y-6">
           {/* 头部 */}
@@ -107,8 +117,8 @@ export default function JobDetail() {
             <h2 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>技能要求</h2>
             {job.skills?.length ? (
               <div className="flex flex-wrap gap-2">
-                {job.skills.map(s => (
-                  <span key={s} className="rounded-full px-3 py-1.5 text-xs font-medium" style={{ background: '#D5E4FA', color: '#434654' }}>{s}</span>
+                {Array.from(new Set(job.skills)).map(s => (
+                  <span key={s} className="rounded-full px-3 py-1.5 text-xs font-medium" style={{ background: 'var(--color-surface-container)', color: 'var(--color-on-surface-variant)' }}>{s}</span>
                 ))}
               </div>
             ) : (
@@ -119,8 +129,10 @@ export default function JobDetail() {
           {/* 职位描述 */}
           <div className="rounded-2xl border p-6" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
             <h2 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>职位描述</h2>
-            <div className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--color-on-surface)' }}>
-              {job.description || NOT_PROVIDED}
+            <div className="text-sm leading-relaxed whitespace-pre-wrap min-h-20" style={{ color: 'var(--color-on-surface)' }}>
+              {job.description || (loading
+                ? <span role="status" className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> 正在加载职位描述…</span>
+                : notice || NOT_PROVIDED)}
             </div>
           </div>
 
@@ -142,11 +154,12 @@ export default function JobDetail() {
         {/* 侧边栏 */}
         <div className="space-y-4">
           {/* 投递/联系 — 入驻企业站内沟通，未入驻跳原网站 */}
+          {!notice && !loading && <>
           <button onClick={() => setPage('interview', { interviewRole: job.title, interviewContext: (job.description || '').slice(0, 6000) })} className="mb-3 w-full rounded-xl px-4 py-3 text-sm font-semibold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>开始 AI 模拟面试</button>
           <ApplyJobCard job={{ id: job.id, title: job.title, company: job.company || '' }} />
 
           {/* 匹配诊断卡片 */}
-          <div className="rounded-2xl border p-5 lg:sticky lg:top-24" style={{ borderColor: 'var(--color-primary-fixed)', background: 'var(--color-primary-fixed)' }}>
+          <div className="rounded-2xl border p-5" style={{ borderColor: 'var(--color-primary-fixed)', background: 'var(--color-primary-fixed)' }}>
             <div className="flex items-center gap-2 mb-3">
               <Target className="h-5 w-5" style={{ color: 'var(--color-primary)' }} />
               <h3 className="text-sm font-bold" style={{ color: 'var(--color-primary)' }}>岗位诊断</h3>
@@ -155,13 +168,15 @@ export default function JobDetail() {
               基于你的技能画像，分析你与这个岗位的能力差距，生成个性化学习路径。
             </p>
 
-            {skills.length === 0 ? (
+            {!job.skills?.length ? (
+              <p className="text-sm">岗位未标注技能，可先阅读职位描述。暂不计算匹配度。</p>
+            ) : skills.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-xs" style={{ color: 'var(--accent-orange)' }}>
-                  还没选择技能，直接诊断会得到接近 0 分的结果。
+                  选择自己的技能后，即可查看与岗位要求的差距。
                 </p>
                 <button onClick={() => setPage('match')}
-                  className="w-full h-10 rounded-lg text-sm font-semibold text-white flex items-center justify-center gap-2"
+                  className="w-full h-10 rounded-lg text-sm font-semibold text-[var(--color-on-primary)] flex items-center justify-center gap-2"
                   style={{ background: 'var(--color-primary)' }}>
                   去选择技能
                 </button>
@@ -172,7 +187,7 @@ export default function JobDetail() {
                   当前技能 {skills.length} 项：{skills.slice(0, 4).join('、')}{skills.length > 4 ? '…' : ''}
                 </p>
                 <button onClick={handleDiagnose}
-                  className="w-full h-10 rounded-lg text-sm font-semibold text-white flex items-center justify-center gap-2"
+                  className="w-full h-10 rounded-lg text-sm font-semibold text-[var(--color-on-primary)] flex items-center justify-center gap-2"
                   style={{ background: 'var(--color-primary)' }}>
                   <Target className="h-4 w-4" /> 开始诊断
                 </button>
@@ -180,6 +195,7 @@ export default function JobDetail() {
             )}
           </div>
 
+          </>}
           {/* 数据来源 — 取代原来与头部重复的「岗位概要」 */}
           <div className="rounded-2xl border p-5" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
             <h3 className="text-sm font-bold mb-3 flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
@@ -188,7 +204,7 @@ export default function JobDetail() {
             <div className="space-y-2 text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
               <p>采集渠道：{job.source || NOT_PROVIDED}</p>
               <p>采集时间：{job.collected_at || NOT_PROVIDED}</p>
-              <p>岗位 ID：{job.id}</p>
+              <p>{job.has_source_link === false ? '未附原链接，联系前请核实企业和岗位。' : '招聘状态以企业最新发布为准。'}</p>
             </div>
           </div>
         </div>

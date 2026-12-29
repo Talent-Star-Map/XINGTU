@@ -1,7 +1,8 @@
+import { useUnreadBadge } from './useUnreadBadge'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
-import { useState, useEffect, lazy, Suspense, type ComponentType } from 'react'
+import { useState, lazy, Suspense, type ComponentType } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { LayoutDashboard, Briefcase, Users, TrendingUp, LogOut, Sun, Moon, User, Menu, X, MessageSquare, BarChart3 } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -41,7 +42,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
   const [navParams, setNavParams] = useState<EPNavParams>({})
   const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
   // 未读消息数
-  const [unreadCount, setUnreadCount] = useState(0)
+  const unreadCount = useUnreadBadge('enterprise')
   const { theme, toggle } = useTheme()
 
   // 带参导航
@@ -51,26 +52,6 @@ export default function EnterpriseShell({ onLogout }: Props) {
   }
 
   const PageComp = pages[page]
-
-  // 定时轮询未读消息数
-  useEffect(() => {
-    const fetchUnread = async () => {
-      if (document.hidden) return
-      try {
-        const r = await fetch('/api/enterprise/conversations?size=1')
-        const d = await r.json()
-        if (d.success && d.data) {
-          setUnreadCount(d.data.unread_total || 0)
-        }
-      } catch { /* 忽略 */ }
-    }
-    fetchUnread()
-    // 读到消息时立即刷新（ChatDialog 广播 xingtu:msg-read），否则红点要等下一轮轮询才消失
-    window.addEventListener('xingtu:msg-read', fetchUnread)
-    document.addEventListener('visibilitychange', fetchUnread)
-    const interval = setInterval(fetchUnread, 15000) // 15秒轮询
-    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', fetchUnread); window.removeEventListener('xingtu:msg-read', fetchUnread) }
-  }, [])
 
   return (
     <div className="xt-shell xt-enterprise ent-theme flex flex-col h-full w-full" style={{ background: 'var(--color-background)' }}>

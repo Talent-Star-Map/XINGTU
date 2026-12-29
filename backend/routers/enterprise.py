@@ -22,7 +22,9 @@ import json
 
 from auth_guard import require_enterprise, require_admin
 from services.enterprise_verification import VerificationSubmission, submit, require_approved_enterprise
-from database import get_session, Job, Jobseeker, MatchRecord, Message
+from database import get_session, CrawledJob, Job, Jobseeker, MatchRecord, Message
+from services.conversations import ReadWindow, history, inbox, mark_incoming, unread_count
+from services.posting_evidence import comparable_pay, recruitment_filter
 from database import get_neo4j_driver
 from sqlalchemy import func as _func
 from services.deerflow_compare import run_deep_compare
@@ -59,7 +61,7 @@ def _like_escape(s: str) -> str:
 
 def _own_job(session, job_id: int, eid: int) -> Job:
     """取本企业岗位：别人的岗位一律按不存在处理，避免枚举"""
-    job = session.query(Job).filter(Job.id == job_id, Job.enterprise_id == eid).first()
+    job = session.query(Job).filter(Job.id == job_id, Job.enterprise_id == eid, Job.managed()).first()
     if not job:
         raise HTTPException(404, f'岗位不存在: id={job_id}')
     return job
@@ -137,7 +139,8 @@ def list_candidates(
         # ── 1. 岗位下拉：当前企业所有岗位 + 每个岗位的候选人数（批量查，避免 N+1）──
         from sqlalchemy import func as _func
         jobs_query = session.query(Job).filter(Job.status == 'active', Job.enterprise_id == eid)
-        job_ids = [j.id for j in jobs_query.all()]
+        own_jobs = jobs_query.all()
+        job_ids = [j.id for j in own_jobs]
         cnt_map = {}
         if job_ids:
             cnt_rows = (session.query(MatchRecord.job_id, _func.count())
@@ -145,13 +148,13 @@ def list_candidates(
                         .group_by(MatchRecord.job_id).all())
             cnt_map = {jid: c for jid, c in cnt_rows}
         jobs_list = [{'id': j.id, 'title': j.title, 'status': j.status, 'count': cnt_map.get(j.id, 0)}
-                     for j in jobs_query.all()]
+                     for j in own_jobs]
 
         # ── 2. 候选人查询：match_records JOIN jobseekers ──
         q = (session.query(MatchRecord, Jobseeker, Job)
              .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
              .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-             .filter(Job.enterprise_id == eid))
+             .filter(Job.enterprise_id == eid, Job.managed()))
 
         # 按 job_id 过滤（只能看自己岗位的候选人）
         if job_id:
@@ -307,7 +310,7 @@ def compare_candidates(req: CompareReq, ent: dict = Depends(require_enterprise))
         rows = (session.query(MatchRecord, Jobseeker, Job)
                 .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
                 .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-                .filter(MatchRecord.id.in_(req.ids), Job.enterprise_id == ent['user_id'])
+                .filter(MatchRecord.id.in_(req.ids), Job.enterprise_id == ent['user_id'], Job.managed())
                 .all())
 
         if len(rows) < 2:
@@ -387,7 +390,7 @@ def deep_compare_candidates(req: CompareReq, ent: dict = Depends(require_enterpr
         rows = (session.query(MatchRecord, Jobseeker, Job)
                 .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
                 .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-                .filter(MatchRecord.id.in_(req.ids), Job.enterprise_id == ent['user_id'])
+                .filter(MatchRecord.id.in_(req.ids), Job.enterprise_id == ent['user_id'], Job.managed())
                 .all())
 
         if len(rows) < 2:
@@ -444,7 +447,7 @@ def dashboard(ent: dict = Depends(require_enterprise)):
     session = get_session()
     try:
         # 所有统计都限定在本企业岗位内，避免把别家企业的候选人数算进来
-        own_job_ids = [j.id for j in session.query(Job.id).filter(Job.enterprise_id == eid).all()]
+        own_job_ids = [j.id for j in session.query(Job.id).filter(Job.enterprise_id == eid, Job.managed()).all()]
         own_job_ids = own_job_ids or [-1]
         # ── 指标卡数据 ──
         active_jobs = session.query(Job).filter(Job.status == 'active', Job.enterprise_id == eid).count()
@@ -456,7 +459,7 @@ def dashboard(ent: dict = Depends(require_enterprise)):
         score_rows = (session.query(Job, Jobseeker)
                       .join(MatchRecord, MatchRecord.job_id == Job.id)
                       .join(Jobseeker, Jobseeker.id == MatchRecord.jobseeker_id)
-                      .filter(Job.enterprise_id == eid).all())
+                      .filter(Job.enterprise_id == eid, Job.managed()).all())
         fit_scores = [match_one(job, seeker)['match_score'] for job, seeker in score_rows]
         high_match = sum(score >= 85 for score in fit_scores)
         # 待处理沟通：独立候选人数（去重 jobseeker_id）
@@ -467,7 +470,7 @@ def dashboard(ent: dict = Depends(require_enterprise)):
 
         # ── 近期岗位（按创建时间倒序，前 5 条，批量查候选人数）──
         recent_jobs_rows = (session.query(Job)
-                            .filter(Job.enterprise_id == eid)
+                            .filter(Job.enterprise_id == eid, Job.managed())
                             .order_by(Job.created_at.desc())
                             .limit(5).all())
         rj_ids = [j.id for j in recent_jobs_rows]
@@ -527,17 +530,18 @@ def list_enterprise_jobs(
     """
     session = get_session()
     try:
-        q = session.query(Job).filter(Job.enterprise_id == ent['user_id'])
+        q = session.query(Job).filter(Job.enterprise_id == ent['user_id'], Job.managed())
         if status:
             q = q.filter(Job.status == status)
 
         total = q.count()
-        rows = q.order_by(Job.created_at.desc()).offset((page - 1) * size).limit(size).all()
-
+        rows = q.order_by(Job.created_at.desc(), Job.id.desc()).offset((page - 1) * size).limit(size).all()
+        counts = dict(session.query(MatchRecord.job_id, _func.count())
+                      .filter(MatchRecord.job_id.in_([j.id for j in rows]))
+                      .group_by(MatchRecord.job_id).all()) if rows else {}
         jobs = []
         for j in rows:
-            # 每个岗位的候选人数（来自 match_records）
-            cnt = session.query(MatchRecord).filter(MatchRecord.job_id == j.id).count()
+            cnt = counts.get(j.id, 0)
             jobs.append({
                 'id': j.id,
                 'title': j.title,
@@ -784,8 +788,10 @@ class SendMessageReq(BaseModel):
 
 
 @router.get('/messages/{match_record_id}')
-def get_messages(match_record_id: int, page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200),
-                 ent: dict = Depends(require_enterprise)):
+def get_messages(match_record_id: int, ent: dict = Depends(require_enterprise),
+                 page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200),
+                 latest: bool = False, before: int | None = Query(None, ge=1),
+                 after: int | None = Query(None, ge=0)):
     """
     获取沟通消息列表 — 按时间正序（旧→新），支持分页
 
@@ -805,35 +811,12 @@ def get_messages(match_record_id: int, page: int = Query(1, ge=1), size: int = Q
         # 会话必须属于本企业岗位
         _own_record(session, match_record_id, ent['user_id'])
 
-        total = session.query(Message).filter(Message.match_record_id == match_record_id).count()
-        msgs = (session.query(Message)
-                .filter(Message.match_record_id == match_record_id)
-                .order_by(Message.created_at.asc())
-                .offset((page - 1) * size)
-                .limit(size)
-                .all())
-
-        return {
-            'success': True,
-            'data': {
-                'messages': [{
-                    'id': m.id,
-                    'sender_type': m.sender_type,
-                    'sender_id': m.sender_id,
-                    'content': m.content,
-                    'is_read': m.is_read,
-                    'created_at': fmt(m.created_at, '%Y-%m-%d %H:%M:%S'),
-                } for m in msgs],
-                'total': total,
-                'page': page,
-                'size': size,
-            },
-            'message': 'ok',
-        }
+        data = history(session, match_record_id, page, size, latest=latest, before=before, after=after)
+        return {'success': True, 'data': data, 'message': 'ok'}
     except HTTPException:
         raise
     except Exception as e:
-        return _err('GET_MESSAGES_ERROR', f'获取消息失败: {e}')
+        return _err('GET_MESSAGES_ERROR', '获取消息失败，请稍后重试')
     finally:
         session.close()
 
@@ -850,6 +833,8 @@ def send_message(req: SendMessageReq, ent: dict = Depends(require_enterprise)):
         mr = _own_record(session, req.match_record_id, ent['user_id'])
 
         require_approved_enterprise(session, ent['user_id'])
+        if not req.content.strip():
+            raise HTTPException(422, '请先输入消息')
         msg = Message(
             match_record_id=req.match_record_id,
             sender_type='enterprise',   # 企业端发送
@@ -881,13 +866,14 @@ def send_message(req: SendMessageReq, ent: dict = Depends(require_enterprise)):
         raise
     except Exception as e:
         session.rollback()
-        return _err('SEND_MESSAGE_ERROR', f'发送消息失败: {e}')
+        return _err('SEND_MESSAGE_ERROR', '发送消息失败，请稍后重试')
     finally:
         session.close()
 
 
 @router.post('/messages/read')
-def mark_messages_read(match_record_id: int, ent: dict = Depends(require_enterprise)):
+def mark_messages_read(match_record_id: int, ent: dict = Depends(require_enterprise),
+                       window: ReadWindow | None = None):
     """
     将指定对话中所有来自求职者的消息标记为已读。
     在用户打开聊天对话框时调用。
@@ -895,20 +881,22 @@ def mark_messages_read(match_record_id: int, ent: dict = Depends(require_enterpr
     session = get_session()
     try:
         _own_record(session, match_record_id, ent['user_id'])
-        session.query(Message).filter(
-            Message.match_record_id == match_record_id,
-            Message.sender_type == 'jobseeker',
-            Message.is_read == 0,
-        ).update({'is_read': 1}, synchronize_session=False)
-        session.commit()
+        mark_incoming(session, match_record_id, 'jobseeker', window)
         return {'success': True, 'data': {'match_record_id': match_record_id}, 'message': '已读'}
     except HTTPException:
         raise
     except Exception as e:
         session.rollback()
-        return _err('MARK_READ_ERROR', f'标记已读失败: {e}')
+        return _err('MARK_READ_ERROR', '标记已读失败，请稍后重试')
     finally:
         session.close()
+
+
+@router.get('/unread-total')
+def unread_total(ent: dict = Depends(require_enterprise)):
+    with get_session() as session:
+        count = unread_count(session, 'enterprise', ent['user_id'])
+        return {'success': True, 'data': {'unread_total': count}, 'message': 'ok'}
 
 
 @router.get('/conversations')
@@ -946,108 +934,10 @@ def get_conversations(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le
     """
     session = get_session()
     try:
-        # 查询所有存在沟通记录的 match_records（用消息表反查）
-        # 用子查询：每个 match_record 的最后一条消息时间
-        from sqlalchemy import func as sa_func
-
-        # 子查询：每个 match_record 的最后消息时间
-        last_msg_subq = (
-            session.query(
-                Message.match_record_id,
-                sa_func.max(Message.created_at).label('last_time'),
-                sa_func.max(Message.id).label('last_msg_id'),
-            )
-            .group_by(Message.match_record_id)
-            .subquery()
-        )
-
-        # 主查询：关联 match_records、jobseekers、jobs
-        rows = (
-            session.query(
-                MatchRecord,
-                Jobseeker,
-                Job,
-                last_msg_subq.c.last_time,
-                last_msg_subq.c.last_msg_id,
-            )
-            .join(Jobseeker, MatchRecord.jobseeker_id == Jobseeker.id)
-            .join(Job, MatchRecord.job_id == Job.id, isouter=True)
-            .join(last_msg_subq, MatchRecord.id == last_msg_subq.c.match_record_id, isouter=True)
-            .filter(MatchRecord.status == 'communicating',
-                    Job.enterprise_id == ent['user_id'])  # 只看本企业岗位的对话
-            .order_by(sa_func.coalesce(last_msg_subq.c.last_time, MatchRecord.updated_at).desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-
-        # 总对话数
-        total = (
-            session.query(MatchRecord)
-            .join(Job, MatchRecord.job_id == Job.id)
-            .filter(MatchRecord.status == 'communicating', Job.enterprise_id == ent['user_id'])
-            .count()
-        )
-
-        # 总未读（企业视角：sender_type='jobseeker' 且 is_read=0）
-        unread_total = (
-            session.query(sa_func.count(Message.id))
-            .join(MatchRecord, Message.match_record_id == MatchRecord.id)
-            .join(Job, MatchRecord.job_id == Job.id)
-            .filter(Message.sender_type == 'jobseeker', Message.is_read == 0,
-                    Job.enterprise_id == ent['user_id'])
-            .scalar()
-        ) or 0
-
-        # 获取每条对话的最后一条消息内容和未读数
-        conversations = []
-        for mr, js, job, last_time, last_msg_id in rows:
-            name = js.real_name or js.username or '匿名'
-            av = name[0] if name else '?'
-
-            # 获取最后一条消息内容
-            last_msg = None
-            if last_msg_id:
-                msg = session.query(Message).filter(Message.id == last_msg_id).first()
-                if msg:
-                    last_msg = msg.content[:80]  # 截取前80字
-
-            # 未读数（企业视角）
-            unread = (
-                session.query(sa_func.count(Message.id))
-                .filter(
-                    Message.match_record_id == mr.id,
-                    Message.sender_type == 'jobseeker',
-                    Message.is_read == 0,
-                )
-                .scalar()
-            ) or 0
-
-            conversations.append({
-                'match_record_id': mr.id,
-                'candidate_name': name,
-                'candidate_av': av,
-                'job_title': job.title if job else '',
-                'match_score': match_one(job, js)['match_score'] if job and js else None,
-                'last_message': last_msg or '',
-                'last_time': fmt(last_time) or fmt(mr.updated_at),
-                'unread_count': unread,
-                'status': mr.status or 'pending',
-            })
-
-        return {
-            'success': True,
-            'data': {
-                'conversations': conversations,
-                'total': total,
-                'unread_total': unread_total,
-                'page': page,
-                'size': size,
-            },
-            'message': 'ok',
-        }
-    except Exception as e:
-        return _err('CONVERSATIONS_ERROR', f'获取对话列表失败: {e}')
+        data = inbox(session, 'enterprise', ent['user_id'], page, size)
+        return {'success': True, 'data': data, 'message': 'ok'}
+    except Exception:
+        return _err('CONVERSATIONS_ERROR', '暂时无法获取会话，请重试')
     finally:
         session.close()
 
@@ -1080,9 +970,8 @@ def market_graph(ent: dict = Depends(require_enterprise)):
                     .filter(MatchRecord.job_id.in_(own_ids))
                     .group_by(MatchRecord.job_id).all())
         cand_map = {jid: c for jid, c in cnt_rows}
-        market_rows = session.execute(text(
-            "SELECT skill_tags, salary_min, salary_max FROM jobs WHERE data_type = 1"
-        )).fetchall()
+        market_rows = (session.query(CrawledJob.skill_tags, CrawledJob.salary_min, CrawledJob.salary_max)
+                       .filter(recruitment_filter()).all())
         change_rows = session.execute(text(
             "SELECT added_skills, removed_skills FROM job_skill_changes"
         )).fetchall()
@@ -1095,7 +984,7 @@ def market_graph(ent: dict = Depends(require_enterprise)):
     job_bench = {j.id: [] for j in own_jobs}
     demand, skill_sal, sal_mids = {}, {}, []
     for tags_raw, smin, smax in market_rows:
-        mid = (smin + smax) / 2 if smin is not None and smax is not None else None
+        mid = (smin + smax) / 2 if comparable_pay(smin, smax) else None
         if mid:
             sal_mids.append(mid)
         try:

@@ -81,14 +81,6 @@ def generate_recommendations(have: list[dict], miss: list[dict], job: dict,
 
     skill_popularity: 预计算的技能频率表（recommend 接口传入，避免逐技能全池遍历）
     """
-    if all_jobs is None:
-        try:
-            from routers.jobs import load_all_jobs
-            all_jobs = load_all_jobs()
-        except Exception:
-            # 数据库不可用不能拖垮匹配主流程，退化为只按当前岗位判断
-            all_jobs = [job]
-
     recs = []
     miss_sorted = sorted(
         miss,

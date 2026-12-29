@@ -12,7 +12,7 @@
 @media screen and (prefers-reduced-motion:no-preference) {
   .xt-stat {display:inline-block;animation:xt-fade var(--xt-brief) var(--xt-ease);}
   .xt-screen:not([hidden]) {animation:xt-fade var(--xt-brief) var(--xt-ease);}
-  dialog[open], .xt-mobile-menu, .editor-export ul, .editor-health > div, .editor-notice {
+  .xt-pop, dialog[open], .xt-mobile-menu, .editor-export ul, .editor-health > div, .editor-notice {
     animation:xt-in var(--xt-enter) var(--xt-ease);
   }
   dialog[open]::backdrop {animation:xt-fade var(--xt-brief) var(--xt-ease);}
@@ -31,6 +31,15 @@
 }
 :where(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
   outline:2px solid var(--color-primary); outline-offset:2px;
+}
+.xt-interactive {cursor:pointer;}
+@media (hover:hover) {
+  .xt-interactive:hover {border-color:var(--color-primary) !important; background-color:var(--color-primary-fixed) !important;}
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  .xt-interactive:active {transform:scale(.993);}
+  .xt-interactive {transition:transform var(--xt-press) var(--xt-ease),border-color var(--xt-brief) var(--xt-ease),background-color var(--xt-brief) var(--xt-ease);}
+  .xt-check-icon {animation:xt-check var(--xt-brief) var(--xt-ease);}
 }
 .xt-measure {transform-origin:left;transition:transform var(--xt-enter) var(--xt-ease);}
 @media (max-width:460px) {
@@ -54,6 +63,26 @@
 }
 .xt-inbox {max-height:calc(100dvh - 5rem);max-width:calc(100vw - 13rem);}
 .xt-resize::after {content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(45deg,transparent 0 3px,currentColor 3px 4px);clip-path:polygon(0 20%,80% 100%,0 100%);opacity:.45;}
+.xt-dialog {
+  padding:0; margin:auto; max-width:calc(100vw - 1.5rem); max-height:calc(100dvh - 2rem);
+  border:none; border-radius:1rem; overflow:auto; overscroll-behavior:contain;
+  background:var(--color-surface-container-lowest);color:var(--color-on-surface);overflow-wrap:anywhere;
+  box-shadow:0 12px 48px rgba(0,16,44,.17);
+}
+@media (max-width:540px) {
+  .xt-analysis > div > :is(div,fieldset) {padding-inline:1rem;}
+  .xt-analysis input {font-size:1rem;}
+}
+.xt-dialog::backdrop {background:rgb(9 15 34 / .42);}
+.xt-dialog[open] > * {max-width:100%;}
+.xt-dialog :focus-visible {outline-offset:-2px;}
+.xt-unread {
+  position:absolute;inset:-.3rem -.3rem auto auto; min-width:1.2rem;
+  padding:0 .25rem; text-align:center; border-radius:1rem;
+  font-size:.7rem; line-height:1.2rem; font-weight:650; color:white;
+  background:var(--accent-red-strong); font-variant-numeric:tabular-nums;
+}
+.xt-transcript {overflow-anchor:none;}
 .xt-chat-dialog {
   margin:auto; width:min(36rem,calc(100vw - 1.5rem));height:min(600px,calc(100dvh - 2rem));
   padding:0;max-width:none;max-height:none;overflow:hidden; color:var(--color-on-surface);

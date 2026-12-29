@@ -45,7 +45,7 @@ def source_status():
         row = session.execute(text('''
             SELECT
               (SELECT MAX(crawl_time) FROM jobs WHERE data_type=1 AND source<>'ai_discovered') AS recruitment,
-              (SELECT MAX(crawl_time) FROM jobs WHERE data_type=1 AND salary_min>0 AND salary_max>=salary_min AND source<>'ai_discovered') AS salary,
+              (SELECT MAX(crawl_time) FROM jobs WHERE data_type=1 AND salary_min>=1000 AND salary_max>=salary_min AND source<>'ai_discovered') AS salary,
               (SELECT MAX(crawl_time) FROM jobs WHERE source='ai_discovered') AS ai_candidates,
               (SELECT MAX(observed_at) FROM job_observations) AS observations,
               (SELECT MAX(created_at) FROM job_skill_changes) AS skill_changes
@@ -122,8 +122,9 @@ async def salary_distribution(limit: int = Query(10, ge=1, le=30)):
                        AVG((salary_min + salary_max) / 2) AS avg_salary
                 FROM jobs
                 WHERE data_type = 1
-                  AND salary_min IS NOT NULL
-                  AND salary_max IS NOT NULL
+                  AND source <> 'ai_discovered'
+                  AND salary_min >= 1000
+                  AND salary_max >= salary_min
                 GROUP BY title
                 HAVING cnt >= 2
                 ORDER BY avg_salary DESC
@@ -362,19 +363,20 @@ async def trending_jobs(
     limit: int = Query(20, ge=1, le=50),
 ):
     """热门岗位列表(用于点击技能/趋势时下钻)。"""
+    from services.posting_evidence import recruitment_filter
     from routers.jobs import _format_job, _like_escape  # 复用映射
     session = get_session()
     try:
-        q = session.query(CrawledJob).filter(CrawledJob.data_type == 1)
+        q = session.query(CrawledJob).filter(recruitment_filter())
         if skill:
             like = f'%{_like_escape(skill)}%'
             q = q.filter(CrawledJob.skill_tags.cast(__import__('sqlalchemy').String).like(like))
         if sort == 'hot':
-            q = q.order_by(CrawledJob.hot_score.desc().nullslast(), CrawledJob.id.desc())
+            q = q.order_by(CrawledJob.hot_score.desc(), CrawledJob.id.desc())
         elif sort == 'quality':
-            q = q.order_by(CrawledJob.quality_score.desc().nullslast(), CrawledJob.id.desc())
+            q = q.order_by(CrawledJob.quality_score.desc(), CrawledJob.id.desc())
         else:
-            q = q.order_by(CrawledJob.crawl_time.desc().nullslast(), CrawledJob.id.desc())
+            q = q.order_by(CrawledJob.crawl_time.desc(), CrawledJob.id.desc())
         rows = q.limit(limit).all()
         return _ok([_format_job(j, include_description=False) for j in rows])
     finally:

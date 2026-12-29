@@ -60,7 +60,7 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   const { pathname, hash } = useLocation()
   const focusedTask = /^#\/(ai-chat|resume-center|interview|messages)(?:\?|$)/.test(hash)
   const [small, setSmall] = useState(() => matchMedia(smallScreen).matches)
-  const docked = inHeader && (small || compact || /^#\/(skill-graph|my-skill-graph)(?:\?|$)/.test(hash))
+  const docked = inHeader && (small || compact || /^#\/(skill-graph|my-skill-graph|match|diagnosis|job-detail|learning|trend)(?:\?|$)/.test(hash))
   const desktopCompanion = useDesktopCompanion()
   const [preferences, setPreferences] = useState<PetPreferences>(loadPreferences)
   const [position, setPosition] = useState<Point>(() => clampToViewport(preferences.position || defaultPosition(PET_SIZES[preferences.size]), PET_SIZES[preferences.size]))

@@ -42,26 +42,25 @@ export default function MatchGauge({ overall, grade, scoreVersion }: Props) {
             stroke={color} strokeWidth="10" strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
-            style={{ transition: 'stroke-dashoffset 0.8s ease-out' }}
+            style={{ transition: 'stroke-dashoffset var(--xt-enter) var(--xt-ease), stroke var(--xt-enter) var(--xt-ease)' }}
           />
         </svg>
         {/* 中心文字 */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-3xl font-extrabold" style={{ color }}>{Math.round(overall)}</span>
+          <span key={overall} className="xt-stat text-3xl font-extrabold tabular-nums" aria-live="polite">{Math.round(overall)}</span>
           <span className="text-[10px] mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>基础匹配分</span>
         </div>
       </div>
 
       {/* 等级徽章 */}
       <div className="mt-3 inline-flex items-center gap-2 px-4 py-1.5 rounded-full" style={{ background: bg, border: `1px solid ${color}33` }}>
-        <span className="text-base font-extrabold" style={{ color }}>等级 {grade}</span>
-        <span className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>SCORE {scoreVersion}</span>
+        <span className="text-base font-extrabold" title={`评分版本 ${scoreVersion}`}>等级 {grade}</span>
       </div>
 
       {/* 等级说明 */}
-      <div className="mt-3 flex justify-center gap-3 text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>
+      <div className="mt-3 flex flex-wrap justify-center gap-2 text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
         {['S 优秀', 'A 良好', 'B 中等', 'C 偏低', 'D 不足'].map(t => (
-          <span key={t} className={t.startsWith(grade) ? 'font-bold' : 'opacity-60'} style={t.startsWith(grade) ? { color } : {}}>{t}</span>
+          <span key={t} className={t.startsWith(grade) ? 'font-bold underline underline-offset-4' : ''}>{t}</span>
         ))}
       </div>
     </div>

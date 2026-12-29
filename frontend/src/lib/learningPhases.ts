@@ -3,9 +3,12 @@
  * 避免两处各写一遍导致阶段划分/预计周期对不上。
  */
 
+import type { DiagnosisRecord } from './LearningContext'
+
 export type Priority = 'high' | 'medium' | 'low'
 
 export interface MissingSkill {
+  learning_name?: string
   skill?: string
   name?: string
   priority?: string
@@ -37,14 +40,36 @@ const normalizePriority = (p?: string): Priority =>
 /** 把缺失技能按优先级分组，组内保持原顺序并去重 */
 export function groupMissingSkills(miss: MissingSkill[] | undefined | null): SkillGroups {
   const groups: SkillGroups = { high: [], medium: [], low: [] }
-  const seen = new Set<string>()
-  for (const item of miss || []) {
-    const name = (item?.skill || item?.name || '').trim()
-    if (!name || seen.has(name)) continue
-    seen.add(name)
-    groups[normalizePriority(item?.priority)].push(name)
+  const names = new Map<string, { name: string; priority: Priority }>()
+  for (const item of Array.isArray(miss) ? miss : []) {
+    const value = typeof item === 'string' ? item : item?.learning_name || item?.skill || item?.name
+    if (typeof value !== 'string' || !value.trim()) continue
+    const name = value.trim()
+    const key = name.toLowerCase()
+    const priority = normalizePriority(item?.priority)
+    const previous = names.get(key)
+    if (!previous || ORDER.indexOf(priority) < ORDER.indexOf(previous.priority)) names.set(key, { name, priority })
   }
+  for (const { name, priority } of names.values()) groups[priority].push(name)
   return groups
+}
+
+export function targetFromHistory(item?: DiagnosisRecord) {
+  if (!item || !(item.skills?.have?.length || item.skills?.miss?.length || item.phases?.length)) return null
+  return {
+    job: { id: item.job_id, title: item.job_title, company: item.job_company,
+      location: item.job_location, salary: item.job_salary, skills: [] },
+    result: { overall: item.overall, grade: item.grade, skills: item.skills,
+      recommendations: item.recommendations || [], phases: item.phases || [] },
+    timestamp: Date.parse(item.created_at) || 0, openedAt: Date.now(),
+  }
+}
+
+export function remainingSkills(miss: MissingSkill[] | null, mastered: Set<string>) {
+  const known = new Set([...mastered].map(s => s.trim().toLowerCase()))
+  const groups = groupMissingSkills(miss)
+  return ORDER.flatMap(priority => groups[priority].filter(skill => !known.has(skill.toLowerCase()))
+    .map(skill => ({ skill, priority })))
 }
 
 /** 单个阶段的预计周数 */

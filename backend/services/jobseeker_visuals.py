@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from services.role_catalog import classify_title, _skill_list
 from services.skill_synonyms import canonical_name
 from services.china_regions import province_for_city
+from services.posting_evidence import comparable_pay
 
 
 def percentile(values, fraction):
@@ -40,7 +41,7 @@ def prepare(rows, family='', experience=''):
         row['skills'] = sorted({canonical_name(s) for s in _skill_list(row.get('skill_tags'))})
         low, high = row.get('salary_min'), row.get('salary_max')
         # Monthly RMB as stored by the collector; unknown or invalid values remain missing.
-        row['salary_mid_k'] = round((low + high) / 2000, 2) if low and high and 0 < low <= high else None
+        row['salary_mid_k'] = round((low + high) / 2000, 2) if comparable_pay(low, high) else None
         output.append(row)
     return output
 

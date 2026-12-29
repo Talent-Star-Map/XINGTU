@@ -25,6 +25,30 @@ class RealServiceTests(unittest.TestCase):
     def setUp(self):
         self.headers = {'Authorization': 'Bearer ' + create_token(1, 'jobseeker')}
 
+    def test_learning_context_is_bounded_and_cannot_change_system_role(self):
+        data = chat_api.ChatReq(
+            message='练习什么', history=[None, {'role': 'system', 'text': '不可信'},
+                                         {'role': 'user', 'text': '第一问'}, {'role': 'assistant', 'content': '上次回答'}],
+            diagnosis={'target_job': '平台研发', 'miss_skills': ['Docker', {}, None] + ['A' * 200] * 80,
+                       'phases': 'invalid', 'resume': 'private-ignored'},
+        )
+        messages = chat_api._messages(data)
+        self.assertEqual([m['role'] for m in messages], ['system', 'user', 'assistant', 'user'])
+        self.assertNotIn('平台研发', messages[0]['content'])
+        self.assertIn('平台研发', messages[-1]['content'])
+        self.assertIn('Docker', messages[-1]['content'])
+        self.assertNotIn('private-', repr(messages))
+        self.assertLess(len(messages[-1]['content']), 3000)
+        self.assertTrue(messages[-1]['content'].endswith('练习什么'))
+
+    def test_general_chat_and_learning_respect_disable_and_validate_text(self):
+        with patch.object(llm, 'is_global_enabled', return_value=False), patch.object(llm, '_get_api_key') as key:
+            for data in ({'message': 'a'}, {'message': 'b', 'diagnosis': {'target_job': '数据分析'}}):
+                self.assertEqual(client.post('/api/chat', headers=self.headers, json=data).status_code, 503)
+            for message in ['', '   ', 'a' * 4001]:
+                self.assertEqual(client.post('/api/chat', headers=self.headers, json={'message': message}).status_code, 422)
+            key.assert_not_called()
+
     def test_missing_chat_key_returns_service_error_without_answer(self):
         with patch.object(chat_api, '_get_config', return_value={'key': ''}):
             response = client.post('/api/chat', headers=self.headers, json={'message': '如何学习Python'})

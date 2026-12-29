@@ -23,6 +23,7 @@ from database import (
     get_session, verify_token,
     Jobseeker, Enterprise, Admin, Job, MatchRecord, SkillResource, LlmConfig,
 )
+from services.posting_evidence import recruitment_filter
 from services.learning_path import invalidate_cache as _invalidate_resource_cache
 from services.llm import (
     CONFIG_KEYS, LLMTier, get_config, is_mock_mode, is_global_enabled,
@@ -87,11 +88,11 @@ def admin_stats():
             'data': {
                 'jobseeker_count': session.query(Jobseeker).count(),
                 'enterprise_count': session.query(Enterprise).count(),
-                'job_count': session.query(Job).count(),
-                'crawled_job_count': session.query(CrawledJob).filter(CrawledJob.data_type == 1).count(),
+                'job_count': session.query(Job).filter(Job.managed()).count(),
+                'crawled_job_count': session.query(CrawledJob).filter(recruitment_filter()).count(),
                 'article_count': session.query(CrawledJob).filter(CrawledJob.data_type == 2).count(),
                 'resume_count': session.query(Resume).count(),
-                'match_count': session.query(MatchRecord).count(),
+                'match_count': session.query(MatchRecord).join(Job, MatchRecord.job_id == Job.id).filter(Job.managed()).count(),
                 'admin_count': session.query(Admin).count(),
             },
             'message': 'ok',
@@ -403,7 +404,8 @@ def list_jobs(
     """职位列表（分页 + 关键字 + 状态过滤，关联企业名）"""
     session = get_session()
     try:
-        q = session.query(Job, Enterprise).outerjoin(Enterprise, Job.enterprise_id == Enterprise.id)
+        q = (session.query(Job, Enterprise).outerjoin(Enterprise, Job.enterprise_id == Enterprise.id)
+             .filter(Job.managed()))
         if status:
             q = q.filter(Job.status == status)
         if keyword:
@@ -446,7 +448,7 @@ def delete_job(job_id: int):
     """删除职位 — 同时清理关联匹配记录"""
     session = get_session()
     try:
-        job = session.query(Job).filter(Job.id == job_id).first()
+        job = session.query(Job).filter(Job.id == job_id, Job.managed()).first()
         if not job:
             return _err('NOT_FOUND', f'职位不存在: id={job_id}')
         title = job.title

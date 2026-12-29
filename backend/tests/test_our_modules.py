@@ -16,7 +16,7 @@ os.environ["JWT_SECRET"] = "unit-test-secret-key-0123456789abcdef"  # 满足 dat
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")  # 纯函数测试不实际连库
 
 from services.resume_parser import rule_based_extract, extract_jd_skills  # noqa: E402
-from routers.chat_api import _build_system_prompt  # noqa: E402
+from routers.chat_api import ChatReq, _messages  # noqa: E402
 
 passed = 0
 failed = 0
@@ -76,11 +76,11 @@ check("jd: logo 不误报 go", "go" not in extract_jd_skills("负责 logo 设计
 check("jd: 空文本空结果", extract_jd_skills("")["skills"] == [])
 
 # 9) chat_api：系统提示词构造
-p1 = _build_system_prompt()
-check("chat: 基础提示词", "图图" in p1 and "学习" in p1)
-p2 = _build_system_prompt({"miss_skills": ["Docker"], "phases": ["第二阶段"]})
-check("chat: 注入缺失技能", "Docker" in p2 and "缺失技能" in p2)
-check("chat: 注入学习阶段", "第二阶段" in p2)
+p1 = _messages(ChatReq(message="学习"))
+check("chat: 基础提示词", p1[0]["role"] == "system" and "学习" in p1[0]["content"])
+p2 = _messages(ChatReq(message="怎么练", diagnosis={"target_job": "平台开发", "miss_skills": ["Docker"], "phases": ["第二阶段"]}))
+check("chat: 岗位和技能进入当前问题", "Docker" in p2[-1]["content"] and "平台开发" in p2[-1]["content"])
+check("chat: 背景留在用户消息", "第二阶段" in p2[-1]["content"] and p2[0] == p1[0])
 
 print("\n结果：PASS %d / FAIL %d" % (passed, failed))
 sys.exit(1 if failed else 0)

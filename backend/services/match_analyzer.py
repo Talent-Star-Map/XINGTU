@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 import re, os, json, math
-from typing import Optional
+from typing import Callable, Optional
 
 # ──────────────────────────────────────────────
 # Shared fit contract; recommendations and enterprise priority remain separate.
@@ -43,7 +43,7 @@ from services.match_explain import (  # noqa: E402
 )
 
 
-def _parse_salary(salary_str: str) -> tuple[int, int]:
+def _parse_salary(salary_str: str) -> tuple[float, float]:
     """兼容别名（旧私有接口）：'25K-40K' → (25, 40)"""
     return salary_range_k(salary_str)
 
@@ -120,9 +120,11 @@ def compute_match_score(
     quality_context: Optional[dict] = None,
     skill_popularity: Optional[dict] = None,
     all_jobs: Optional[list[dict]] = None,
+    *,
+    frequency_loader: Optional[Callable[[], dict[str, float]]] = None,
 ) -> dict:
     """
-    纯函数，不含 I/O，可复用于企业端批量匹配
+    默认只使用传入数据。交互诊断可提供延迟加载的技能热度，全部命中时无需读取。
 
     profile: extract_profile_features 的输出
     job:     jobs.py 中单个 JD dict（含 skills/experience/education/salary）
@@ -144,8 +146,8 @@ def compute_match_score(
     jd_set_lower = {s.strip().lower() for s in jd_skills if s.strip()}
 
     from services.skill_synonyms import (
-        is_synonym, best_match_in_profile, get_skill_popularity,
-        has_adjacent_skill, containment_match, normalize_preprocess,
+        is_synonym, best_match_in_profile,
+        has_adjacent_skill, containment_match, normalize_preprocess, learning_name,
     )
 
     for idx, jd_skill in enumerate(jd_skills):
@@ -193,14 +195,23 @@ def compute_match_score(
                     "matched_in_text": True,
                 })
             else:
+                if skill_popularity is None:
+                    if frequency_loader is not None:
+                        skill_popularity = frequency_loader()
+                    elif all_jobs:
+                        from services.job_market import build_market
+                        skill_popularity = build_market((i, j.get("skills")) for i, j in enumerate(all_jobs)).popularity
+                    else:
+                        skill_popularity = {}
                 priority, reason = calc_miss_priority(jd_skill, job, profile["skills"], quality_context, skill_popularity)
                 adjacent = has_adjacent_skill(jd_skill, profile["skills"])
                 if adjacent:
-                    # L4 邻接技能（如 JD 要 K8s，用户有 Docker）→ 0.45 部分得分；
+                    # L4 邻接技能只提示可迁移基础，不能当作已经掌握。
                     # 仍列入 miss 诚实展示缺口，建议文案会标注「有邻接基础」
                     weighted_score += weight * CREDIT_ADJACENT
                 miss.append({
                     "skill": jd_skill,
+                    "learning_name": learning_name(jd_skill),
                     "priority": priority,
                     "reason": reason,
                     "is_core": is_core > 0,
@@ -299,24 +310,13 @@ def calc_miss_priority(
     返回：("high"|"medium"|"low", reason_str)
     skill_popularity: 预计算的技能频率字典，避免重复遍历全部岗位
     """
-    from services.skill_synonyms import get_skill_popularity, has_adjacent_skill, normalize_preprocess
+    from services.skill_synonyms import has_adjacent_skill, normalize_preprocess
 
     jd_skills = list(dict.fromkeys(s.strip() for s in job.get("skills", []) if isinstance(s, str) and s.strip()))
     idx = next((i for i, s in enumerate(jd_skills) if s == jd_skill), len(jd_skills))
     is_core = idx < max(len(jd_skills) // 3, 1)
 
-    # 优先用预计算的频率，避免重复遍历 1500+ 岗位
-    if skill_popularity is not None:
-        s_key = normalize_preprocess(jd_skill)
-        freq = skill_popularity.get(s_key, 0.0)
-    else:
-        try:
-            from routers.jobs import load_all_jobs
-            all_jobs = load_all_jobs()
-        except ImportError:
-            all_jobs = [job]
-        freq = get_skill_popularity(jd_skill, all_jobs)
-
+    freq = (skill_popularity or {}).get(normalize_preprocess(jd_skill), 0.0)
     adjacent = has_adjacent_skill(jd_skill, profile_skills)
 
     score = 0

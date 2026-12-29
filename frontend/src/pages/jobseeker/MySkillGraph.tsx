@@ -1,4 +1,6 @@
-import { useEffect } from 'react'
+import { useState } from 'react'
+import { remainingSkills, targetFromHistory } from '../../lib/learningPhases'
+import { useMatchSession } from '../../lib/matchSession'
 import { Target, BookOpen, AlertCircle, ArrowRight } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
@@ -32,16 +34,23 @@ function formatDate(iso: string) {
 
 export default function MySkillGraph() {
   const { setPage } = JSNav.use()
-  const { masteredSkills, diagnosisHistory, skillsLoading: loading, skillsError, refreshSkills, refreshHistory } = useLearning()
-  useEffect(() => { void refreshHistory() }, [refreshHistory])
+  const session = useMatchSession()
+  const [openError, setOpenError] = useState(false)
+  const { masteredSkills, diagnosisHistory, historyCount, historyError, refreshHistory, skillsLoading: loading, skillsError, refreshSkills } = useLearning()
   const allSkills = Array.from(masteredSkills).sort()
   const skillCount = loading || skillsError ? '—' : allSkills.length
   const latest = diagnosisHistory[0]
   const missing = latest?.skills?.miss ?? []
-  const missingSorted = [...missing].sort((a: any, b: any) => {
-    const order = { high: 0, medium: 1, low: 2 }
-    return (order[a?.priority as keyof typeof order] ?? 3) - (order[b?.priority as keyof typeof order] ?? 3)
-  })
+  const missingSorted = remainingSkills(missing, masteredSkills)
+  const pending = loading || !!skillsError || historyCount === null || !!historyError
+  function openLatest() {
+    const target = targetFromHistory(latest)
+    if (!target || !session.setItem('jt_diagnosis_result', JSON.stringify(target))) {
+      setOpenError(true)
+      return
+    }
+    setPage('learning')
+  }
 
   // 统一的 section 样式(对齐 ProfileHome)
   const sectionStyle = {
@@ -85,12 +94,13 @@ export default function MySkillGraph() {
           <section className="rounded-2xl border p-8" style={sectionStyle}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
-                最近诊断 · {diagnosisHistory.length}
+                诊断记录 · {historyCount ?? '—'}
               </h3>
               <button onClick={() => setPage('match')} className="text-xs font-medium flex items-center gap-1"
                 style={{ color: 'var(--color-primary)' }}>去诊断 <ArrowRight className="h-3 w-3" /></button>
             </div>
-            {diagnosisHistory.length === 0 ? (
+            {historyError && <p role="alert" className="mb-3 text-sm">{historyError}<button onClick={() => void refreshHistory()} className="ml-3 underline">重试</button></p>}
+            {historyCount === null ? !historyError && <p role="status" className="text-sm">正在读取诊断…</p> : diagnosisHistory.length === 0 ? (
               <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>还没有诊断记录。</p>
             ) : (
               <ul className="space-y-3">
@@ -117,18 +127,19 @@ export default function MySkillGraph() {
           <section className="rounded-2xl border p-8" style={sectionStyle}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
-                待补齐技能{missingSorted.length > 0 ? ` · ${missingSorted.length}` : ''}
+                最近待补技能{!pending && missingSorted.length > 0 ? ` · ${missingSorted.length}` : ''}
               </h3>
-              {missingSorted.length > 0 && (
-                <button onClick={() => setPage('learning')} className="text-xs font-medium flex items-center gap-1"
+              {!pending && missingSorted.length > 0 && (
+                <button onClick={openLatest} className="text-xs font-medium flex items-center gap-1"
                   style={{ color: 'var(--color-primary)' }}><BookOpen className="h-3 w-3" /> 去学习</button>
               )}
             </div>
-            {missingSorted.length === 0 ? (
+            {openError && <p role="alert">无法读取学习目标，请重试。</p>}
+            {pending ? <p className="text-sm">{skillsError || historyError ? '待补技能暂时无法更新' : '正在读取待补技能…'}</p> : missingSorted.length === 0 ? (
               <div className="flex items-start gap-2">
                 <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" style={{ color: 'var(--color-outline)' }} />
                 <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  {latest ? '最近一次诊断没有发现技能缺口。' : '还没有诊断数据,先去「岗位」页做一次诊断。'}
+                  {missing.length ? '本次诊断的待补项已全部标记为掌握。' : latest ? '最近一次诊断没有发现技能缺口。' : '完成岗位诊断后，可在这里查看待补技能。'}
                 </p>
               </div>
             ) : (

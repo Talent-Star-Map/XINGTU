@@ -109,6 +109,7 @@ class SharedMatchingTests(unittest.TestCase):
 
     def test_analyze_and_recommend_entrypoints_use_the_same_inputs(self):
         from routers import match_api
+        from services.job_market import build_market
         person,_,_,job=fixtures()
         class Session:
             def query(self,*args): return self
@@ -119,7 +120,8 @@ class SharedMatchingTests(unittest.TestCase):
              patch('database.verify_token',return_value={'user_id':1,'role':'jobseeker'}), \
              patch.object(match_api,'get_session',side_effect=Session), \
              patch.object(match_api,'load_job_by_id',return_value=job), \
-             patch.object(match_api,'load_all_jobs',return_value=[job]), \
+             patch.object(match_api,'current_market',return_value=build_market([(job['id'],job['skills'])])), \
+             patch.object(match_api,'load_jobs_by_ids',return_value=[job]), \
              patch.object(match_api,'_remember_diagnosis'), \
              patch.object(match_api,'MATCH_CACHE_DIR',cache):
             analyzed=match_api.api_match_analyze(match_api.AnalyzeReq(job_id=3,skills=['Python','SQL']),token='test')['data']

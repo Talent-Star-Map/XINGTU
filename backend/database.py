@@ -170,9 +170,17 @@ class Job(Base):
     education = Column(String(50), default='')               # 学历要求
     experience = Column(String(100), default='')             # 经验要求，如"3-5年"
     skills_required = Column(String(500), default='')        # 要求技能（逗号分隔）
-    status = Column(String(20), default='active')            # active/closed/draft
+    # The messaging schema requires a job reference. An external enquiry has
+    # no employer-owned posting and must never be published, edited or scored.
+    INQUIRY = 'inquiry'
+    status = Column(String(20), default='active')            # active/closed/draft/inquiry
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+    @classmethod
+    def managed(cls):
+        return cls.status.is_distinct_from(cls.INQUIRY)
+
 
 class CrawledJob(Base):
     """爬虫整合主表 — 求职者端浏览市场岗位/文章的核心数据源

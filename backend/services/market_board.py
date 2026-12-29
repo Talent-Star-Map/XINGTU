@@ -291,6 +291,8 @@ def clean_jobs(raw_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         key=lambda r: (_source_priority(r.get('source')), -(r.get('id') or 0)),
     )
     for r in ordered:
+        if r.get('source') == 'ai_discovered':
+            continue
         title = (r.get('title') or '').strip()
         if not title:
             continue

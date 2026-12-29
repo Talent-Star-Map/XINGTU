@@ -1,7 +1,7 @@
 /** 三个个人页面共用的技能口径，不按岗位分别统计同一个技能。 */
 export interface UserSkillCategory { name: string; skills: string[] }
 export interface SkillMark { skill_name: string; mastered: boolean | number; job_id?: number | null }
-const keyOf = (skill: string) => skill.trim().toLocaleLowerCase()
+export const skillKey = (skill: string) => skill.trim().toLocaleLowerCase()
 
 export function latestResume<T extends { id: number | string; updated_at?: string; created_at?: string }>(rows: T[]): T | undefined {
   return [...rows].sort((a, b) =>
@@ -9,7 +9,7 @@ export function latestResume<T extends { id: number | string; updated_at?: strin
 }
 
 export function resolveUserSkills(profileSkills: string | string[] | undefined, sections: any[], marks: SkillMark[]): UserSkillCategory[] {
-  const content = sections.find(s => (s.section_type || s.type) === 'skills')?.content
+  const content = sections.find(s => (s.section_type || s.type) === 'skills' && s.visible !== 0 && s.visible !== false)?.content
   const categories: UserSkillCategory[] = (content?.categories || []).map((c: any) => ({
     name: String(c.name || '其他技能'), skills: Array.isArray(c.skills) ? c.skills.filter((s: unknown) => typeof s === 'string') : [],
   }))
@@ -19,12 +19,12 @@ export function resolveUserSkills(profileSkills: string | string[] | undefined, 
   const skills = new Map<string, { name: string; category: string }>()
   for (const category of source) for (const raw of category.skills) {
     const name = raw.trim()
-    if (name && !skills.has(keyOf(name))) skills.set(keyOf(name), { name, category: category.name })
+    if (name && !skills.has(skillKey(name))) skills.set(skillKey(name), { name, category: category.name })
   }
   const bySkill = new Map<string, SkillMark[]>()
   for (const mark of marks) {
     if (!mark.skill_name?.trim()) continue
-    const key = keyOf(mark.skill_name)
+    const key = skillKey(mark.skill_name)
     bySkill.set(key, [...(bySkill.get(key) || []), mark])
   }
   for (const [key, records] of bySkill) {

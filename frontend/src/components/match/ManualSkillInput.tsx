@@ -1,15 +1,9 @@
-import { useState, useMemo, useRef } from 'react'
-import { Search, X, Sparkles, Upload, Briefcase } from 'lucide-react'
+import { useState } from 'react'
+import { Check, Plus, Search, X } from 'lucide-react'
 
 interface Props {
   tags: string[]
   onTagsChange: (skills: string[]) => void
-  onConfirm: (skills: string[]) => void
-  onAutoMatch: (skills: string[]) => void
-  onSkip: () => void
-  onGoToResume: () => void
-  hasTargetJob?: boolean
-  targetJobTitle?: string
 }
 
 const SKILL_CATEGORIES: { name: string; skills: string[] }[] = [
@@ -24,133 +18,50 @@ const SKILL_CATEGORIES: { name: string; skills: string[] }[] = [
   { name: '架构/分布式', skills: ['分布式', '微服务', '高并发', '架构设计', '分布式事务', '分布式缓存', '消息队列', 'RabbitMQ', 'RocketMQ', '负载均衡', '服务网格', 'DDD', 'CAP 理论', '服务治理', '链路追踪', 'SkyWalking', 'Seata', 'Nacos', 'Sentinel'] },
 ]
 
-const EXPERIENCES = ['应届生', '1年以内', '1-3年', '3-5年', '5-10年', '10年以上']
+const allSkills = Array.from(new Set(SKILL_CATEGORIES.flatMap(c => c.skills)))
+const keyOf = (skill: string) => skill.trim().toLowerCase()
 
-export default function ManualSkillInput({ tags, onTagsChange, onConfirm, onAutoMatch, onSkip, onGoToResume, hasTargetJob = false, targetJobTitle = '' }: Props) {
+export default function ManualSkillInput({ tags, onTagsChange }: Props) {
   const [search, setSearch] = useState('')
   const [activeCat, setActiveCat] = useState(0)
-  const [experience, setExperience] = useState<string | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  const addSkill = (s: string) => { if (s && !tags.includes(s)) onTagsChange([...tags, s]) }
-  const removeSkill = (s: string) => { onTagsChange(tags.filter(x => x !== s)) }
-  const toggleFn = (s: string) => { if (tags.includes(s)) removeSkill(s); else addSkill(s) }
-
-  const filteredCats = useMemo(() => {
-    const kw = search.toLowerCase().trim()
-    return SKILL_CATEGORIES.map(cat => ({
-      ...cat,
-      skills: kw ? [...cat.skills.filter(s => s.toLowerCase().includes(kw))].sort() : [...cat.skills].sort(),
-    }))
-  }, [search])
-
-  const currentCat = filteredCats[activeCat]
-
-  const handleKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && search.trim()) {
-      e.preventDefault()
-      const kw = search.toLowerCase().trim()
-      const first = currentCat.skills.find(s => s.toLowerCase().includes(kw))
-      if (first) { addSkill(first); setSearch(''); inputRef.current?.focus() }
-    }
+  const query = keyOf(search)
+  const options = query ? allSkills.filter(s => keyOf(s).includes(query)) : SKILL_CATEGORIES[activeCat].skills
+  const selected = new Set(tags.map(keyOf))
+  const toggle = (s: string) => onTagsChange(selected.has(keyOf(s))
+    ? tags.filter(t => keyOf(t) !== keyOf(s)) : [...tags, s])
+  function add() {
+    if (!query || selected.has(query)) return
+    toggle(allSkills.find(s => keyOf(s) === query) || search.trim())
+    setSearch('')
   }
 
-  const handleMatch = () => {
-    onAutoMatch(tags)
-  }
-
-  return (
-    <div className="rounded-2xl border p-5" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-      {/* 标题 */}
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h3 className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>手动输入</h3>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>输入技能和经历，智能推荐匹配岗位</p>
-        </div>
-        <button onClick={onSkip} className="p-1 rounded-md" style={{ color: 'var(--color-on-surface-variant)' }}>
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* 技能 */}
-      <div className="mb-4">
-        <label className="text-xs font-semibold mb-2 flex items-center gap-1" style={{ color: 'var(--color-on-surface)' }}>
-          <Briefcase className="h-3 w-3" />技能
-        </label>
-        <div className="relative mb-2">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: 'var(--color-on-surface-variant)' }} />
-          <input ref={inputRef} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={handleKey}
-            placeholder="搜索技能，回车添加..."
-            className="w-full h-8 rounded-lg border pl-9 pr-3 text-xs outline-none"
-            style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }} />
-        </div>
-        {tags.length > 0 && (
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex flex-wrap gap-1.5">
-              {tags.map(t => (
-                <span key={t} onClick={() => removeSkill(t)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer"
-                  style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>
-                  {t} <X className="h-2.5 w-2.5" />
-                </span>
-              ))}
-            </div>
-            <button onClick={() => { onTagsChange([]); setExperience(null) }}
-              className="shrink-0 text-[10px] px-2 py-1 rounded-md flex items-center gap-1"
-              style={{ color: 'var(--color-on-surface-variant)', background: 'var(--color-surface)' }}>
-              <X className="h-3 w-3" /> 重置
-            </button>
-          </div>
-        )}
-        <div className="flex gap-1 overflow-x-auto pb-1 mb-2">
-          {filteredCats.map((cat, idx) => (
-            <button key={cat.name} onClick={() => setActiveCat(idx)}
-              className="shrink-0 px-2.5 py-1 rounded text-[11px] font-medium"
-              style={{ background: activeCat === idx ? 'var(--color-primary)' : 'var(--color-surface)', color: activeCat === idx ? '#fff' : 'var(--color-on-surface-variant)' }}
-            >{cat.name}</button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-          {currentCat.skills.map(s => {
-            const active = tags.includes(s)
-            return (
-              <button key={s} onClick={() => toggleFn(s)}
-                className="px-2 py-0.5 rounded text-[11px] font-medium"
-                style={{ background: active ? 'var(--color-primary)' : 'var(--color-surface)', color: active ? '#fff' : 'var(--color-on-surface-variant)', border: active ? 'none' : '1px solid var(--color-outline-variant)' }}
-              >{s}</button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* 工作经验 */}
-      <div className="mb-4">
-        <label className="text-xs font-semibold mb-2 flex items-center gap-1" style={{ color: 'var(--color-on-surface)' }}>
-          <Briefcase className="h-3 w-3" />工作经验
-        </label>
-        <div className="flex flex-wrap gap-1.5">
-          {EXPERIENCES.map(e => (
-            <button key={e} onClick={() => setExperience(experience === e ? null : e)}
-              className="px-2.5 py-1 rounded text-[11px] font-medium"
-              style={{ background: experience === e ? 'var(--color-primary)' : 'var(--color-surface)', color: experience === e ? '#fff' : 'var(--color-on-surface-variant)', border: experience === e ? 'none' : '1px solid var(--color-outline-variant)' }}
-            >{e}</button>
-          ))}
-        </div>
-      </div>
-
-      {/* 操作按钮 */}
-      <div className="flex items-center gap-3">
-        <button onClick={handleMatch} disabled={tags.length === 0}
-          className="flex-1 h-9 rounded-lg text-sm font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-          style={{ background: 'var(--color-primary)' }}>
-          <Sparkles className="h-4 w-4" />智能匹配
-        </button>
-        <button onClick={onGoToResume}
-          className="h-9 px-4 rounded-lg text-xs font-medium border flex items-center gap-1"
-          style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>
-          <Upload className="h-3.5 w-3.5" /> 上传简历
-        </button>
-      </div>
+  return <div className="xt-pop space-y-3 text-sm">
+    <div className="flex flex-wrap gap-2 items-center">
+      <span className="xt-muted" role="status">已选择 {tags.length} 项技能</span>
+      {tags.map(tag => <button key={tag} className="xt-tag" data-hit="true"
+        onClick={() => toggle(tag)} aria-label={`移除 ${tag}`}>{tag}<X className="size-3 shrink-0" /></button>)}
     </div>
-  )
+    <div className="flex gap-2 xt-search">
+      <div className="relative flex-1 min-w-0">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 xt-muted pointer-events-none" />
+        <input value={search} onChange={e => setSearch(e.target.value)} maxLength={80}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
+          aria-label="搜索或添加技能" placeholder="搜索或输入技能名称" className="w-full pl-10 pr-8" />
+        {!!search && <button onClick={() => setSearch('')} aria-label="清除技能搜索"
+          className="absolute top-1/2 right-1 -translate-y-1/2 p-2"><X className="size-4" /></button>}
+      </div>
+      <button onClick={add} disabled={!query || selected.has(query)} className="xt-secondary">
+        <Plus className="size-4" />{selected.has(query) ? '已添加' : '添加'}
+      </button>
+    </div>
+    {!query && <div className="flex flex-wrap gap-x-3 gap-y-1" aria-label="技能类别">
+      {SKILL_CATEGORIES.map(({ name }, i) => <button key={name} aria-pressed={activeCat === i}
+        className="xt-category" onClick={() => setActiveCat(i)}>{name}</button>)}
+    </div>}
+    <div className="flex flex-wrap gap-2">
+      {options.map(s => <button key={s} className="xt-tag" aria-pressed={selected.has(keyOf(s))}
+        onClick={() => toggle(s)}>{selected.has(keyOf(s)) && <Check className="size-3" />}{s}</button>)}
+      {!options.length && <span className="xt-muted">可直接添加输入的技能。</span>}
+    </div>
+  </div>
 }

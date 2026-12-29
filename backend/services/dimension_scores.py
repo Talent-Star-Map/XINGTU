@@ -153,7 +153,7 @@ def calc_education_score(profile_edu: str, jd_edu: str) -> float:
     return max(0.0, 100.0 - (req_level - user_level) * 25)
 
 
-def calc_salary_score(user_min: int, user_max: int, jd_salary: str) -> float:
+def calc_salary_score(user_min: float, user_max: float, jd_salary: str) -> float:
     """
     薪资匹配 v2（覆盖率 + 高斯衰减，全程连续）
 
@@ -164,16 +164,12 @@ def calc_salary_score(user_min: int, user_max: int, jd_salary: str) -> float:
     """
     if not jd_salary or (user_min == 0 and user_max == 0):
         return _SALARY_NEUTRAL
-    s = _normalize_range_text(str(jd_salary))
-    if '面议' in s:
+    from services.match_contract import salary_range_k
+    jd_lo, jd_hi = salary_range_k(_normalize_range_text(str(jd_salary)))
+    if not jd_hi:
         return _SALARY_NEUTRAL
-    wan = '万' in s
-    nums = re.findall(r'\d+(?:\.\d+)?', s)
-    if not nums:
-        return _SALARY_NEUTRAL
-    vals = [float(n) * (10 if wan else 1) for n in nums]
-    jd_lo = vals[0]
-    jd_hi = vals[1] if len(vals) >= 2 else vals[0]
+    if user_min == 0:
+        user_min = user_max
     if user_max == 0:
         user_max = user_min
 
@@ -202,18 +198,14 @@ def build_exp_comparison(user_years: Optional[float], jd_exp: str) -> Optional[d
     return {'user_exp': user_years, 'jd_exp': jd_exp, 'diff': round(user_years - jd_mid, 1)}
 
 
-def build_salary_comparison(user_min: int, user_max: int, jd_salary: str) -> Optional[dict]:
-    """构建薪资比较信息"""
-    if (user_min == 0 and user_max == 0) or not jd_salary:
+def build_salary_comparison(user_min: float, user_max: float, jd_salary: str) -> Optional[dict]:
+    """Explain the same monthly K ranges and overlap as calc_salary_score."""
+    from services.match_contract import salary_range_k
+    jd_lo, jd_hi = salary_range_k(_normalize_range_text(str(jd_salary or '')))
+    if not (user_min or user_max) or not jd_hi:
         return None
-    nums = re.findall(r'\d+', str(jd_salary))
-    if len(nums) < 2:
-        return {'overlap': 0, 'user_range': f'{user_min}K-{user_max}K', 'jd_range': jd_salary, 'distance': 0}
-    jd_lo, jd_hi = int(nums[0]), int(nums[1])
-    overlap_lo, overlap_hi = max(user_min, jd_lo), min(user_max, jd_hi)
-    if overlap_hi >= overlap_lo:
-        ratio = (overlap_hi - overlap_lo) / max(jd_hi - jd_lo, 1)
-        return {'overlap': round(ratio, 2), 'user_range': f'{user_min}K-{user_max}K',
-                'jd_range': jd_salary, 'distance': 0}
-    dist = min(abs(user_max - jd_lo), abs(user_min - jd_hi))
-    return {'overlap': 0, 'user_range': f'{user_min}K-{user_max}K', 'jd_range': jd_salary, 'distance': dist}
+    low, high = user_min or user_max, user_max or user_min
+    overlap = min(high, jd_hi) - max(low, jd_lo)
+    ratio = max(0, overlap) / max(jd_hi - jd_lo, high - low, 1.0)
+    return {'overlap': round(ratio, 2), 'user_range': f'{low:g}K-{high:g}K',
+            'jd_range': jd_salary, 'distance': round(max(0, -overlap), 3)}

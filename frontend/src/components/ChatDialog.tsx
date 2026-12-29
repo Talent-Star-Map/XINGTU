@@ -1,14 +1,7 @@
 import { useState, useEffect, useRef, useLayoutEffect } from 'react'
 import { X, Send, Loader2 } from 'lucide-react'
 
-interface Message {
-  id: number
-  sender_type: string
-  sender_id: number
-  content: string
-  is_read: number
-  created_at: string
-}
+import { useMessageHistory } from './useMessageHistory'
 
 interface Candidate {
   id: number
@@ -32,21 +25,21 @@ const drafts = new Map<string, Draft>()
 
 export default function ChatDialog(props: ChatDialogProps) {
   if (!props.open) return null
-  const user = JSON.parse(localStorage.getItem('xingtu_user') || 'null')
+  let user
+  try { user = JSON.parse(localStorage.getItem('xingtu_user') || 'null') } catch { return null }
   const id = [props.role || 'enterprise', user?.id, props.matchRecordId].join(':')
   return <Conversation key={id} {...props} id={id} />
 }
 
 function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterprise' }: ChatDialogProps & { id: string }) {
   const [draft] = useState<Draft>(() => drafts.get(id) || { value: '' })
-  const [messages, setMessages] = useState<Message[]>([])
+  const [waiting] = useState(() => draft.pending)
+  const [initializing, setInitializing] = useState(!!waiting)
+  const history = useMessageHistory(role, matchRecordId, initializing)
+  const { messages, ready, error } = history
   const [input, setInput] = useState(draft.value)
-  const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
   const [sending, setSending] = useState(!!draft.pending)
   const [warning, warn] = useState(draft.warning)
-  const scrollRef = useRef<HTMLDivElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const apiBase = '/api/' + role
@@ -58,42 +51,17 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    async function load() {
-      setLoading(true)
-      setFailed(false)
-      try {
-        if (draft.pending) {
-          await draft.pending
-          if (signal.aborted) return
-          setSending(false)
-          setInput(draft.value)
-          warn(draft.warning)
-        }
-        const res = await fetch(apiBase + '/messages/' + matchRecordId + '?size=100', { signal })
-        const body = await res.json()
-        if (!res.ok || !body.success || !Array.isArray(body.data?.messages)) throw Error()
-        if (signal.aborted) return
-        setMessages(body.data.messages)
-        fetch(apiBase + '/messages/read?match_record_id=' + matchRecordId, { method: 'POST' })
-          .then(r => r.json())
-          .then(d => { if (d.success) window.dispatchEvent(new Event('xingtu:msg-read')) })
-          .catch(() => {})
-      } catch {
-        if (!signal.aborted) setFailed(true)
-      } finally {
-        if (!signal.aborted) setLoading(false)
-      }
-    }
-    load()
-    return () => controller.abort()
-  }, [apiBase, draft, matchRecordId, retry])
-
-  useLayoutEffect(() => {
-    const list = scrollRef.current
-    if (list && !loading) list.scrollTop = list.scrollHeight
-  }, [messages, loading])
+    if (!waiting) return
+    let open = true
+    waiting.then(() => {
+      if (!open) return
+      setSending(false)
+      setInput(draft.value)
+      warn(draft.warning)
+      setInitializing(false)
+    })
+    return () => { open = false }
+  }, [draft, waiting])
 
   function edit(text: string) {
     draft.value = text
@@ -106,7 +74,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
 
   function handleSend() {
     const content = input.trim()
-    if (!content || loading || failed || draft.pending) return
+    if (!content || !ready || draft.pending) return
     setSending(true)
     warn(undefined)
     draft.pending = fetch(apiBase + '/messages', {
@@ -119,7 +87,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
         draft.warning = '发送失败，内容已保留。请稍后重试。'
         return
       }
-      setMessages(prev => [...prev, { ...result.data, content, sender_type: role }])
+      history.sent({ ...result.data, content, sender_type: role })
       edit('')
     }).catch(() => {
       draft.warning = '未确认是否送达。请先重新打开会话核对，避免重复发送。'
@@ -157,13 +125,19 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
         </div>
 
         {/* 消息列表 */}
-        <div role="log" ref={scrollRef} className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-          {failed ? (
+        <div role="log" ref={history.list} onScroll={history.scrolled}
+          className="xt-transcript flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-4 space-y-4">
+          {history.hasOlder && <div className="text-center">
+            <button onClick={history.previous} disabled={history.loadingPast} className="text-sm px-3 py-2" style={{ color: 'var(--color-primary)' }}>
+              {history.loadingPast ? '加载中…' : '查看更早消息'}
+            </button>
+          </div>}
+          {error === 'load' ? (
             <div className="text-center py-8 text-sm" role="alert">
               暂时无法读取消息。
-              <button className="underline p-2" onClick={() => setRetry(n => n + 1)}>重试</button>
+              <button className="underline p-2" onClick={history.refresh}>重试</button>
             </div>
-          ) : loading ? (
+          ) : !ready ? (
             <div className="flex items-center justify-center py-20 gap-2.5" style={{ color: 'var(--color-on-surface-variant)' }}>
               <Loader2 className="h-5 w-5 animate-spin" />
               <span className="text-base">加载消息</span>
@@ -177,11 +151,12 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
             messages.map(msg => {
               const isMine = msg.sender_type === role
               return (
-                <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                <div key={msg.id} data-bubble={msg.id} data-incoming={!isMine && !msg.is_read ? msg.id : undefined} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-base`}
                     style={{
+                      minWidth: 0,
                       background: isMine ? 'var(--color-primary)' : 'var(--color-surface-container-high)',
-                      color: isMine ? 'white' : 'var(--color-on-surface)',
+                      color: isMine ? 'var(--color-on-primary, white)' : 'var(--color-on-surface)',
                     }}>
                     <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.content}</p>
                     <p className="text-xs mt-1 opacity-60 text-right">
@@ -194,6 +169,11 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
           )}
         </div>
 
+        {history.more && <button onClick={history.end} className="xt-pop text-sm py-2" style={{ color: 'var(--color-primary)' }}>有新消息，回到最新</button>}
+        {ready && error && <p role="status" className="text-center text-sm">
+          {error === 'past' ? '更早消息暂时无法读取。' : '消息暂时无法更新。'}
+          <button className="underline p-2" onClick={history.refresh}>重试</button>
+        </p>}
         {warning && <p className="px-5 pb-2 text-sm" role="alert">{warning}</p>}
         <div className="shrink-0 px-6 py-4 border-t flex items-center gap-3"
           style={{ borderColor: 'var(--color-outline-variant)' }}>
@@ -212,9 +192,9 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
           />
           <button
             onClick={handleSend}
-            aria-label={sending ? '发送中' : '发送'} disabled={!input.trim() || sending || loading || failed}
-            className="h-11 w-11 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
-            style={{ background: 'var(--color-primary)', color: 'white' }}
+            aria-label={sending ? '发送中' : '发送'} disabled={!input.trim() || sending || !ready}
+            className="shrink-0 h-11 w-11 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
+            style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary, white)' }}
           >
             {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
           </button>

@@ -109,6 +109,48 @@ class AllAPIAccessTests(unittest.TestCase):
         self.assertEqual(client.get('/api/jobs/stats',headers=header(),params={'token':database.create_token(2,'jobseeker')}).status_code,401)
         self.assertEqual(client.get('/api/jobs/stats?token=x&token=y').status_code,401)
 
+    def test_learning_projection_marks_and_job_scope(self):
+        with database.get_session() as session:
+            for uid in (941, 942):
+                session.add(database.Jobseeker(id=uid, email=f'skills{uid}@example.test',
+                                               password='fixture', skills='Java' if uid == 941 else 'Go'))
+            session.commit()
+            resume = database.Resume(user_id=941, title='Scoped')
+            session.add(resume)
+            session.flush()
+            session.add_all([
+                database.ResumeSection(resume_id=resume.id, section_type='personal_info',
+                                       title='姓名', content={'phone': 'private-contact'}),
+                database.ResumeSection(resume_id=resume.id, section_type='skills', visible=0,
+                                       title='隐藏', content={'categories': [{'skills': ['private-skill']}]}),
+                database.ResumeSection(resume_id=resume.id, section_type='skills',
+                                       title='技能', content={'categories': [{'name': '后端', 'skills': ['SQL', 'K8s', 'Sass'],
+                                                                           'photo': 'private-image'}]}),
+            ])
+            session.commit()
+        url = '/api/learning/skills'
+        def save(name, mastered=True, job=None):
+            return client.post(url, headers=header(uid=941),
+                               json=dict(skill_name=name, mastered=mastered, job_id=job))
+
+        self.assertEqual(save('K8s').json()['data']['skill_name'], 'Kubernetes')
+        self.assertTrue(save('Kubernetes').json()['success'])
+        self.assertTrue(save('K8s', False, 7).json()['success'])
+        self.assertTrue(save('K8s', True, 8).json()['success'])
+        self.assertEqual(save('    ').status_code, 422)
+        self.assertEqual(save('a' * 129).status_code, 422)
+        data = client.get(url + '?with_profile=true', headers=header(uid=941))
+        self.assertNotIn('private-', data.text)
+        self.assertEqual(data.json()['profile']['categories'], [{'name': '后端', 'skills': ['SQL', 'Kubernetes', 'Sass']}])
+        self.assertEqual([(row['job_id'],row['mastered']) for row in data.json()['data']],
+                         [(8,True),(7,False),(None,True)])
+        self.assertNotIn('profile', client.get(url, headers=header(uid=941)).json())
+        other = client.get(url + '?user_id=941&with_profile=true', headers=header(uid=942)).json()
+        self.assertEqual(other['data'], [])
+        self.assertEqual(other['profile']['skills'], 'Go')
+        self.assertEqual(save('C++').json()['data']['skill_name'], 'C++')
+        self.assertEqual(save('C', False).json()['data']['skill_name'], 'C')
+
     def test_header_tokens_work_with_legacy_query_handlers_and_data_is_owned(self):
         response=client.get('/api/learning/skills?user_id=2',headers=header())
         self.assertEqual(response.status_code,200,response.text)
@@ -275,6 +317,9 @@ class AllAPIAccessTests(unittest.TestCase):
                     self.assertEqual(company_card.status_code, 409, company_card.text)
                 elif label != 'partial_name':
                     self.assertEqual(company_card.json()['data']['verified'], int(label == 'approved'))
+                if label == 'approved':
+                    changed = client.post(f'/api/apply/{job_id}', json={'recipient_id': enterprise_id + 100}, headers=headers)
+                    self.assertEqual(changed.json()['error']['code'], 'CHANNEL_CHANGED')
                 response = client.post(f'/api/apply/{job_id}', json={}, headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()['success'], label == 'approved', response.text)
@@ -289,6 +334,37 @@ class AllAPIAccessTests(unittest.TestCase):
                         match = session.get(database.MatchRecord, response.json()['data']['match_record_id'])
                         self.assertEqual(session.get(database.Job, match.job_id).enterprise_id, enterprise_id)
                         self.assertEqual(match.jobseeker_id, seeker_id)
+                        self.assertEqual(session.get(database.Job, match.job_id).status, 'inquiry')
+                        self.assertNotIn('已投递简历', session.query(database.Message)
+                                         .filter_by(match_record_id=match.id).first().content)
+                        again = client.post(f'/api/apply/{job_id}', json={}, headers=headers)
+                        self.assertTrue(again.json()['data']['existing'])
+                        self.assertEqual(session.query(database.Message).filter_by(match_record_id=match.id).count(), 1)
+                        employer = header('enterprise', enterprise_id)
+                        def get(path, token=employer):
+                            res = client.get('/api/' + path, headers=token)
+                            self.assertEqual(res.status_code, 200, res.text)
+                            self.assertTrue(res.json()['success'], res.text)
+                            return res.json()['data']
+                        self.assertEqual(get('enterprise/jobs')['total'], 0)
+                        self.assertEqual(get('enterprise/candidates')['total'], 0)
+                        self.assertEqual(get('enterprise/dashboard')['recent_jobs'], [])
+                        self.assertEqual(get('admin/jobs?status=inquiry', header('admin'))['total'], 0)
+                        self.assertEqual(client.get(f'/api/enterprise/jobs/{match.job_id}',
+                                                    headers=employer).status_code, 404)
+                        for role, token, badge in [('enterprise', employer, 1), ('jobseeker', headers, 0)]:
+                            data = get(f'{role}/conversations', token)
+                            conv, = data['conversations']
+                            self.assertIsNone(conv['match_score'])
+                            self.assertEqual(conv['match_record_id'], match.id)
+                            self.assertEqual(conv['unread_count'], badge)
+                            self.assertEqual(data['unread_total'], badge)
+                            self.assertEqual(get(f'{role}/unread-total', token)['unread_total'], badge)
+                            self.assertEqual(get(f'{role}/messages/{match.id}', token)['total'], 1)
+                        read = client.post(f'/api/enterprise/messages/read?match_record_id={match.id}',
+                                           headers=employer)
+                        self.assertTrue(read.json()['success'], read.text)
+                        self.assertEqual(get('enterprise/unread-total')['unread_total'], 0)
                         record = session.get(database.EnterpriseVerification, enterprise_id)
                         record.status = 'revoked'
                         session.commit()
@@ -300,6 +376,59 @@ class AllAPIAccessTests(unittest.TestCase):
                     with database.get_session() as session:
                         self.assertEqual([session.query(model).count() for model in
                             (database.Job, database.MatchRecord, database.Message)], updated_counts)
+
+    def test_chat_history_is_stable_across_new_arrivals_and_read_is_scoped(self):
+        with database.get_session() as s:
+            seeker = database.Jobseeker(password='fixture')
+            ent = database.Enterprise(company_name='Paging Fixture', password='fixture')
+            s.add_all([seeker, ent])
+            s.flush()
+            job = database.Job(enterprise_id=ent.id, title='岗位', skills_required='Python')
+            s.add(job)
+            s.flush()
+            rec = database.MatchRecord(job_id=job.id, jobseeker_id=seeker.id, status='communicating')
+            s.add(rec)
+            s.flush()
+            rid, eid, sid = rec.id, ent.id, seeker.id
+            def incoming(n):
+                return database.Message(match_record_id=rid, sender_type='enterprise', sender_id=eid,
+                                        content=str(n), is_read=0)
+            s.add_all(incoming(i) for i in range(105))
+            s.commit()
+
+        token = header('jobseeker', sid)
+        def batch(query):
+            res = client.get(f'/api/jobseeker/messages/{rid}?size=50&{query}', headers=token)
+            self.assertEqual(res.status_code, 200)
+            return res.json()['data']
+        self.assertEqual(batch('page=1')['messages'][0]['content'], '0')
+        recent = batch('latest=true')
+        self.assertTrue(recent['has_older'])
+        current = recent['messages']
+        self.assertEqual([row['content'] for row in current], [str(i) for i in range(55, 105)])
+        with database.get_session() as s:
+            s.add(incoming(105))
+            s.commit()
+        delta = batch('after=' + str(current[-1]['id']))
+        self.assertEqual([m['content'] for m in delta['messages']], ['105'])
+        self.assertFalse(delta['has_newer'])
+        self.assertTrue(batch('after=0')['has_newer'])
+        older = batch('before=' + str(current[0]['id']))
+        self.assertEqual(older['messages'][-1]['content'], '54')
+        first = batch('before=' + str(older['messages'][0]['id']))
+        self.assertFalse(first['has_older'])
+        self.assertEqual(len(first['messages']), 5)
+        url = f'/api/jobseeker/messages/read?match_record_id={rid}'
+        self.assertEqual(client.post(url, headers=token, json={'ids': []}).status_code, 422)
+        for _ in range(2):
+            result = client.post(url, headers=token, json={'ids': [m['id'] for m in current]})
+            self.assertTrue(result.json()['success'], result.text)
+        summary = client.get('/api/jobseeker/conversations', headers=token).json()['data']
+        self.assertEqual(summary['unread_total'], 56)
+        self.assertEqual(summary['conversations'][0]['last_message'], '105')
+        self.assertEqual(summary['conversations'][0]['unread_count'], 56)
+        self.assertEqual(client.get('/api/enterprise/unread-total', headers=header('enterprise', eid))
+                         .json()['data']['unread_total'], 0)
 
     def test_message_sending_rechecks_enterprise_verification(self):
         from uuid import uuid4

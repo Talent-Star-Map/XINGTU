@@ -438,6 +438,24 @@ def containment_match(jd_skill: str, profile_skills: list[str]) -> Optional[str]
     return None
 
 
+# Search synonyms also include adjacent technologies (e.g. Sass and CSS).
+# A personal skill assertion needs a much narrower equivalence relation.
+_LEARNING_ALIASES = {
+    'k8s': 'Kubernetes', 'js': 'JavaScript', 'ts': 'TypeScript', 'golang': 'Go',
+    'react.js': 'React', 'reactjs': 'React', 'vue.js': 'Vue', 'vuejs': 'Vue',
+    'nodejs': 'Node.js', 'node.js': 'Node.js', 'cpp': 'C++', 'c++': 'C++',
+    'c语言': 'C', 'c plus plus': 'C++', 'py3': 'Python', 'python3': 'Python',
+    'springboot': 'Spring Boot', 'spring-boot': 'Spring Boot',
+}
+
+
+def learning_name(skill: str) -> str:
+    """Preserve unknown names, editions, punctuation and distinct skill claims."""
+    raw = skill.strip()
+    key = raw.casefold()
+    return _LEARNING_ALIASES.get(key, _CASE_MAP.get(key, raw))
+
+
 def canonical_name(skill: str) -> str:
     """
     返回技能的标准名（Title Case，用于存储和显示）

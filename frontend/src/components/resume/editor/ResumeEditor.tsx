@@ -280,7 +280,6 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
           resumeTitle={resume.title}
           hasSkills={hasSkills}
           onClose={() => setAnalyzeOpen(false)}
-          onToast={onPlaceholder}
         />
       )}
     </div>

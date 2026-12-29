@@ -1,12 +1,14 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
-import { latestResume, resolveUserSkills, type UserSkillCategory } from './userSkills'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, ReactNode } from 'react'
+import { resolveUserSkills, skillKey, type SkillMark, type UserSkillCategory } from './userSkills'
+
+import { useMatchSession, type MatchSession } from './matchSession'
 
 const getToken = () => localStorage.getItem('xingtu_token') || ''
 const DIAGNOSIS_HISTORY_KEY = 'jt_diagnosis_history'
 
-function readLocalDiagnoses(): any[] {
+function readLocalDiagnoses(session: MatchSession): any[] {
   try {
-    const list = JSON.parse(localStorage.getItem(DIAGNOSIS_HISTORY_KEY) || '[]')
+    const list = JSON.parse(session.getItem(DIAGNOSIS_HISTORY_KEY) || '[]')
     return Array.isArray(list) ? list : []
   } catch {
     return []
@@ -33,221 +35,226 @@ function diagnosisPayload(item: any) {
   }
 }
 
-// 放在组件外，避免开发模式重复挂载时两条请求同时补传同一条本地诊断。
-let historyChain: Promise<void> = Promise.resolve()
-
-/** 把还没进服务端的本地诊断补传上去。能力图谱只读 diagnosis_history。 */
-async function uploadLocalDiagnoses(token: string) {
-  const list = readLocalDiagnoses()
-  let changed = false
-  for (const item of list) {
-    if (item?.synced) continue
+// Pause when the owner changes. Re-read before committing so an intervening
+// diagnosis cannot be overwritten by an earlier, slow response.
+async function uploadLocalDiagnoses(token: string, session: MatchSession) {
+  const sent = new Set<number>()
+  for (const item of readLocalDiagnoses(session).reverse()) {
+    if (!session.current() || getToken() !== token) return
+    if (!Number.isSafeInteger(item?.id) || item.synced) continue
     const payload = diagnosisPayload(item)
-    if (!payload) {
-      item.synced = true
-      changed = true
-      continue
-    }
+    if (!payload) continue
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 12000)
     try {
       const response = await fetch('/api/learning/history', {
-        method: 'POST',
+        method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(payload),
       })
-      const result = await response.json()
-      if (response.ok && result.success) {
-        item.synced = true
-        changed = true
-      }
-    } catch { /* 下次进入页面再补传 */ }
+      if (!response.ok || !(await response.json()).success) break
+      sent.add(item.id)
+    } catch {
+      break
+    } finally { window.clearTimeout(timeout) }
   }
-  if (changed) localStorage.setItem(DIAGNOSIS_HISTORY_KEY, JSON.stringify(list))
+  if (sent.size && session.current()) {
+    const pending = readLocalDiagnoses(session).filter(item => !sent.has(item?.id))
+    if (pending.length) session.setItem(DIAGNOSIS_HISTORY_KEY, JSON.stringify(pending))
+    else session.removeItem(DIAGNOSIS_HISTORY_KEY)
+  }
 }
 
-interface DiagnosisRecord {
+export interface DiagnosisRecord {
   id: number; job_id: number; job_title: string; job_company: string
   job_location: string; job_salary: string; overall: number; grade: string
   have_count: number; miss_count: number; skills: any; phases: any[]; recommendations: string[]
   created_at: string
 }
 
-interface LearningProgress {
-  id: number; job_id: number; skill_name: string; status: string
-  started_at: string | null; mastered_at: string | null; study_minutes: number
+interface SkillSource {
+  skills?: string | string[]
+  categories?: UserSkillCategory[]
+  marks: SkillMark[]
 }
+
+interface Change { name: string; mastered: boolean }
 
 interface LearningCtx {
   masteredSkills: Set<string>
   skillCategories: UserSkillCategory[]
   skillsLoading: boolean
   skillsError: string
-  profileName: string
   refreshSkills: () => Promise<void>
-  toggleMastered: (skill: string, jobId?: number) => Promise<void>
+  pendingMarks: Map<string, Change>
+  failedMark: Change | null
+  setMastery: (skill: string, mastered: boolean) => Promise<void>
+  historyCount: number | null
+  historyError: string
   diagnosisHistory: DiagnosisRecord[]
-  addDiagnosis: (record: Omit<DiagnosisRecord, 'id' | 'created_at'>) => Promise<void>
   refreshHistory: () => Promise<void>
-  learningProgress: LearningProgress[]
-  updateProgress: (skill: string, jobId: number, status: string, mins?: number) => Promise<void>
-  refreshProgress: (jobId?: number) => Promise<void>
 }
 
 const Ctx = createContext<LearningCtx>({
   masteredSkills: new Set(),
-  skillCategories: [], skillsLoading: true, skillsError: '', profileName: '', refreshSkills: async () => {},
-  toggleMastered: async () => {},
-  diagnosisHistory: [],
-  addDiagnosis: async () => {},
+  skillCategories: [], skillsLoading: true, skillsError: '', refreshSkills: async () => {},
+  pendingMarks: new Map(), failedMark: null, setMastery: async () => {},
+  historyCount: null, historyError: '', diagnosisHistory: [],
   refreshHistory: async () => {},
-  learningProgress: [],
-  updateProgress: async () => {},
-  refreshProgress: async () => {},
 })
 
 export const useLearning = () => useContext(Ctx)
 
 export function LearningProvider({ children, refreshKey }: { children: ReactNode; refreshKey?: string }) {
-  const [masteredSkills, setMasteredSkills] = useState<Set<string>>(new Set())
-  const [skillCategories, setSkillCategories] = useState<UserSkillCategory[]>([])
+  const session = useMatchSession()
+  const [historyCount, setHistoryCount] = useState<number | null>(null)
+  const [historyError, setHistoryError] = useState('')
+  const skillsController = useRef<AbortController | null>(null)
+  const historyChain = useRef(Promise.resolve())
+  const changes = useRef(new Map<string, Change>())
+  const [pendingMarks, setPending] = useState(new Map<string, Change>())
+  const [failedMark, setFailed] = useState<Change | null>(null)
+  const [source, setSource] = useState<SkillSource>({ marks: [] })
+  const skillCategories = useMemo(() => resolveUserSkills(source.skills,
+    [{ section_type: 'skills', content: { categories: source.categories } }], source.marks), [source])
+  const masteredSkills = useMemo(() => new Set(skillCategories.flatMap(c => c.skills)), [skillCategories])
   const [skillsLoading, setSkillsLoading] = useState(true)
   const [skillsError, setSkillsError] = useState('')
-  const [profileName, setProfileName] = useState('')
   const skillsRequest = useRef(0)
+  const hasLoadedSkills = useRef(false)
   const [diagnosisHistory, setDiagnosisHistory] = useState<DiagnosisRecord[]>([])
-  const [learningProgress, setLearningProgress] = useState<LearningProgress[]>([])
 
   // ─── 技能掌握 ───────────────────────────
   const fetchSkills = useCallback(async () => {
     const t = getToken()
+    if (!session.current() || changes.current.size) return
     const request = ++skillsRequest.current
+    skillsController.current?.abort()
     if (!t) {
-      setMasteredSkills(new Set()); setSkillCategories([]); setProfileName(''); setSkillsLoading(false)
+      setSource({ marks: [] }); setSkillsLoading(false)
       return
     }
     const controller = new AbortController()
+    skillsController.current = controller
     const timeout = window.setTimeout(() => controller.abort(), 15000)
-    setSkillsLoading(true)
+    if (!hasLoadedSkills.current) setSkillsLoading(true)
     setSkillsError('')
     try {
-      const read = async (path: string) => {
-        const response = await fetch(path, { headers: { Authorization: `Bearer ${t}` }, signal: controller.signal })
-        const result = await response.json()
-        if (!response.ok || !result.success) throw new Error('技能读取失败')
-        return result.data
-      }
-      const [marks, profile, resumes] = await Promise.all([
-        read('/api/learning/skills'), read('/api/auth/profile'),
-        read('/api/resume-center/list?brief=1'),
-      ])
-      const latest = latestResume(resumes as { id: number; updated_at?: string; created_at?: string }[])
-      const resume = latest ? await read(`/api/resume-center/${latest.id}`) : null
-      if (request !== skillsRequest.current || t !== getToken()) return
-      const groups = resolveUserSkills(profile.skills, resume?.sections || [], marks)
-      setSkillCategories(groups)
-      setMasteredSkills(new Set(groups.flatMap(c => c.skills)))
-      setProfileName(profile.real_name?.trim() || profile.username || '我的技能')
+      const response = await fetch('/api/learning/skills?with_profile=true', { signal: controller.signal })
+      const { success, data, profile } = await response.json()
+      if (!response.ok || !success || !profile || !Array.isArray(data)) throw new Error()
+      if (request !== skillsRequest.current || !session.current()) return
+      hasLoadedSkills.current = true
+      setSource({ skills: profile.skills, categories: profile.categories, marks: data })
     } catch {
       if (request === skillsRequest.current) setSkillsError('技能数据加载失败，请稍后重试')
     } finally {
       window.clearTimeout(timeout)
-      if (request === skillsRequest.current) setSkillsLoading(false)
+      if (request === skillsRequest.current) {
+        skillsController.current = null
+        setSkillsLoading(false)
+      }
     }
-  }, [])
+  }, [session])
 
-  const toggleMastered = useCallback(async (skill: string, jobId?: number) => {
-    const t = getToken()
-    if (!t) return
-    const willMaster = !Array.from(masteredSkills).some(s => s.toLocaleLowerCase() === skill.trim().toLocaleLowerCase())
-    try {
-      const response = await fetch('/api/learning/skills', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skill_name: skill, job_id: null, mastered: willMaster }),
-      })
-      const result = await response.json()
-      if (!response.ok || !result.success) throw new Error('技能保存失败')
-      await fetchSkills()
-    } catch { setSkillsError('技能状态保存失败，请重试') }
-  }, [masteredSkills, fetchSkills])
+  // Only the learning controls preview a pending change. Other screens use
+  // confirmed skills, so a transient tap cannot silently change a search.
+  const setMastery = useCallback(async (name: string, mastered: boolean) => {
+    if (!session.current() || !hasLoadedSkills.current) return
+    const key = skillKey(name)
+    const queue = changes.current
+    const busy = queue.has(key)
+    queue.set(key, { name, mastered })
+    setPending(new Map(queue))
+    setFailed(prev => prev && skillKey(prev.name) === key ? null : prev)
+    if (busy) return
+    ++skillsRequest.current
+    skillsController.current?.abort()
+    skillsController.current = null
+    // Serialize each skill independently. Repeated changes coalesce to the
+    // most recent intent even if the first response was lost.
+    while (queue.has(key) && session.current()) {
+      const intent = queue.get(key)!
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 10000)
+      try {
+        const response = await fetch('/api/learning/skills', {
+          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skill_name: intent.name, job_id: null, mastered: intent.mastered }),
+        })
+        const { success, data } = await response.json()
+        if (!response.ok || !success || !data?.skill_name || data.mastered !== intent.mastered) throw new Error()
+        if (!session.current()) return
+        setSource(prev => ({ ...prev, marks: [data, ...prev.marks.filter(mark =>
+          mark.job_id != null || skillKey(mark.skill_name) !== skillKey(data.skill_name))] }))
+      } catch {
+        if (!session.current()) return
+        if (queue.get(key)?.mastered === intent.mastered) setFailed(intent)
+      } finally { window.clearTimeout(timer) }
+      if (queue.get(key)?.mastered === intent.mastered) queue.delete(key)
+    }
+    if (session.current()) setPending(new Map(queue))
+  }, [session])
 
   // ─── 诊断历史 ───────────────────────────
   const refreshHistory = useCallback(async () => {
-    const run = historyChain.then(async () => {
-      const t = getToken()
-      if (!t) {
-        setDiagnosisHistory([])
-        return
-      }
-      await uploadLocalDiagnoses(t)
+    const t = getToken()
+    if (!t) return
+    const run = historyChain.current.then(async () => {
+      if (getToken() !== t) return
+      await uploadLocalDiagnoses(t, session)
       if (t !== getToken()) return
-      const r = await fetch('/api/learning/history?limit=20')
-      const d = await r.json()
-      if (t === getToken() && r.ok && d.success && Array.isArray(d.data)) setDiagnosisHistory(d.data)
-    }).catch(() => { /* 保留上一次成功读到的记录 */ })
-    historyChain = run
+      const controller = new AbortController()
+      const timeout = window.setTimeout(() => controller.abort(), 12000)
+      try {
+        const r = await fetch('/api/learning/history?limit=20', { signal: controller.signal })
+        const d = await r.json()
+        if (!r.ok || !d.success || !Array.isArray(d.data)) throw new Error()
+        if (t !== getToken()) return
+        setDiagnosisHistory(d.data)
+        setHistoryCount(d.total ?? d.data.length)
+        setHistoryError(readLocalDiagnoses(session).length ? '有诊断记录还未同步，已保留在此设备。' : '')
+      } finally { window.clearTimeout(timeout) }
+    }).catch(() => { if (getToken() === t) setHistoryError('诊断记录暂时无法加载') })
+    historyChain.current = run
     await run
+  }, [session])
+
+  // Load only what the active screen consumes. Within this group, mutations
+  // explicitly update skills and history, so a navigation does not repeat them.
+  const needsSkills = !refreshKey || ['dashboard', 'profile-home', 'my-skill-graph', 'match', 'learning'].includes(refreshKey)
+  const needsHistory = !refreshKey || ['dashboard', 'my-skill-graph', 'learning'].includes(refreshKey)
+  useEffect(() => { if (needsSkills) void fetchSkills() }, [fetchSkills, needsSkills])
+  useEffect(() => { if (needsHistory) void refreshHistory() }, [refreshHistory, needsHistory])
+  useEffect(() => () => {
+    ++skillsRequest.current
+    skillsController.current?.abort()
   }, [])
-
-  const addDiagnosis = useCallback(async (record: Omit<DiagnosisRecord, 'id' | 'created_at'>) => {
-    const t = getToken()
-    if (!t) return
-    const response = await fetch('/api/learning/history', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(record),
-    })
-    const result = await response.json()
-    if (!response.ok || !result.success) throw new Error('诊断记录保存失败')
-    await refreshHistory()
-  }, [refreshHistory])
-
-  // ─── 学习进度 ───────────────────────────
-  const refreshProgress = useCallback(async (jobId?: number) => {
-    const t = getToken()
-    if (!t) return
-    try {
-      const q = jobId ? `?job_id=${jobId}` : ''
-      const r = await fetch(`/api/learning/progress${q}`)
-      const d = await r.json()
-      if (d.success) setLearningProgress(d.data)
-    } catch { /* ignore */ }
-  }, [])
-
-  const updateProgress = useCallback(async (skill: string, jobId: number, status: string, mins = 0) => {
-    const t = getToken()
-    if (!t) return
-    try {
-      await fetch('/api/learning/progress', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skill_name: skill, job_id: jobId, status, study_minutes: mins }),
-      })
-      await refreshProgress(jobId)
-    } catch { /* ignore */ }
-  }, [refreshProgress])
-
-  // 切页时重新拉取。诊断当时只写在本地，进入能力图谱前先补传到服务端。
   useEffect(() => {
-    void refreshHistory()
-  }, [refreshHistory, refreshKey])
-
-  useEffect(() => { void fetchSkills() }, [fetchSkills, refreshKey])
-  useEffect(() => {
-    const refresh = () => { if (!document.hidden) void fetchSkills() }
+    if (!needsSkills && !needsHistory) return
+    let timer = 0
+    const refresh = () => {
+      window.clearTimeout(timer)
+      if (document.hidden) return
+      timer = window.setTimeout(() => {
+        if (needsSkills && !skillsController.current) void fetchSkills()
+        if (needsHistory) void refreshHistory()
+      }, 100)
+    }
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
+      window.clearTimeout(timer)
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [fetchSkills])
+  }, [needsHistory, needsSkills, fetchSkills, refreshHistory])
 
   return (
     <Ctx.Provider value={{
-      masteredSkills, toggleMastered,
-      skillCategories, skillsLoading, skillsError, profileName, refreshSkills: fetchSkills,
-      diagnosisHistory, addDiagnosis, refreshHistory,
-      learningProgress, updateProgress, refreshProgress,
+      masteredSkills, pendingMarks, failedMark, setMastery,
+      skillCategories, skillsLoading, skillsError, refreshSkills: fetchSkills,
+      diagnosisHistory, historyCount, historyError, refreshHistory,
     }}>
       {children}
     </Ctx.Provider>

@@ -19,7 +19,8 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import text
+from sqlalchemy import text, func
+from services.posting_evidence import recruitment_filter, comparable_pay
 
 from database import (
     get_session, Jobseeker, Enterprise, Job, MatchRecord, SkillResource,
@@ -64,9 +65,20 @@ def _cst_today_start_utc() -> datetime:
     return (midnight - timedelta(hours=8)).replace(tzinfo=None)
 
 
+def _match_counts(session):
+    state = func.coalesce(MatchRecord.status, 'pending')
+    return dict(session.query(state, func.count()).join(Job, MatchRecord.job_id == Job.id)
+                .filter(Job.managed()).group_by(state).all())
+
+
 def _count_since(session, model, since):
     try:
-        return session.query(model).filter(model.created_at >= since).count()
+        q = session.query(model).filter(model.created_at >= since)
+        if model is Job:
+            q = q.filter(Job.managed())
+        if model is MatchRecord:
+            q = q.join(Job, MatchRecord.job_id == Job.id).filter(Job.managed())
+        return q.count()
     except Exception:
         return 0
 
@@ -89,12 +101,10 @@ def overview():
         d7 = day0 - timedelta(days=6)
         d30 = day0 - timedelta(days=29)
 
-        status_rows = session.query(MatchRecord.status).all()
-        by_status = Counter((r[0] or 'pending') for r in status_rows)
+        by_status = _match_counts(session)
 
         share_total = session.query(ResumeShare).count()
-        share_visits = session.query(ResumeShare).with_entities(ResumeShare.visit_count).all()
-        share_visits = sum(int(v or 0) for (v,) in share_visits)
+        share_visits = int(session.query(func.sum(ResumeShare.visit_count)).scalar() or 0)
 
         return _ok({
             'jobseekers': {
@@ -114,9 +124,9 @@ def overview():
             },
             'jobs': {
                 # 两张表分开报，别相加
-                'enterprise_total': session.query(Job).count(),
+                'enterprise_total': session.query(Job).filter(Job.managed()).count(),
                 'enterprise_active': session.query(Job).filter(Job.status == 'active').count(),
-                'crawled': session.query(CrawledJob).filter(CrawledJob.data_type == 1).count(),
+                'crawled': session.query(CrawledJob).filter(recruitment_filter()).count(),
                 'articles': session.query(CrawledJob).filter(CrawledJob.data_type == 2).count(),
                 'today': _count_since(session, Job, day0),
                 'month': _count_since(session, Job, d30),
@@ -129,7 +139,7 @@ def overview():
                 'share_visits': share_visits,
             },
             'matches': {
-                'total': len(status_rows),
+                'total': sum(by_status.values()),
                 'by_status': {k: v for k, v in by_status.items()},
                 'today': _count_since(session, MatchRecord, day0),
             },
@@ -162,7 +172,8 @@ def trend(days: int = Query(30, ge=7, le=90)):
             buckets[key] = {'date': key, 'jobseeker': 0, 'enterprise': 0, 'job': 0, 'resume': 0}
 
         def fill(model, field):
-            rows = session.query(model.created_at).filter(model.created_at >= start).all()
+            q = session.query(model.created_at).filter(model.created_at >= start)
+            rows = (q.filter(Job.managed()) if model is Job else q).all()
             for (ts,) in rows:
                 if not ts:
                     continue
@@ -194,9 +205,9 @@ def trend(days: int = Query(30, ge=7, le=90)):
 # 岗位画像（基于爬虫采集的 jobs 表）
 # ════════════════════════════════════════════════════════════════════
 def _salary_bucket(low, high):
-    mid = ((low or 0) + (high or 0)) / 2
-    if mid <= 0:
+    if not comparable_pay(low, high):
         return None
+    mid = (low + high) / 2
     for lo, hi, label in SALARY_BUCKETS:
         if lo <= mid < hi:
             return label
@@ -211,7 +222,7 @@ def jobs_profile(top: int = Query(10, ge=5, le=30)):
             CrawledJob.city, CrawledJob.technology_field, CrawledJob.education,
             CrawledJob.experience, CrawledJob.source, CrawledJob.salary_min,
             CrawledJob.salary_max, CrawledJob.skill_tags,
-        ).filter(CrawledJob.data_type == 1).all()
+        ).filter(recruitment_filter()).all()
 
         city, field, edu, exp, source = Counter(), Counter(), Counter(), Counter(), Counter()
         salary = Counter()
@@ -269,9 +280,8 @@ def funnel():
     try:
         resume_total = session.query(Resume).count()
         diagnosis_total = _raw_count(session, 'SELECT COUNT(*) FROM diagnosis_history')
-        status_rows = session.query(MatchRecord.status).all()
-        by_status = Counter((r[0] or 'pending') for r in status_rows)
-        match_total = len(status_rows)
+        by_status = _match_counts(session)
+        match_total = sum(by_status.values())
         communicating = sum(v for k, v in by_status.items() if k in ('communicating', 'accepted', 'rejected'))
         feedback = by_status.get('accepted', 0) + by_status.get('rejected', 0)
 

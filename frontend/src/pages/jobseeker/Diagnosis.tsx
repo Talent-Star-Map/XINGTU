@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
-import { motion } from 'framer-motion'
+import { useMatchSession } from '../../lib/matchSession'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { ArrowLeft, Target, AlertCircle, BookOpen, Sparkles, LogIn, RefreshCw } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
@@ -31,8 +31,12 @@ function formatTime(ts?: number) {
 }
 
 export default function Diagnosis() {
+  const session = useMatchSession()
   const { setPage } = JSNav.use()
   const { refreshHistory } = useLearning()
+  const resume = useRef<{ id: number; salary_min: number; salary_max: number } | null>(null)
+  const inFlight = useRef<AbortController | null>(null)
+  const [ready, setReady] = useState(false)
   const [job, setJob] = useState<any>(null)
   const [result, setResult] = useState<MatchResult | null>(null)
   const [resultAt, setResultAt] = useState<number | undefined>()
@@ -49,8 +53,8 @@ export default function Diagnosis() {
       goals: groups[p].map(s => `掌握 ${s} 的基本使用`),
     }))
     const timestamp = Date.now()
-    const fullResult = { job: jobData, result: matchResult, phases, timestamp }
-    localStorage.setItem('jt_diagnosis_result', JSON.stringify(fullResult))
+    const fullResult = { job: jobData, result: matchResult, phases, timestamp, resume: resume.current }
+    session.setItem('jt_diagnosis_result', JSON.stringify(fullResult))
 
     const report = {
       id: timestamp,
@@ -70,35 +74,46 @@ export default function Diagnosis() {
       dims: matchResult.dims || null,
       synced: Number((matchResult as MatchResult & { history_id?: number }).history_id) > 0,
     }
-    const history = JSON.parse(localStorage.getItem('jt_diagnosis_history') || '[]')
-    history.unshift(report)
-    localStorage.setItem('jt_diagnosis_history', JSON.stringify(history))
+    if (!report.synced) {
+      let history = []
+      try {
+        const stored = JSON.parse(session.getItem('jt_diagnosis_history') || '[]')
+        if (Array.isArray(stored)) history = stored
+      } catch { /* a corrupt local queue must not hide a valid result */ }
+      session.setItem('jt_diagnosis_history', JSON.stringify([report, ...history]))
+      void refreshHistory()
+    }
     setResultAt(timestamp)
-    void refreshHistory()
-  }, [refreshHistory])
+  }, [refreshHistory, session])
 
   const runAnalyze = useCallback(async (jobData: any, skills: string[]) => {
     const token = localStorage.getItem('xingtu_token')
     if (!token) { setError({ code: 'AUTH_EXPIRED', message: '请先登录' }); return }
+    inFlight.current?.abort()
+    const request = new AbortController()
+    inFlight.current = request
+    const timer = window.setTimeout(() => request.abort(), 20000)
     setAnalyzing(true)
     setError(null)
     try {
-      // 直接传技能数组，不再拼接「熟练掌握 X、Y」这种假简历文本
-      // （后端会因此对假文本跑一次 LLM，并把置信度虚标成 0.92）
-      const body: Record<string, any> = { job_id: jobData.id, use_profile_skills: true }
-      if (skills.length) { body.skills = skills; body.use_profile_skills = false }
-
-      const r = await fetch(`/api/match/analyze`, {
-        method: 'POST',
+      // Keep a resume analysis tied to the selected resume and pay expectations.
+      const source = resume.current
+      const url = source ? `/api/resume-center/${source.id}/analyze` : '/api/match/analyze'
+      const body = source
+        ? { job_id: jobData.id, salary_min: source.salary_min, salary_max: source.salary_max }
+        : { job_id: jobData.id, skills, use_profile_skills: !skills.length }
+      const r = await fetch(url, {
+        method: 'POST', signal: request.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
 
+      if (inFlight.current !== request || !session.current()) return
       if (!r.ok) {
         let message = `服务器错误 (${r.status})`
         try {
           const errData = await r.json()
-          message = errData.detail || errData.message || message
+          if (typeof errData.detail === 'string') message = errData.detail
         } catch { /* 响应体不是 JSON，保留默认文案 */ }
         if (r.status === 401) {
           setError({ code: 'AUTH_EXPIRED', message: '登录已过期，请重新登录' })
@@ -111,81 +126,82 @@ export default function Diagnosis() {
       }
 
       const d = await r.json()
+      if (inFlight.current !== request || !session.current()) return
       if (!d.success) {
         if (d.code === 'NO_PROFILE') {
           setError({ code: 'NO_PROFILE', message: '暂无技能数据。请先在个人主页填写技能，或上传简历后重试。' })
         } else {
-          setError({ code: 'SERVER', message: d.message || '分析失败' })
+          setError({ code: 'SERVER', message: d.error?.message || d.message || '分析失败' })
         }
         return
       }
 
-      setResult(d.data)
-      persistResult(jobData, d.data)
-    } catch (e: any) {
-      setError({ code: 'NETWORK', message: e?.message || '网络错误，请检查网络后重试' })
+      const score = source ? d.data.analysis : d.data
+      const target = source ? d.data.job : jobData
+      setJob(target)
+      setResult(score)
+      persistResult(target, score)
+    } catch {
+      if (inFlight.current === request && session.current()) setError({
+        code: 'NETWORK',
+        message: request.signal.aborted ? '分析时间较长，请重试。已保留所选岗位和技能。' : '连接失败，已保留所选岗位和技能。',
+      })
     } finally {
-      setAnalyzing(false)
+      window.clearTimeout(timer)
+      if (inFlight.current === request) {
+        inFlight.current = null
+        setAnalyzing(false)
+      }
     }
-  }, [persistResult])
+  }, [persistResult, session])
 
   useEffect(() => {
     try {
-      // 优先复用未过期的诊断结果（从 Dashboard 历史记录进入）
-      const resultRaw = localStorage.getItem('jt_diagnosis_result')
-      if (resultRaw) {
-        const data = JSON.parse(resultRaw)
-        if (data.job) {
-          // Stored results can belong to an old algorithm/profile. Ask the
-          // backend, whose cache is keyed by full inputs and score version.
-          const skillsRaw = localStorage.getItem('jt_diagnosis_skills')
-          let skills: string[] = []
-          try { skills = skillsRaw ? JSON.parse(skillsRaw) : [] } catch { skills = [] }
-          setJob(data.job)
-          runAnalyze(data.job, skills)
-          return
+      const data = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
+      const target = data?.job || JSON.parse(session.getItem('jt_diagnosis_job') || 'null')
+      const skills = JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
+      if (target?.id) {
+        setJob(target)
+        resume.current = Number.isSafeInteger(data?.resume?.id) && data.resume.id > 0 ? data.resume : null
+        if (resume.current && data?.result?.dims && data.result.skills && data.timestamp > Date.now() - 86400000) {
+          setResult(data.result)
+          setResultAt(data.timestamp)
+          if (data.fromPreview) persistResult(target, data.result)
+        } else {
+          void runAnalyze(target, Array.isArray(skills) ? skills : [])
         }
-        // 过期或结构不完整，清掉避免读到陈旧数据
-        localStorage.removeItem('jt_diagnosis_result')
       }
-
-      // 没有可用结果，检查是否有待诊断的岗位（从 JobMatch/JobDetail 进入）
-      const raw = localStorage.getItem('jt_diagnosis_job')
-      if (raw) {
-        const j = JSON.parse(raw)
-        const skillsRaw = localStorage.getItem('jt_diagnosis_skills')
-        let skills: string[] = []
-        try { skills = skillsRaw ? JSON.parse(skillsRaw) : [] } catch { skills = [] }
-        setJob(j)
-        runAnalyze(j, skills)
-      }
-    } catch { /* ignore */ }
-  }, [runAnalyze])
+    } catch { /* missing selection is handled below */ }
+    setReady(true)
+    return () => {
+      inFlight.current?.abort()
+      inFlight.current = null
+    }
+  }, [persistResult, runAnalyze, session])
 
   const handleGoToLearning = () => setPage('learning')
 
   const handleRediagnose = () => {
     if (!job) return
-    localStorage.removeItem('jt_diagnosis_result')
-    setResult(null)
-    setResultAt(undefined)
-    const skillsRaw = localStorage.getItem('jt_diagnosis_skills')
+    // Keep the previous result available until a retry succeeds.
+    const skillsRaw = session.getItem('jt_diagnosis_skills')
     let skills: string[] = []
     try { skills = skillsRaw ? JSON.parse(skillsRaw) : [] } catch { skills = [] }
     runAnalyze(job, skills)
   }
 
+  if (!ready) return <div className="p-6 text-sm" role="status">正在读取岗位…</div>
   if (!job) return (
     <div className="max-w-[1400px] mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
         <AlertCircle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--color-outline)' }} />
         <p className="text-sm font-medium mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>未选择岗位</p>
-        <button onClick={() => setPage('match')} className="px-4 py-2 rounded-lg text-xs font-semibold text-white" style={{ background: 'var(--color-primary)' }}>返回匹配</button>
+        <button onClick={() => setPage('match')} className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)]" style={{ background: 'var(--color-primary)' }}>返回匹配</button>
       </div>
     </div>
   )
 
-  if (error) return (
+  if (error && !result) return (
     <div className="max-w-[1400px] mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'rgba(220,38,38,0.2)', background: 'rgba(220,38,38,0.04)' }}>
         <AlertCircle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--accent-red)' }} />
@@ -193,8 +209,8 @@ export default function Diagnosis() {
         <p className="text-xs mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>{error.message}</p>
         <div className="flex gap-2 justify-center">
           {error.code !== 'AUTH_EXPIRED' && (
-            <button onClick={handleRediagnose}
-              className="px-4 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
+            <button disabled={analyzing} onClick={handleRediagnose}
+              className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)] flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
               <RefreshCw className="h-3.5 w-3.5" /> 重试
             </button>
           )}
@@ -202,7 +218,7 @@ export default function Diagnosis() {
             className="px-4 py-2 rounded-lg text-xs font-semibold border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>返回</button>
           {error.code === 'AUTH_EXPIRED' && (
             <button onClick={() => { localStorage.removeItem('xingtu_token'); localStorage.removeItem('xingtu_role'); window.location.href = '/login/jobseeker' }}
-              className="px-4 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
+              className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)] flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
               <LogIn className="h-3.5 w-3.5" /> 重新登录
             </button>
           )}
@@ -221,7 +237,7 @@ export default function Diagnosis() {
   const totalWeeks = totalWeeksOf(groups)
 
   return (
-    <div className="max-w-[1400px] mx-auto px-6 py-8 space-y-6">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 space-y-6 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-4 flex-wrap">
         <button onClick={() => setPage('match')} className="flex items-center gap-1 text-sm font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
           <ArrowLeft className="h-4 w-4" /> 返回匹配
@@ -229,22 +245,23 @@ export default function Diagnosis() {
         <h1 className="text-xl font-bold flex items-center gap-2" style={{ color: 'var(--color-on-surface)' }}>
           <Target className="h-5 w-5" style={{ color: 'var(--color-primary)' }} /> 诊断结果：{job.title}
         </h1>
-        {resultAt && !analyzing && (
+        {resultAt && (
           <div className="ml-auto flex items-center gap-3">
             <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>诊断于 {formatTime(resultAt)}</span>
-            <button onClick={handleRediagnose}
+            <button disabled={analyzing} onClick={handleRediagnose}
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border"
               style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-primary)' }}>
-              <RefreshCw className="h-3 w-3" /> 重新诊断
+              <RefreshCw className="h-3 w-3" /> {analyzing ? '正在更新' : '重新诊断'}
             </button>
           </div>
         )}
       </div>
 
-      {analyzing && <div className="space-y-4">{[1, 2, 3].map(i => <SkeletonCard key={i} />)}</div>}
+      {error && <p role="alert" className="text-sm">本次未更新，仍显示上一次结果。{error.message}</p>}
+      {analyzing && !result && <div className="space-y-4" role="status" aria-label="正在分析岗位与技能">{[1, 2, 3].map(i => <SkeletonCard key={i} />)}</div>}
 
-      {!analyzing && result && (
-        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+      {result && (
+        <div className="space-y-6" aria-busy={analyzing}>
           <MatchScorePanel result={result} />
           <GapAnalysisList result={result} onGoToLearning={handleGoToLearning} />
 
@@ -259,7 +276,7 @@ export default function Diagnosis() {
                   </p>
                 </div>
                 <button onClick={handleGoToLearning}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white transition-opacity"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-[var(--color-on-primary)] transition-opacity"
                   style={{ background: 'var(--color-primary)' }}>
                   <BookOpen className="h-4 w-4" /> 进入学习
                 </button>
@@ -292,12 +309,12 @@ export default function Diagnosis() {
               <Sparkles className="h-4 w-4" /> 匹配其他岗位
             </button>
             <button onClick={handleGoToLearning}
-              className="flex-1 h-11 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2"
+              className="flex-1 h-11 rounded-xl text-sm font-semibold text-[var(--color-on-primary)] flex items-center justify-center gap-2"
               style={{ background: 'var(--color-primary)' }}>
               <BookOpen className="h-4 w-4" /> 开始学习
             </button>
           </div>
-        </motion.div>
+        </div>
       )}
     </div>
   )

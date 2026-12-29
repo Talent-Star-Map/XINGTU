@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { REGION_DATA } from './regionData'
+import { useRef, useState } from 'react'
+import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown, Check } from 'lucide-react'
+import { useLocations } from './regionData'
 
 export interface JobSummary {
   id: number
@@ -11,254 +10,203 @@ export interface JobSummary {
   location: string
   skills: string[]
   collected_at?: string
+  has_source_link?: boolean
   source?: string
 }
 
 export interface JobFilters {
   keyword: string
+  province: string
   city: string
+  district: string
 }
 
 export type SortKey = 'match' | 'salary-desc' | 'salary-asc'
 
-export const SORT_OPTIONS: { key: SortKey; label: string }[] = [
-  { key: 'match', label: '推荐排序' },
-  { key: 'salary-desc', label: '薪资从高到低' },
-  { key: 'salary-asc', label: '薪资从低到高' },
-]
+export interface Recommendation {
+  job_id: number
+  job?: JobSummary
+  overall: number
+  matched_skills_full?: string[]
+  matched_count: number
+  job_skill_count: number
+}
 
 interface Props {
-  jobs: JobSummary[]           // 当前页要渲染的岗位（父组件已分页/排序）
-  recommendations: any[]
-  mode: 'recommend' | 'diagnose'
-  selectedJobId: number | null
+  jobs: JobSummary[]
+  total: number
+  recommendations: Recommendation[]
+  recommended: boolean
+  coverage?: { total: number; tagged: number }
+  hasSkills: boolean
   loading: boolean
+  error: string
   filters: JobFilters
   onFiltersChange: (f: JobFilters) => void
   sort: SortKey
   onSortChange: (s: SortKey) => void
   onSelectJob: (job: JobSummary) => void
   onDiagnose: (job: JobSummary) => void
+  onRetry: () => void
+  onExit: () => void
 }
 
-/** 从 "20K-30K" / "面议" 解析出用于排序的下限薪资（元） */
-function parseSalaryMin(salary: string): number {
-  const m = /(\d+)\s*K/i.exec(salary || '')
-  return m ? parseInt(m[1], 10) * 1000 : -1
-}
-
-export function sortJobs(jobs: JobSummary[], sort: SortKey, recs: any[]): JobSummary[] {
+/** Only a complete recommendation set can be sorted locally. */
+export function sortJobs(jobs: JobSummary[], sort: SortKey, recs: Recommendation[]): JobSummary[] {
   if (sort === 'match') {
-    if (!recs.length) return jobs
-    const rank = new Map<number, number>()
-    recs.forEach((r: any, i: number) => rank.set(r.job_id, i))
-    return [...jobs].sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999))
+    const rank = new Map(recs.map((r, i) => [r.job_id, i]))
+    return [...jobs].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
   }
-  const dir = sort === 'salary-desc' ? -1 : 1
-  return [...jobs].sort((a, b) => dir * (parseSalaryMin(a.salary) - parseSalaryMin(b.salary)))
+  const min = (value: string) => Number(/^(\d+(?:\.\d+)?)K/i.exec(value)?.[1])
+  return [...jobs].sort((a, b) => {
+    const x = min(a.salary)
+    const y = min(b.salary)
+    if (isNaN(x) || isNaN(y)) return Number(isNaN(x)) - Number(isNaN(y))
+    return sort === 'salary-desc' ? y - x : x - y
+  })
 }
 
 export default function JobSelector({
-  jobs, recommendations, mode, selectedJobId, loading,
-  filters, onFiltersChange, sort, onSortChange,
-  onSelectJob, onDiagnose,
+  jobs, total, recommendations, recommended, coverage, hasSkills, loading, error, onRetry, onExit,
+  filters, onFiltersChange, sort, onSortChange, onSelectJob, onDiagnose,
 }: Props) {
-  const [keyword, setKeyword] = useState(filters.keyword)
   const [showFilters, setShowFilters] = useState(false)
-  const [province, setProvince] = useState('')
-  const [regionCity, setRegionCity] = useState('')
-  const [district, setDistrict] = useState('')
-
-  const regionCities = province ? Object.keys(REGION_DATA[province] || {}) : []
-  const districts = province && regionCity ? (REGION_DATA[province]?.[regionCity] || []) : []
-
-  // 关键词输入防抖，避免每敲一个字就打一次接口
-  useEffect(() => {
-    if (keyword === filters.keyword) return
-    const timer = setTimeout(() => onFiltersChange({ ...filters, keyword }), 300)
-    return () => clearTimeout(timer)
-  }, [keyword, filters, onFiltersChange])
-
-  // 地区变化立即生效
-  useEffect(() => {
-    const city = district || (regionCity ? regionCity.replace(/市$/, '') : '') || province || ''
-    if (city !== filters.city) onFiltersChange({ ...filters, city })
-  }, [province, regionCity, district, filters, onFiltersChange])
-
-  const clearRegion = () => { setProvince(''); setRegionCity(''); setDistrict('') }
-  const hasFilter = !!(filters.keyword || filters.city)
-
-  const showRecBanner = mode === 'recommend' && recommendations.length > 0
+  const toggle = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const { keyword, province, city, district } = filters
+  const { places, error: unavailable, refresh } = useLocations(showFilters)
+  const provinces = Array.from(new Set(places?.map(p => p.province).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh'))
+  const cities = places?.filter(p => !province || p.province === province) || []
+  const districts = cities.find(p => p.city === city)?.districts || []
+  const region = [province, city, district].filter(Boolean).join(' · ')
+  const neutral = { province: '', city: '', district: '' }
+  const clear = () => onFiltersChange({ keyword: '', ...neutral })
+  const byId = new Map(recommendations.map(r => [r.job_id, r]))
 
   return (
-    <div className="space-y-4">
-      {/* 搜索栏 */}
-      <div className="flex gap-3 flex-wrap">
-        <div className="flex-1 min-w-[220px] relative">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4.5 w-4.5" style={{ color: 'var(--color-on-surface-variant)' }} />
-          <input value={keyword} onChange={e => setKeyword(e.target.value)}
-            placeholder="搜索职位、技能或公司..."
-            aria-label="搜索职位、技能或公司"
-            className="w-full h-11 rounded-xl border pl-11 pr-10 text-sm outline-none transition-all focus:border-[var(--color-primary)]"
-            style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)', color: 'var(--color-on-surface)' }} />
-          {keyword && (
-            <button onClick={() => setKeyword('')} aria-label="清空搜索"
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-black/5">
-              <X className="h-3.5 w-3.5" style={{ color: 'var(--color-on-surface-variant)' }} />
-            </button>
-          )}
+    <div className="space-y-3">
+      <div className="xt-search flex items-center gap-2 sm:gap-3 flex-wrap">
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 pointer-events-none" />
+          <input ref={input} value={keyword} onChange={e => onFiltersChange({ ...filters, keyword: e.target.value })}
+            placeholder={recommended ? '搜索全部岗位' : '搜索职位、技能或公司'}
+            aria-label="搜索职位、技能或公司" className="w-full pl-10 pr-10" />
+          {keyword && <button onClick={() => { onFiltersChange({ ...filters, keyword: '' }); input.current?.focus() }}
+            aria-label="清空搜索" className="absolute right-1 top-1/2 -translate-y-1/2 p-2">
+            <X className="size-4" />
+          </button>}
         </div>
-        <button onClick={() => setShowFilters(v => !v)}
-          className="flex items-center gap-2 h-11 px-5 rounded-xl border text-sm font-medium transition-all"
-          aria-expanded={showFilters}
-          style={{
-            borderColor: showFilters ? 'var(--color-primary)' : 'var(--color-outline-variant)',
-            background: showFilters ? 'var(--color-primary-fixed)' : 'var(--color-surface-container-lowest)',
-            color: showFilters ? 'var(--color-primary)' : 'var(--color-on-surface-variant)',
-          }}>
-          <SlidersHorizontal className="h-4.5 w-4.5" /> 筛选
+        <button ref={toggle} onClick={() => setShowFilters(v => !v)}
+          className="xt-secondary" aria-expanded={showFilters} aria-controls={showFilters ? 'xt-place-options' : undefined}>
+          <SlidersHorizontal className="size-4" /> 地区
         </button>
         <div className="relative">
-          <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 pointer-events-none"
-            style={{ color: 'var(--color-on-surface-variant)' }} />
+          <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 size-4 pointer-events-none" />
           <select value={sort} onChange={e => onSortChange(e.target.value as SortKey)}
-            aria-label="排序方式"
-            className="h-11 pl-9 pr-3 rounded-xl border text-sm outline-none appearance-none"
-            style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)', color: 'var(--color-on-surface)' }}>
-            {SORT_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+            aria-label="排序方式" className="pl-9 pr-3 appearance-none">
+            <option value="match">{recommended ? '推荐排序' : '最近采集'}</option>
+            <option value="salary-desc">薪资从高到低</option>
+            <option value="salary-asc">薪资从低到高</option>
           </select>
         </div>
       </div>
 
-      {/* 筛选面板 */}
-      <AnimatePresence>
-        {showFilters && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden">
-            <div className="rounded-xl border p-5 space-y-4"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="text-sm font-semibold" style={{ color: 'var(--color-on-surface)' }}>地区</span>
-                  {(province || regionCity || district) && (
-                    <button onClick={clearRegion} className="text-xs ml-auto" style={{ color: 'var(--color-primary)' }}>清除</button>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <select value={province} onChange={e => { setProvince(e.target.value); setRegionCity(''); setDistrict('') }} aria-label="省份"
-                    className="h-8 rounded-lg border px-2 text-xs outline-none"
-                    style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}>
-                    <option value="">不限</option>
-                    {Object.keys(REGION_DATA).map(p => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                  <select value={regionCity} onChange={e => { setRegionCity(e.target.value); setDistrict('') }} disabled={!province} aria-label="城市"
-                    className="h-8 rounded-lg border px-2 text-xs outline-none disabled:opacity-40"
-                    style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}>
-                    <option value="">不限</option>
-                    {regionCities.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                  <select value={district} onChange={e => setDistrict(e.target.value)} disabled={!regionCity} aria-label="区县"
-                    className="h-8 rounded-lg border px-2 text-xs outline-none disabled:opacity-40"
-                    style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}>
-                    <option value="">不限</option>
-                    {districts.map(d => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 推荐岗位数量 */}
-      {showRecBanner && (
-        <div className="rounded-xl border p-4"
-          style={{ borderColor: 'var(--color-primary-fixed)', background: 'var(--color-primary-fixed)' }}>
-          <p className="text-sm font-semibold" style={{ color: 'var(--color-primary)' }}>
-            为您推荐 {recommendations.length} 个匹配岗位
-          </p>
-        </div>
-      )}
-
-      {/* 岗位卡片 */}
-      <div className="space-y-4">
-        {loading && jobs.length === 0 && [0, 1, 2].map(i => (
-          <div key={i} className="rounded-xl border p-5 animate-pulse" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <div className="h-4 w-1/3 rounded" style={{ background: 'var(--color-surface-container)' }} />
-            <div className="h-3 w-1/4 rounded mt-3" style={{ background: 'var(--color-surface-container)' }} />
+      {showFilters && <div id="xt-place-options" className="xt-pop xt-search flex flex-wrap gap-2"
+        onKeyDown={e => { if (e.key === 'Escape') { setShowFilters(false); toggle.current?.focus() } }}>
+        {unavailable ? <button className="xt-link" onClick={refresh}>地区加载失败，重新加载</button>
+          : !places ? <span role="status">正在获取可选地区…</span>
+          : !places.length ? <span>暂无标注地区的岗位</span>
+          : <>
+            {!!provinces.length && <select className="px-3" value={province} aria-label="省份"
+              onChange={e => onFiltersChange({ ...neutral, keyword, province: e.target.value })}>
+              <option value="">全部省份</option>
+              {provinces.map(v => <option key={v}>{v}</option>)}
+            </select>}
+            <select className="px-3" value={city} aria-label="城市"
+              onChange={e => onFiltersChange({ ...filters, city: e.target.value, district: '' })}>
+              <option value="">全部城市</option>
+              {cities.map(p => <option key={p.city}>{p.city}</option>)}
+            </select>
+            {!!districts.length && <select className="px-3" value={district} aria-label="区县"
+              onChange={e => onFiltersChange({ ...filters, district: e.target.value })}>
+              <option value="">全部区县</option>
+              {districts.map(v => <option key={v}>{v}</option>)}
+            </select>}
+          </>}
+      </div>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm min-h-8">
+        <p role="status" className="xt-muted tabular-nums min-w-32">
+          {loading ? (recommended ? '正在匹配技能…' : '正在查找岗位…') : error ? '' : recommended
+            ? `推荐 ${total} 个岗位${coverage ? ' · 从 ' + coverage.tagged.toLocaleString() + ' 个已标注技能的岗位中筛选' : ''}`
+            : `共 ${total.toLocaleString()} 个岗位`}
+        </p>
+        {region && <button className="xt-tag" onClick={() => onFiltersChange({ ...neutral, keyword })}>{region}<X className="size-3" /></button>}
+        {recommended && <button onClick={onExit} className="ml-auto xt-link">返回岗位列表</button>}
+      </div>
+      {error ? <div role="alert" className="xt-pop xt-card p-5 text-sm">
+        {error}<button className="xt-link ml-3" onClick={onRetry}>重试</button>
+      </div> : <div className="xt-results space-y-3" aria-busy={loading} inert={loading}>
+        {loading && !jobs.length && [0, 1, 2].map(i => (
+          <div key={i} className="xt-card p-5 min-h-44" aria-hidden="true">
+            <div className="h-4 w-1/3 rounded bg-[var(--color-surface-container)]" />
+            <div className="h-3 w-1/4 rounded mt-3 bg-[var(--color-surface-container)]" />
           </div>
         ))}
 
-        {jobs.map((job, i) => {
-          const rec = showRecBanner ? recommendations.find((r: any) => r.job_id === job.id) : null
-          const open = () => onSelectJob(job)
+        {/* A changed sort replaces result slots. Reusing a card at a new
+            position otherwise moves focus and can shift the viewport. */}
+        {jobs.map((job, slot) => {
+          const rec = byId.get(job.id)
+          const matched = new Set(rec?.matched_skills_full)
+          const tags = Array.from(new Set(job.skills))
           return (
-            <motion.div key={job.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: Math.min(i * 0.012, 0.3) }}
-              role="button" tabIndex={0} aria-label={`${job.title} ${job.company}`}
-              onClick={open}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } }}
-              className="rounded-xl p-5 transition-all duration-200 group cursor-pointer border relative overflow-hidden focus:outline-none focus:ring-2"
-              style={{
-                borderColor: selectedJobId === job.id ? 'var(--color-primary)' : 'var(--color-outline-variant)',
-                background: 'var(--color-surface-container-lowest)',
-              }}>
-              <div className="absolute top-0 right-0 w-24 h-24 rounded-bl-full -z-10 transition-transform group-hover:scale-110"
-                style={{ background: 'var(--color-primary-fixed)' }} />
-              <div className="relative z-10">
-                <div className="flex justify-between items-start mb-2">
-                  <div>
-                    <h3 className="text-base font-bold group-hover:text-[var(--color-primary)] transition-colors"
-                      style={{ color: 'var(--color-on-surface)' }}>{job.title}</h3>
-                    <p className="text-sm mt-1 flex items-center gap-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-                      <span>{job.company}</span>
-                      <span className="w-1 h-1 rounded-full" style={{ background: 'var(--color-outline-variant)' }} />
-                      <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{job.location}</span>
-                    </p>
-                  </div>
-                  <p className="text-base font-bold shrink-0" style={{ color: 'var(--color-primary)' }}>{job.salary}</p>
-                </div>
-                <div className="flex items-center gap-1.5 mb-3 flex-wrap">
-                  {job.skills.slice(0, 6).map(s => (
-                    <span key={s} className="rounded-full px-2.5 py-0.5 text-xs" style={{ background: '#D5E4FA', color: '#434654' }}>{s}</span>
-                  ))}
-                  {job.skills.length > 6 && <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>+{job.skills.length - 6}</span>}
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-                  {/* 展示真实采集时间，不再写死「今日活跃」 */}
-                  <span className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                    {job.collected_at ? `采集于 ${job.collected_at}` : (job.source ? `来源 ${job.source}` : '采集时间未标注')}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {rec && (
-                      <span className="text-xs font-bold px-2 py-1 rounded-full"
-                        style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>
-                        匹配 {Math.round(rec.overall)}%
-                        {typeof rec.matched_count === 'number' && typeof rec.job_skill_count === 'number' && rec.job_skill_count > 0 && (
-                          <span className="ml-1 opacity-70 font-medium">
-                            · {rec.matched_count}/{rec.job_skill_count} 技能
-                          </span>
-                        )}
-                      </span>
-                    )}
-                    <button onClick={e => { e.stopPropagation(); onDiagnose(job) }}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white"
-                      style={{ background: 'var(--color-primary)' }}>
-                      <Target className="h-3 w-3" /> 诊断
-                    </button>
-                  </div>
-                </div>
+            <article key={`${slot}:${job.id}`} className="xt-card xt-vacancy relative px-4 py-4 sm:px-5">
+              <div className="flex gap-2 items-start justify-between flex-wrap">
+                <h3 className="font-bold">
+                  <button className="text-left after:absolute after:inset-0 after:rounded-xl" data-job-id={job.id}
+                    aria-label={`${job.title} ${job.company}`} onClick={() => onSelectJob(job)}>
+                    {job.title || '查看职位'}
+                  </button>
+                </h3>
+                <span className="font-bold text-[var(--color-primary)] tabular-nums">{job.salary}</span>
               </div>
-            </motion.div>
+              <div className="xt-muted mt-1 text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>{job.company || '企业名称暂未公开'}</span>
+                {job.location && <span className="flex items-center gap-1"><MapPin className="size-3.5" />{job.location}</span>}
+              </div>
+              <div className="flex items-center gap-1.5 my-3 flex-wrap">
+                {tags.slice(0, 6).map(s => (
+                  <span className="xt-tag" data-hit={matched.has(s)} key={s}>
+                    {matched.has(s) && <Check className="size-3" aria-label="已匹配" />}{s}
+                  </span>
+                ))}
+                {tags.length > 6 && <span className="text-xs xt-muted">+{tags.length - 6}</span>}
+                {!tags.length && <span className="text-xs xt-muted">尚未标注技能，可查看岗位描述</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-y-1 gap-x-3 text-xs">
+                <span className="xt-muted mr-auto">
+                  {job.collected_at ? `${job.collected_at} 采集` : (job.source || '采集时间未标注')}
+                  {job.has_source_link === false && ' · 无原链接'}
+                </span>
+                {rec && <span className="font-medium text-[var(--color-primary)] tabular-nums">
+                  匹配度 {Math.round(rec.overall)}% · 符合 {rec.matched_count}/{rec.job_skill_count} 项技能
+                </span>}
+                {!!tags.length && hasSkills && <button className="relative xt-link flex items-center gap-1 ml-auto"
+                  onClick={() => onDiagnose(job)}>
+                  <Target className="size-3.5" /> 匹配诊断
+                </button>}
+              </div>
+            </article>
           )
         })}
-
-        {!loading && jobs.length === 0 && (
-          <div className="text-center py-12" style={{ color: 'var(--color-on-surface-variant)' }}>
-            <p className="text-sm">{hasFilter ? '没有符合条件的岗位，试试放宽搜索条件' : '暂无岗位数据'}</p>
+        {!loading && !jobs.length && (
+          <div className="text-center py-10 text-sm xt-muted">
+            {recommended ? '暂时没有技能匹配的岗位，可调整技能或浏览全部岗位。'
+              : keyword || region ? <>没有符合条件的岗位。<button className="xt-link" onClick={clear}>清空筛选</button></>
+              : '暂无岗位数据'}
           </div>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

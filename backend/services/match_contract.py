@@ -4,7 +4,7 @@ import json
 import math
 import re
 
-SCORE_VERSION = 'v3.0.1-shared'
+SCORE_VERSION = 'v3.0.2-shared'
 WEIGHTS = {'skill': .40, 'experience': .20, 'education': .15, 'location': .15, 'salary': .10}
 
 
@@ -23,7 +23,7 @@ def dimensions(scores):
 def salary_range_k(value):
     """Monthly ranges in K, preserving decimals and ignoring a trailing N薪."""
     text = str(value or '').strip()
-    if not text or any(word in text for word in ('面议', '保密', '元/天', '/年', '万年')):
+    if not text or any(word in text for word in ('面议', '保密', '/天', '/日', '/小时', '/时', '日薪', '时薪', '/年', '万年', '年薪')):
         return 0, 0
     text = re.split(r'[·・]', text)[0]
     nums = re.findall(r'\d+(?:\.\d+)?', text)

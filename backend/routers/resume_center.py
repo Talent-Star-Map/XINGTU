@@ -469,8 +469,8 @@ def resume_duplicate(resume_id: int, token: str = Depends(request_token)):
 # ════════════════════════════════════════════════════════════════════
 class ResumeAnalyzeReq(BaseModel):
     job_id: int = Field(..., description='目标岗位 id（jobs 表）')
-    salary_min: int = Field(0, description='期望月薪下限（元），0=不填按中性分')
-    salary_max: int = Field(0, description='期望月薪上限（元）')
+    salary_min: int = Field(0, ge=0, description='期望月薪下限（元），0=不填按中性分')
+    salary_max: int = Field(0, ge=0, description='期望月薪上限（元）')
 
 
 def _flatten_resume_skills(sections: dict[str, dict]) -> list[str]:
@@ -494,31 +494,6 @@ def _flatten_resume_skills(sections: dict[str, dict]) -> list[str]:
                 if name and name not in skills:
                     skills.append(name)
     return skills
-
-
-def _skill_popularity_map() -> dict[str, float]:
-    """只查 skill_tags 一列算技能热度，绕开 load_all_jobs()
-
-    load_all_jobs() 会把全表 ORM 对象逐条转成字典（3500+ 岗位实测 17 秒），
-    而评分里每条缺失技能都要查一次热度。直接用它会把单个岗位的分析拖到分钟级，
-    交互式弹窗等不起。这里只取一列，几百毫秒。
-    """
-    from services.skill_synonyms import normalize_preprocess
-
-    session = get_session()
-    try:
-        rows = session.query(CrawledJob.skill_tags).filter(CrawledJob.data_type == 1).all()
-    finally:
-        session.close()
-
-    counts: dict[str, int] = {}
-    for (tags,) in rows:
-        for tag in (tags or []):
-            key = normalize_preprocess(str(tag))
-            if key:
-                counts[key] = counts.get(key, 0) + 1
-    total = max(len(rows), 1)
-    return {k: round(v / total, 3) for k, v in counts.items()}
 
 
 @router.post('/{resume_id}/analyze')
@@ -550,6 +525,9 @@ def resume_analyze(resume_id: int, req: ResumeAnalyzeReq, token: str = Depends(r
     if not job:
         return _err('JOB_NOT_FOUND', f'岗位不存在: id={req.job_id}')
 
+    if not job.get('skills'):
+        return _err('NO_JOB_SKILLS', '该岗位尚未标注技能，暂时无法计算匹配度。')
+
     skills = _flatten_resume_skills(content_by_type)
     if not skills:
         return _err('NO_SKILLS', '这份简历还没有技能内容，先补充技能区块再做匹配分析')
@@ -559,16 +537,19 @@ def resume_analyze(resume_id: int, req: ResumeAnalyzeReq, token: str = Depends(r
     profile['raw_source'] = 'resume_center'
     profile['education'] = str(personal.get('educationLevel') or '')
     profile['target_city'] = str(personal.get('targetCity') or personal.get('city') or '')
-    profile['salary_min'] = max(0, int(req.salary_min or 0))
-    profile['salary_max'] = max(0, int(req.salary_max or 0))
+    if req.salary_min and req.salary_max and req.salary_min > req.salary_max:
+        return _err('SALARY_RANGE', '期望月薪上限不能低于下限')
+    # The public API echoes yuan. The shared scorer compares monthly K.
+    profile['salary_min'] = (req.salary_min or req.salary_max) / 1000
+    profile['salary_max'] = (req.salary_max or req.salary_min) / 1000
     years_text = str(personal.get('yearsOfExperience') or '').strip()
     if years_text:
         years = _parse_experience(years_text)
         if years is not None:
             profile['experience_years'] = years
 
-    # 传预计算的热度表 + 空岗位池：避免 compute_match_score 内部回源全表
-    result = compute_match_score(profile, job, {}, _skill_popularity_map(), [])
+    from services.job_market import learning_frequencies
+    result = compute_match_score(profile, job, frequency_loader=learning_frequencies)
     return {
         'success': True,
         'data': {
@@ -581,15 +562,15 @@ def resume_analyze(resume_id: int, req: ResumeAnalyzeReq, token: str = Depends(r
                 'salary': job.get('salary', ''),
                 'education': job.get('education', ''),
                 'experience': job.get('experience', ''),
-                'skills': job.get('skills', [])[:12],
+                'skills': job.get('skills', []),
             },
             'profile_echo': {
                 'skill_count': len(skills),
-                'skills': skills[:20],
+                'skills': skills,
                 'education': profile['education'],
                 'experience_years': profile.get('experience_years'),
-                'salary_min': profile['salary_min'],
-                'salary_max': profile['salary_max'],
+                'salary_min': req.salary_min,
+                'salary_max': req.salary_max,
                 'location': str(personal.get('location') or ''),
             },
         },
