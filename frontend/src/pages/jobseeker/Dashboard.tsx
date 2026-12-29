@@ -1,15 +1,16 @@
-import { useMatchSession } from '../../lib/matchSession'
+import { selectedMatchSkills, useMatchSession } from '../../lib/matchSession'
 import { useState, useEffect } from 'react'
 import { targetFromHistory, remainingSkills, groupMissingSkills } from '../../lib/learningPhases'
-import { Briefcase, Upload, LineChart, TrendingUp, Sparkles, ChevronRight, BookOpen, Target, Clock, Share2, RefreshCw, AlertCircle } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, ChevronRight, FilePenLine, Files, MessagesSquare, Network, Upload, Video } from 'lucide-react'
+import { draftUrl, importUrl, resumeUrl } from '../../lib/resumeLinks'
 import { JSNav } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
 import StatsCounter from '../../components/ui/StatsCounter'
 
-const METRIC_COLORS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b']
+import './dashboard.css'
 
 /** 安全地将各种日期格式转为时间戳 */
-function toTimestamp(v: any): number {
+function toTimestamp(v: unknown): number {
   if (typeof v === 'number') return v
   if (typeof v === 'string' && v) {
     const t = new Date(v).getTime()
@@ -34,7 +35,7 @@ function fmtDate(ts: number): string {
 export default function Dashboard() {
   const session = useMatchSession()
   const { setPage } = JSNav.use()
-  const { masteredSkills, skillsLoading, skillsError, refreshSkills,
+  const { recentResumeId, masteredSkills, skillsLoading, skillsError, refreshSkills,
     diagnosisHistory, historyCount, historyError, refreshHistory } = useLearning()
   const history = diagnosisHistory.slice(0, 3)
   const [selectionError, setSelectionError] = useState('')
@@ -75,16 +76,21 @@ export default function Dashboard() {
   const pending = historyCount === null || skillsLoading || !!skillsError || !!historyError
   const completed = targets.length - remaining.length
   const learningPercent = targets.length ? Math.round(completed / targets.length * 100) : 0
-  const statsData = [
-    { label: '收录岗位', value: totalJobs, icon: Briefcase, page: 'match' as const },
-    { label: '我的技能', value: skillsLoading || skillsError ? null : masteredSkills.size, icon: Sparkles, page: 'my-skill-graph' as const },
-    { label: '诊断记录', value: historyCount, icon: Target, page: 'match' as const },
-    { label: '最近待补技能', value: pending || !latest ? null : remaining.length, icon: BookOpen, page: 'learning' as const },
-  ]
+  const target = targetFromHistory(latest)
+  const title = latest?.job_title?.trim()
+  const [custom] = useState(() => selectedMatchSkills(session))
+  const known = custom ?? [...masteredSkills]
+  const focus = remaining.slice(0, 3).map(item => item.skill).join('、')
+  const canLearn = !!target && (!!targets.length || !latest.miss_count)
+  const needsSkills = !pending && !latest && !known.length
+  const showResume = skillsError || skillsLoading ? undefined : recentResumeId
+  const browse = () => setPage('match', {matchMode:'browse'})
+  const readyToPractice = !!(latest && !pending && canLearn && !remaining.length)
+  const interview = () => setPage('interview', title ? { interviewRole: title } : undefined)
 
   function handleClickDiagnosis(item: typeof latest) {
     const target = targetFromHistory(item)
-    if (!target) { setPage('match'); return }
+    if (!target) { browse(); return }
     if (!session.setItem('jt_diagnosis_result', JSON.stringify(target))) {
       setSelectionError('无法记录学习目标，请检查浏览器存储权限。')
       return
@@ -92,199 +98,106 @@ export default function Dashboard() {
     setPage('learning')
   }
 
-  const quickActions = [
-    { icon: Upload, label: '上传简历', desc: '解析简历，建立能力档案', color: '#3b82f6', page: 'resume' as const },
-    { icon: Share2, label: '岗位图谱', desc: '探索岗位与技能关系', color: '#8b5cf6', page: 'skill-graph' as const },
-    { icon: LineChart, label: '人岗匹配', desc: '多维度匹配与差距分析', color: '#10b981', page: 'match' as const },
-    { icon: BookOpen, label: '学习路径', desc: '围绕目标岗位补齐技能', color: '#f97316', page: 'learning' as const },
-    { icon: TrendingUp, label: '趋势洞察', desc: '查看岗位与技能需求变化', color: '#f59e0b', page: 'trend' as const },
-  ]
-
-  const getGradeColor = (grade: string) => {
-    const colors: Record<string, string> = { S: '#10b981', A: '#22c55e', B: '#3b82f6', C: '#f59e0b', D: '#ef4444' }
-    return colors[grade] || 'var(--color-primary)'
-  }
-
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      {/* 欢迎横幅 */}
-      <div
-        className="relative overflow-hidden rounded-2xl p-6"
-        style={{ background: 'linear-gradient(135deg, var(--color-primary-fixed) 0%, var(--color-surface-container-lowest) 100%)' }}>
-        <div className="absolute top-0 right-0 w-48 h-48 rounded-full blur-3xl opacity-20" style={{ background: 'var(--color-primary)' }} />
-        <div className="absolute bottom-0 left-0 w-32 h-32 rounded-full blur-3xl opacity-10" style={{ background: 'var(--accent-purple)' }} />
-        <div className="relative z-10">
-          <div className="flex items-center gap-2 mb-2">
-            <Sparkles className="h-4 w-4" style={{ color: 'var(--color-primary)' }} />
-            <span className="text-xs font-medium" style={{ color: 'var(--color-primary)' }}>个人工作台</span>
-          </div>
-          <h1 className="text-2xl font-extrabold" style={{ color: 'var(--color-on-surface)' }}>欢迎回来，<span className="gradient-text">探索者</span></h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>选择目标岗位，看看已有技能能用在哪里，还需要补什么。</p>
-        </div>
-      </div>
+    <div className="seeker-desk">
+      <header>
+        <h1>个人工作台</h1>
+        <button onClick={() => setPage('resume-center')}><Files size={17}/>简历中心<ChevronRight size={15}/></button>
+      </header>
 
-      {selectionError && <p role="alert">{selectionError}</p>}
-      {skillsError && <p role="status" className="mb-4 text-sm">{skillsError}<button onClick={() => void refreshSkills()} className="ml-3 underline">重试</button></p>}
-      {loadError && (
-        <div role="alert" className="flex items-center gap-2 rounded-xl border px-4 py-3 text-sm"
-          style={{ borderColor: 'var(--accent-orange)', color: 'var(--color-on-surface)', background: 'var(--color-surface-container-lowest)' }}>
-          <AlertCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-orange)' }} />
-          <span className="flex-1">{loadError}{totalJobs !== null ? '，当前显示上次加载结果。' : ''}</span>
-          <button type="button" onClick={() => setReload(v => v + 1)} className="flex items-center gap-1 text-xs font-semibold" style={{ color: 'var(--color-primary)' }}>
-            <RefreshCw className="h-3.5 w-3.5" />重试
+      <div className="desk-hero">
+        <section className="desk-focus">
+          {skillsError || historyError ? <>
+            <h2>部分求职资料暂未同步</h2>
+            {skillsError && <p role="alert">{skillsError} <button onClick={() => void refreshSkills()}>重试技能</button></p>}
+            {historyError && <p role="alert">{historyError} <button onClick={() => void refreshHistory()}>重试诊断记录</button></p>}
+            <p>仍可浏览岗位或打开简历中心。</p>
+          </> : pending ? <p role="status">正在读取你的技能和诊断记录…</p>
+          : latest ? <>
+            <div className="desk-kicker">最近诊断 <span>{fmtDate(toTimestamp(latest.created_at))}</span></div>
+            <h2>{title || '最近一次岗位诊断'}</h2>
+            <p>{latest.job_company && latest.job_company + ' · '}当时匹配得分 {latest.overall} 分</p>
+            {targets.length ? <>
+              <div className="desk-track" role="progressbar" aria-label="最近诊断待补技能的学习进度"
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={learningPercent}>
+                <div className="xt-measure" style={{transform:'scaleX(' + learningPercent / 100 + ')'}}/>
+              </div>
+              <p>诊断时待补 {targets.length} 项，当前掌握 {completed} 项（{learningPercent}%）</p>
+              {focus && <p>优先练习 <b>{focus}</b></p>}
+            </> : <p>{canLearn ? '没有待补技能，可以用项目经历练习面试。' : '这条记录缺少技能明细，可以重新诊断。'}</p>}
+            <div className="desk-actions">
+              {canLearn ? <button className={remaining.length ? 'desk-main' : ''} onClick={() => handleClickDiagnosis(latest)}>
+                <BookOpen size={17}/>进入学习
+              </button> : <button className="desk-main" onClick={browse}>重新诊断</button>}
+              {readyToPractice && <button className="desk-main" onClick={interview}><Video size={17}/>练习面试</button>}
+              {title && <a href={draftUrl(title)}><FilePenLine size={17}/>为该岗位起草简历</a>}
+            </div>
+          </> : needsSkills ? <>
+            <h2>{showResume ? '给简历补上你的技能' : '从一份简历开始'}</h2>
+            <p>{showResume ? '写下在课程、实习或项目中用过的技能，再去对照岗位要求。'
+              : '导入后会保留原件，另建一份可编辑的简历。也可以只填目标岗位和技能，先写一份草稿。'}</p>
+            <div className="desk-actions">
+              {showResume ? <a href={resumeUrl(showResume)} className="desk-main"><FilePenLine size={17}/>继续编辑</a>
+                : <a href={importUrl} className="desk-main"><Upload size={17}/>导入简历</a>}
+              <a href={draftUrl()}>从头起草 <ArrowRight size={16}/></a>
+            </div>
+          </> : <>
+            <h2>用{custom ? '上次选择的' : '已有的'} {known.length} 项技能找岗位</h2>
+            <p>{custom ? '临时选择' : '已记录'} <b>{known.slice(0, 4).join('、')}{known.length > 4 ? ' 等' : ''}</b>。选一个目标岗位，查看匹配项和待补技能。</p>
+            <div className="desk-actions">
+              <button className="desk-main" onClick={() => setPage('match',{matchMode:'recommend'})}>匹配岗位 <ArrowRight size={17}/></button>
+              <button onClick={() => setPage('my-skill-graph')}>查看能力图谱</button>
+            </div>
+          </>}
+          {selectionError && <p role="alert">{selectionError}</p>}
+        </section>
+        <section aria-label="岗位探索" className="desk-explore">
+          <button onClick={browse}>
+            <BriefcaseBusiness/><span>浏览全部岗位</span><ChevronRight size={17}/>
           </button>
-        </div>
-      )}
-
-      {/* 统计卡片 */}
-      <div className="xt-metrics grid grid-cols-2 lg:grid-cols-4 gap-4" aria-busy={loading}>
-        {statsData.map((s, i) => {
-          const color = METRIC_COLORS[i]
-          const Icon = s.icon
-          const isPending = i === 0 && loading
-          return (
-          <button type="button" key={s.label}
-            onClick={() => s.page === 'learning' ? handleClickDiagnosis(latest) : setPage(s.page)}
-            className="xt-interactive min-w-0 rounded-2xl border p-4 sm:p-5 shadow-sm text-left"
-            style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>{s.label}</span>
-              <div className="h-8 w-8 rounded-xl flex items-center justify-center" style={{ background: `${color}15` }}>
-                <Icon className="h-4 w-4" style={{ color }} />
-              </div>
-            </div>
-            {isPending ? <div className="h-9 w-full max-w-24 rounded-lg" role="status" aria-label="岗位统计加载中" style={{ background: 'var(--color-surface-container-high)' }} />
-              : <p className="text-3xl font-bold tabular-nums" style={{ color }}>{s.value === null ? '—' : <StatsCounter value={s.value} />}</p>}
-          </button>
-        )})}
+          <div className="desk-catalog">
+            {loadError ? <p role="status">岗位统计暂不可用 <button onClick={() => setReload(n => n + 1)} disabled={loading}>重试</button></p>
+              : totalJobs === null ? <p role="status">正在读取岗位数量…</p>
+              : <>已收录 <strong><StatsCounter value={totalJobs}/></strong> 个岗位</>}
+          </div>
+          <div>
+            <button onClick={() => setPage('skill-graph')}><Network size={17}/>岗位图谱</button>
+            <button onClick={() => setPage('trend')}><ChartNoAxesCombined size={17}/>趋势洞察</button>
+          </div>
+        </section>
       </div>
 
-      {/* 快捷功能 */}
-      <div>
-        <h2 className="text-sm font-bold mb-3" style={{ color: 'var(--color-on-surface)' }}>快捷功能</h2>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
-          {quickActions.map((action) => (
-            <button key={action.label}
-              onClick={() => setPage(action.page)}
-              className="xt-interactive rounded-2xl border p-4 sm:p-5 text-left shadow-sm"
-              style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-              <div className="h-10 w-10 rounded-xl flex items-center justify-center mb-3" style={{ background: `${action.color}15` }}>
-                <action.icon className="h-5 w-5" style={{ color: action.color }} />
-              </div>
-              <p className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>{action.label}</p>
-              <p className="text-xs mt-1" style={{ color: 'var(--color-on-surface-variant)' }}>{action.desc}</p>
+      <h2>求职工具</h2>
+      <div className="desk-tools">
+        {showResume && !needsSkills
+          ? <a href={resumeUrl(showResume)} className="xt-interactive">
+              <FilePenLine/><span>继续编辑<small>打开最近修改的简历</small></span><ChevronRight/>
+            </a>
+          : <button onClick={() => setPage('learning')} className="xt-interactive">
+              <BookOpen/><span>学习路径<small>按阶段练习岗位技能</small></span><ChevronRight/>
+            </button>}
+        <button onClick={() => setPage('ai-chat')} className="xt-interactive">
+          <MessagesSquare/><span>智能助手<small>分析经历、准备投递</small></span><ChevronRight/>
+        </button>
+        {readyToPractice
+          ? <button onClick={() => setPage('my-skill-graph')} className="xt-interactive">
+              <Network/><span>能力图谱<small>回看掌握的技能和经历</small></span><ChevronRight/>
             </button>
-          ))}
-        </div>
+          : <button onClick={interview} className="xt-interactive">
+              <Video/><span>模拟面试<small>{title ? '带入最近诊断的岗位' : '选择岗位，练习回答'}</small></span><ChevronRight/>
+            </button>}
       </div>
 
-      {/* 底部双栏:最近诊断 + 学习进度 */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
-        {/* 最近诊断 */}
-        <div className="lg:col-span-3 rounded-2xl border p-5 shadow-sm"
-          style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>最近诊断</h2>
-            <button onClick={() => setPage('match')}
-              className="flex items-center gap-1 text-xs font-medium transition-colors hover:opacity-80"
-              style={{ color: 'var(--color-primary)' }}>
-              去诊断 <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {historyError && <p role="status" className="py-3 text-sm">{historyError}
-            <button className="ml-2 underline" onClick={() => void refreshHistory()}>重试</button>
-          </p>}
-          {historyCount === null ? (
-            !historyError && <p className="py-8 text-center text-sm" role="status">正在加载诊断记录…</p>
-          ) : history.length === 0 ? (
-            <div className="text-center py-8">
-              <Target className="h-12 w-12 mx-auto mb-3 opacity-30" style={{ color: 'var(--color-on-surface-variant)' }} />
-              <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>暂无诊断记录</p>
-              <button onClick={() => setPage('match')} className="mt-3 px-4 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer" style={{ background: 'var(--color-primary)' }}>
-                开始诊断
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {history.map((item) => {
-                const hasDetail = (item.skills?.have?.length || item.skills?.miss?.length || item.phases?.length)
-                return (
-                <button type="button" key={item.id}
-                  onClick={() => handleClickDiagnosis(item)}
-                  className="xt-interactive flex items-center justify-between p-3 rounded-xl w-full text-left"
-                  style={{ background: 'var(--color-surface)', opacity: hasDetail ? 1 : 0.7 }}>
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-9 w-9 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0" style={{ background: getGradeColor(item.grade) }}>
-                      {item.grade}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate" style={{ color: 'var(--color-on-surface)' }}>{item.job_title || '未知岗位'}</p>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 [overflow-wrap:anywhere]">
-                        <Clock className="h-3 w-3 shrink-0" style={{ color: 'var(--color-on-surface-variant)' }} />
-                        <p className="text-xs" style={{ color: 'var(--color-on-surface-variant)' }}>
-                          {fmtDate(toTimestamp(item.created_at)) || '未知时间'}
-                        </p>
-                        {hasDetail ? (
-                          item.miss_count > 0 && (
-                            <>
-                              <span className="text-xs" style={{ color: 'var(--color-outline-variant)' }}>·</span>
-                              <span className="text-xs" style={{ color: 'var(--accent-red)' }}>
-                                诊断时缺 {(() => {
-                                  const missSkills = (item.skills?.miss || []).map((s: any) => s.skill || s.name || s).filter(Boolean)
-                                  return missSkills.length > 0 ? missSkills.slice(0, 2).join('、') + (missSkills.length > 2 ? ` 等${missSkills.length}项` : '') : `${item.miss_count} 项`
-                                })()}
-                              </span>
-                            </>
-                          )
-                        ) : (
-                          <span className="text-xs" style={{ color: 'var(--accent-orange)' }}>· 数据已过期</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0 ml-3">
-                    <p className="text-lg font-bold tabular-nums" style={{ color: getGradeColor(item.grade) }}>{item.overall}</p>
-                    <p className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>分</p>
-                  </div>
-                </button>
-                )
-              })}
-            </div>
-          )}
+      {latest && !pending && <>
+        <h2>诊断记录 <small>共 {historyCount} 次，显示最近 {history.length} 次</small></h2>
+        <div className="desk-recent">
+          {history.map(item => <button key={item.id} onClick={() => handleClickDiagnosis(item)}>
+            <span><b>{item.job_title || '岗位诊断'}</b><small>{[item.job_company,fmtDate(toTimestamp(item.created_at))].filter(Boolean).join(' · ')}</small></span>
+            <span>{item.overall} 分</span><span>{targetFromHistory(item) ? '学习路径' : '重新诊断'} <ArrowUpRight size={16}/></span>
+          </button>)}
         </div>
-
-        {/* 学习进度 */}
-        <div className="lg:col-span-2 rounded-2xl border p-5 shadow-sm"
-          style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>最近岗位的学习进度</h2>
-            <button onClick={() => handleClickDiagnosis(latest)}
-              className="flex items-center gap-1 text-xs font-medium transition-colors hover:opacity-80"
-              style={{ color: 'var(--color-primary)' }}>
-              {latest ? '进入学习' : '选择岗位'} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="text-center py-6">
-            <BookOpen className="h-12 w-12 mx-auto mb-3 opacity-30" style={{ color: 'var(--color-on-surface-variant)' }} />
-            <p className="text-sm font-semibold [overflow-wrap:anywhere]">{latest?.job_title}</p>
-            {!pending && targets.length > 0 && (
-              <div className="mt-4 h-2 rounded-full overflow-hidden" role="progressbar" aria-label="最近诊断待补技能的学习进度"
-                aria-valuemin={0} aria-valuemax={100} aria-valuenow={learningPercent} style={{ background: 'var(--color-surface-container-high)' }}>
-                <div className="xt-measure h-full rounded-full" style={{ transform: 'scaleX(' + learningPercent / 100 + ')', background: 'linear-gradient(90deg, #3b82f6, #8b5cf6)' }} />
-              </div>
-            )}
-            <p className="text-sm mt-2" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {historyError || skillsError ? '学习进度暂时无法更新' : pending ? '正在读取学习进度…'
-                : !latest ? '诊断目标岗位后，在这里查看学习进度'
-                : targets.length ? `诊断时待补 ${targets.length} 项，当前掌握 ${completed} 项（${learningPercent}%）`
-                : latest.miss_count ? '该记录缺少技能明细，请重新诊断' : '本次诊断没有待补的技能'}
-            </p>
-            <button onClick={() => setPage('my-skill-graph')} className="mt-4 px-4 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer" style={{ background: 'var(--color-primary)' }}>
-              查看能力图谱
-            </button>
-          </div>
-        </div>
-      </div>
+        {!readyToPractice && <button className="desk-skills" onClick={() => setPage('my-skill-graph')}>我的技能 · {masteredSkills.size} 项 <ChevronRight size={16}/></button>}
+      </>}
     </div>
   )
 }

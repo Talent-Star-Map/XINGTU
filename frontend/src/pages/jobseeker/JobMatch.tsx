@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useMemo, useLayoutEffect } from 'react'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
-import { JSNav } from '../../lib/NavContext'
+import { JSNav, type JSNavParams } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
-import { useMatchSession, type MatchSession } from '../../lib/matchSession'
+import { selectedMatchSkills, useMatchSession, type MatchSession } from '../../lib/matchSession'
 import JobSelector, { type JobSummary, type JobFilters, type SortKey, type Recommendation, sortJobs } from '../../components/match/JobSelector'
 import ResumeUploader from '../../components/match/ResumeUploader'
 
@@ -19,18 +19,16 @@ type Results = {
   coverage?: { total: number; tagged: number }
 }
 
-function restore(session: MatchSession) {
+function restore(session: MatchSession, mode?: JSNavParams['matchMode']) {
   const fallback: Search = { filters: emptyFilters, page: 1, sort: 'match' }
-  let selected: string[] | null = null
+  const selected = selectedMatchSkills(session)
   let search = fallback
   let anchor = 0
-  let recommended = false
+  let recommended = mode === 'recommend'
   let recSort: SortKey = 'match'
   try {
-    const value = JSON.parse(session.getItem('jt_selected_skills') || 'null')
-    if (Array.isArray(value) && value.length && value.every(s => typeof s === 'string')) selected = value
     const previous = JSON.parse(session.getItem('jt_search') || 'null')
-    if (previous?.search?.filters && Number.isSafeInteger(previous.anchor)) {
+    if (!mode && previous?.search?.filters && Number.isSafeInteger(previous.anchor)) {
       search = previous.search
       anchor = previous.anchor
       recommended = previous.recommended
@@ -74,9 +72,9 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
 }
 
 export default function JobMatch() {
-  const { setPage } = JSNav.use()
+  const { setPage, params } = JSNav.use()
   const session = useMatchSession()
-  const [initial] = useState(() => restore(session))
+  const [initial] = useState(() => restore(session, params.matchMode))
   const { masteredSkills, skillsLoading, skillsError, refreshSkills } = useLearning()
   const profile = useMemo(() => Array.from(masteredSkills), [masteredSkills])
   const [selected, setSelected] = useState(initial.selected)

@@ -5,6 +5,7 @@ export type JSPage =
   | 'trend' | 'profile-home' | 'my-skill-graph' | 'quality' | 'messages' | 'ai-chat' | 'interview'
 
 export interface JSNavParams {
+  matchMode?: 'recommend' | 'browse'
   selectedNodeId?: string
   selectedJobId?: number
   graphSources?: string[]

@@ -36,6 +36,14 @@ function matchSession() {
 }
 
 export type MatchSession = ReturnType<typeof matchSession>
+export function selectedMatchSkills(session: MatchSession): string[] | null {
+  try {
+    const value = JSON.parse(session.getItem('jt_selected_skills') || 'null')
+    if (Array.isArray(value) && value.length && value.every(s => typeof s === 'string' && s.trim())) return value
+  } catch { /* Invalid session data falls back to profile skills. */ }
+  return null
+}
+
 export function useMatchSession(): MatchSession {
   // App remounts the role shell for every token change.
   return useMemo(matchSession, [])

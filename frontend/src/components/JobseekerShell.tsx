@@ -105,10 +105,13 @@ export default function JobseekerShell({ onLogout }: Props) {
   }, [updateParams])
 
   useEffect(() => {
-    if (page !== 'interview') {
-      setParams(prev => prev.interviewRole || prev.interviewContext
-        ? { ...prev, interviewRole:undefined, interviewContext:undefined } : prev)
-    }
+    setParams(prev => {
+      const clearMatch = page !== 'match' && prev.matchMode
+      const clearInterview = page !== 'interview' && (prev.interviewRole || prev.interviewContext)
+      if (!clearMatch && !clearInterview) return prev
+      return { ...prev, ...(clearMatch && {matchMode:undefined}),
+        ...(clearInterview && {interviewRole:undefined, interviewContext:undefined}) }
+    })
     if (page === 'ai-chat') setChatVisited(true)
   }, [page])
 

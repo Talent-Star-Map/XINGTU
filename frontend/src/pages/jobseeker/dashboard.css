@@ -1,0 +1,110 @@
+.seeker-desk {
+  width: min(100%, 72rem);
+  margin: auto;
+  padding: clamp(1rem, 3vw, 2.5rem) clamp(.9rem, 3vw, 1.8rem) 4rem;
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+.seeker-desk :is(a, button) {
+  min-height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  border-radius: .8rem;
+  color: var(--color-primary);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: .92rem;
+}
+.seeker-desk svg {flex-shrink: 0;}
+.seeker-desk > header {display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.05rem;}
+.seeker-desk h1 {font-size: clamp(1.25rem, 2.5vw, 1.6rem); font-weight: 730;}
+.seeker-desk > h2 {font-size: 1.05rem; font-weight: 680; margin: 1.8rem 0 .85rem;}
+.seeker-desk small {color: var(--color-on-surface-variant); font-weight: 400; font-size: .825rem; line-height: 1.6;}
+.seeker-desk > h2 small {margin-inline-start: .45rem;}
+.desk-hero, .desk-recent, .desk-tools > :is(a, button) {
+  background-color: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-outline-variant);
+}
+.desk-hero {
+  border-radius: 1.4rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(18rem, 33%, 22rem);
+  background-image: linear-gradient(118deg, var(--color-surface-container-low) 0%, transparent 68%);
+}
+.desk-hero > section {display: flex; flex-direction: column; justify-content: center; padding: clamp(1.35rem, 3vw, 2.3rem);}
+.desk-focus {min-height: 17rem; align-items: start;}
+.desk-kicker {color: var(--color-primary); font-size: .9rem; font-weight: 650; margin-bottom: .7rem;}
+.desk-kicker span {color: var(--color-on-surface-variant); font-size: .815rem; font-weight: 400; margin-left: .45rem;}
+.desk-focus h2 {font-weight: 740; line-height: 1.35; font-size: clamp(1.35rem, 2.75vw, 1.95rem);}
+.desk-focus p {color: var(--color-on-surface-variant); font-size: .94rem; line-height: 1.72; max-width: 35em;}
+.desk-focus h2 + p {margin-top: .65rem;}
+.desk-focus b {font-weight: 620; color: var(--color-on-surface);}
+.desk-focus [role=alert] {margin-top: .5rem;}
+.desk-actions {margin-top: 1.45rem; display: flex; align-items:center; flex-wrap:wrap; gap:.5rem 1.15rem;}
+.desk-actions .desk-main {
+  padding: .7rem 1.3rem; background-color: var(--color-primary); color: var(--color-on-primary);
+}
+.desk-explore {position:relative; font-size:.9rem;}
+.desk-explore::before {
+  content: ""; position: absolute; left: 0; top: 12%; bottom: 12%; width: 1px; background: var(--color-outline-variant);
+}
+.desk-explore > button {justify-content: start; color:var(--color-on-surface); font-size: 1.12rem;}
+.desk-explore > button svg:first-child {color:var(--color-primary); width:1.25rem;}
+.desk-explore > button svg:last-child {margin-left:auto;}
+.desk-catalog {display:flex; gap:.45rem; align-items:baseline; min-height: 4rem; padding-top: .35rem; color:var(--color-on-surface-variant);}
+.desk-catalog strong {font-size: 1.8rem; color:var(--color-on-surface); line-height: 1.45;}
+.desk-explore > div:last-child {display: flex; gap:.75rem; flex-wrap: wrap; justify-content:space-between;}
+.desk-track {width:min(100%, 26rem); border-radius:1rem; overflow:hidden; background-color:var(--color-surface-container-highest); margin:.95rem 0 .6rem;}
+.desk-track > div {height:.38rem; border-radius:inherit; background-color:var(--color-primary);}
+.desk-tools {display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:1rem;}
+.desk-tools > :is(a, button), .desk-recent button {
+  padding: 1.25rem;
+  text-align:left; color: var(--color-on-surface);
+  font-size: 1rem; gap:1rem; justify-content: start;
+}
+.desk-tools > :is(a, button) {border-radius:1.1rem;}
+.desk-tools svg:first-child {color: var(--color-primary);}
+.desk-tools svg:last-child {margin-left:auto; width:1rem; color:var(--color-on-surface-variant);}
+.seeker-desk :is(a, button) small {display:block; margin-top:.18rem;}
+.desk-recent {border-radius: 1.1rem; padding: .2rem;}
+.desk-recent button {width:100%; font-weight:520; padding:.85rem 1rem;}
+.desk-recent button + button {border-top:1px solid var(--color-outline-variant); border-top-left-radius:0; border-top-right-radius:0;}
+.desk-recent button span:nth-child(2) {margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums;}
+.desk-recent button span:last-child {display:flex; align-items:center; color:var(--color-primary); white-space:nowrap; font-size:.85rem;}
+.desk-skills {margin-top:.6rem;}
+@media (hover:hover) {
+  .desk-actions .desk-main:hover {background-color:color-mix(in srgb,var(--color-primary) 90%,var(--color-on-surface));}
+  .desk-recent button:hover {background-color: var(--color-surface-container-low);}
+  .desk-explore > button:hover {color:var(--color-primary);}
+  .seeker-desk :is(header,.desk-actions,.desk-explore > div) :is(a,button):not(.desk-main):hover,
+  .desk-skills:hover {text-decoration:underline; text-underline-offset:.28em;}
+}
+@media (max-width:930px) {
+  .desk-tools {gap:.6rem;}
+  .desk-tools > :is(a, button) {padding:1rem; gap:.65rem;}
+}
+@media (max-width:760px) {
+  .desk-hero, .desk-tools {grid-template-columns: minmax(0, 1fr);}
+  .desk-hero > section {padding:1.2rem;}
+  .desk-hero .desk-explore {padding-block:.8rem;}
+  .desk-focus {min-height:14rem;}
+  .desk-explore::before {top:0; bottom:auto; height:1px; left:1.2rem; right:1.2rem; width:auto;}
+  .desk-catalog {min-height:2rem; padding:0;}
+  .desk-catalog strong {font-size:1.3rem;}
+  .desk-actions {margin-top:.95rem; gap:.45rem .9rem;}
+  .desk-actions .desk-main {padding:.65rem .85rem;}
+  .desk-explore > button {font-size:1rem;}
+  .seeker-desk > h2 {margin:1.2rem 0 .65rem;}
+  .seeker-desk > header {margin-bottom:.65rem;}
+  .desk-tools > :is(a, button) {padding:.85rem 1.15rem; gap: .95rem;}
+  .desk-recent button {display:grid; grid-template-columns:1fr auto; gap:.25rem .6rem; font-size:.94rem;}
+  .desk-recent button span:first-child {grid-row:span 2;}
+  .desk-recent button span:last-child {justify-self:end; min-height:1.85rem;}
+}
+@media (max-width:365px) {
+  .desk-hero > section {padding-inline:1rem;}
+  .desk-actions {gap:.35rem .8rem;}
+  .desk-actions .desk-main {padding-inline:.65rem;}
+}

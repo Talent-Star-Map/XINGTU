@@ -18,7 +18,7 @@ import json
 import re
 
 from database import get_session, get_user_model_by_role, verify_token
-from sqlalchemy import text, func
+from sqlalchemy import and_, text, func
 from services.skill_synonyms import learning_name
 from time_util import to_local
 
@@ -49,16 +49,18 @@ class SkillReq(BaseModel):
 
 
 def _profile_skills(session, uid):
-    """Only fetch visible skill tags, never photos, contacts or entire resumes."""
+    """The editor shortcut needs an ID, not the resume body, contact info or photo."""
     from database import Jobseeker, Resume, ResumeSection
     latest = session.query(Resume.id).filter(Resume.user_id == uid).order_by(
         func.coalesce(Resume.updated_at, Resume.created_at).desc(), Resume.id.desc()
-    ).limit(1).scalar_subquery()
-    row = session.query(ResumeSection.content).filter(
-        ResumeSection.resume_id == latest, ResumeSection.visible == 1, ResumeSection.section_type == 'skills'
+    ).limit(1).subquery()
+    row = session.query(latest.c.id, ResumeSection.content).select_from(latest).outerjoin(
+        ResumeSection, and_(ResumeSection.resume_id == latest.c.id, ResumeSection.visible == 1,
+                            ResumeSection.section_type == 'skills')
     ).order_by(ResumeSection.sort_order, ResumeSection.id).first()
+    resume_id = row[0] if row else None
     categories = []
-    content = row[0] if row and isinstance(row[0], dict) else {}
+    content = row[1] if row and isinstance(row[1], dict) else {}
     for cat in content.get('categories') or []:
         if not isinstance(cat, dict) or not isinstance(cat.get('skills'), list):
             continue
@@ -66,11 +68,11 @@ def _profile_skills(session, uid):
         if values:
             categories.append({'name': str(cat.get('name') or '其他技能'), 'skills': values})
     if categories:
-        return {'categories': categories, 'source': 'resume'}
+        return {'categories': categories, 'source': 'resume', 'recent_resume_id': resume_id}
     account = session.query(Jobseeker.skills).filter(Jobseeker.id == uid).scalar()
     names = account if isinstance(account, list) else re.split(r'[,，、;；\n]+', account or '')
     return {'skills': '、'.join(learning_name(s) for s in names if isinstance(s, str) and s.strip()),
-            'source': 'account'}
+            'source': 'account', 'recent_resume_id': resume_id}
 
 
 @router.get('/skills')

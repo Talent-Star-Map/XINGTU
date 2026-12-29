@@ -73,6 +73,7 @@ export interface DiagnosisRecord {
 }
 
 interface SkillSource {
+  recentResumeId?: number
   skills?: string | string[]
   categories?: UserSkillCategory[]
   marks: SkillMark[]
@@ -81,6 +82,7 @@ interface SkillSource {
 interface Change { name: string; mastered: boolean }
 
 interface LearningCtx {
+  recentResumeId?: number
   masteredSkills: Set<string>
   skillCategories: UserSkillCategory[]
   skillsLoading: boolean
@@ -145,7 +147,9 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
       if (!response.ok || !success || !profile || !Array.isArray(data)) throw new Error()
       if (request !== skillsRequest.current || !session.current()) return
       hasLoadedSkills.current = true
-      setSource({ skills: profile.skills, categories: profile.categories, marks: data })
+      setSource({ skills: profile.skills, categories: profile.categories, marks: data,
+        recentResumeId: Number.isSafeInteger(profile.recent_resume_id) && profile.recent_resume_id > 0
+          ? profile.recent_resume_id : undefined })
     } catch {
       if (request === skillsRequest.current) setSkillsError('技能数据加载失败，请稍后重试')
     } finally {
@@ -253,7 +257,7 @@ export function LearningProvider({ children, refreshKey }: { children: ReactNode
   return (
     <Ctx.Provider value={{
       masteredSkills, pendingMarks, failedMark, setMastery,
-      skillCategories, skillsLoading, skillsError, refreshSkills: fetchSkills,
+      recentResumeId: source.recentResumeId, skillCategories, skillsLoading, skillsError, refreshSkills: fetchSkills,
       diagnosisHistory, historyCount, historyError, refreshHistory,
     }}>
       {children}

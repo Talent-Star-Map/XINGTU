@@ -151,6 +151,7 @@ class AllAPIAccessTests(unittest.TestCase):
             resume = database.Resume(user_id=941, title='Scoped')
             session.add(resume)
             session.flush()
+            saved_id = resume.id
             session.add_all([
                 database.ResumeSection(resume_id=resume.id, section_type='personal_info',
                                        title='姓名', content={'phone': 'private-contact'}),
@@ -174,6 +175,8 @@ class AllAPIAccessTests(unittest.TestCase):
         self.assertEqual(save('a' * 129).status_code, 422)
         data = client.get(url + '?with_profile=true', headers=header(uid=941))
         self.assertNotIn('private-', data.text)
+        self.assertEqual(data.json()['profile']['recent_resume_id'], saved_id)
+        self.assertNotIn('Scoped', data.text)
         self.assertEqual(data.json()['profile']['categories'], [{'name': '后端', 'skills': ['SQL', 'Kubernetes', 'Sass']}])
         self.assertEqual([(row['job_id'],row['mastered']) for row in data.json()['data']],
                          [(8,True),(7,False),(None,True)])
@@ -181,6 +184,15 @@ class AllAPIAccessTests(unittest.TestCase):
         other = client.get(url + '?user_id=941&with_profile=true', headers=header(uid=942)).json()
         self.assertEqual(other['data'], [])
         self.assertEqual(other['profile']['skills'], 'Go')
+        self.assertIsNone(other['profile']['recent_resume_id'])
+        with database.get_session() as session:
+            blank = database.Resume(user_id=942, title='unfinished')
+            session.add(blank)
+            session.commit()
+            saved_id = blank.id
+        other = client.get(url + '?with_profile=true', headers=header(uid=942)).json()['profile']
+        self.assertEqual(other['skills'], 'Go')
+        self.assertEqual(other['recent_resume_id'], saved_id)
         self.assertEqual(save('C++').json()['data']['skill_name'], 'C++')
         self.assertEqual(save('C', False).json()['data']['skill_name'], 'C')
 
