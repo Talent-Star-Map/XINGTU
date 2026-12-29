@@ -27,7 +27,7 @@
 .hire-list[aria-busy=true] {cursor:progress;}
 .hire-identity {min-width:0;flex:1;}
 .hire-major {gap:.7rem;}
-.hire-name {text-align:left;font-size:1.05rem;line-height:1.5;font-weight:650;overflow-wrap:anywhere;min-width:0;}
+.hire-name {min-height:2rem;text-align:left;font-size:1.05rem;line-height:1.5;font-weight:650;overflow-wrap:anywhere;min-width:0;}
 .hire-badge,.hire-tags span {font-size:.79rem;padding:.15rem .52rem;border-radius:.36rem;line-height:1.6;}
 .hire-tags span {background:var(--color-surface-container);max-width:100%;overflow-wrap:anywhere;}
 .hire-tags:empty {display:none;}

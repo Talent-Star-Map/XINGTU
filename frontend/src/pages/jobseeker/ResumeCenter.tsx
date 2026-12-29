@@ -513,7 +513,7 @@ export default function ResumeCenter() {
             </button>
             <button disabled={genOpen || importOpen} onClick={() => {cancelOpen(); setGenOpen(true)}} data-tour="dash-ai-generate"
               className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5"
-              style={{ background: 'var(--accent-blue)', color: '#fff' }}>
+              style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}>
               <Wand2 className="h-4 w-4" /> 起草简历
             </button>
             <button disabled={genOpen || importOpen} onClick={() => {cancelOpen(); setImportOpen(true)}}

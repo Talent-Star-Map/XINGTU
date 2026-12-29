@@ -16,7 +16,7 @@
 .ra-drop > * {pointer-events:none}
 .ra-block .ra-drop:is(:hover,:focus-visible,[data-over=true]) {border-color:currentColor;background:var(--color-primary-fixed)}
 .ra-option {align-items:flex-start;font-size:.9rem;cursor:pointer;margin-top:.95rem}
-.ra-option input {accent-color:var(--color-primary);margin-top:.225rem;flex:none;width:1rem;height:1rem}
+.ra-option input {accent-color:var(--color-primary);margin:0;flex:none;width:24px;height:24px}
 .ra-option span {min-width:0;flex:1}
 .ra-option small {margin-top:.25rem}
 .resume-files .ra-note {padding-left:1.5rem;font-size:.8rem}

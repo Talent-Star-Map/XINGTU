@@ -162,7 +162,7 @@ export default function LearningReport() {
           <BookOpen className="h-12 w-12 mx-auto mb-4" style={{ color: 'var(--color-outline)' }} />
           <h2 className="text-lg font-bold mb-2" style={{ color: 'var(--color-on-surface)' }}>暂无诊断记录</h2>
           <p className="text-sm mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>完成岗位诊断后，报告将自动保存在这里</p>
-          <button onClick={() => setPage('match')} className="px-4 py-2 rounded-lg text-sm font-semibold text-white" style={{ background: 'var(--color-primary)' }}>
+          <button onClick={() => setPage('match')} className="px-4 py-2 rounded-lg text-sm font-semibold text-[var(--color-on-primary)]" style={{ background: 'var(--color-primary)' }}>
             前往岗位
           </button>
         </div>

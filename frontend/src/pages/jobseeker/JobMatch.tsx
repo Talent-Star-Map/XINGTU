@@ -222,7 +222,7 @@ export default function JobMatch() {
           </button>
           {getPageNumbers().map((n, i) =>
             n === '...' ? (
-              <span key={`e${i}`} className="px-1 text-sm" style={{ color: 'var(--color-outline-variant)' }}>...</span>
+              <span key={`e${i}`} className="px-1 text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>...</span>
             ) : (
               <button key={n} aria-current={n === page ? 'page' : undefined} onClick={() => jumpToPage(n)}
                 className="w-9 h-9 rounded-lg text-sm font-medium transition-all"
@@ -240,8 +240,7 @@ export default function JobMatch() {
             className={pageBtn} style={{ color: 'var(--color-on-surface-variant)' }}>
             <ChevronsRight className="h-4 w-4" />
           </button>
-          <span className="text-sm ml-3" style={{ color: 'var(--color-outline-variant)' }}>共 {total} 条</span>
-          <span className="text-sm mx-2" style={{ color: 'var(--color-outline-variant)' }}>|</span>
+          <span className="text-sm mx-3" style={{ color: 'var(--color-on-surface-variant)' }}>共 {total.toLocaleString()} 条</span>
           <span className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>第</span>
           <input type="number" min={1} max={totalPages} value={inputPage} aria-label="跳转到页码"
             onChange={e => setInputPage(e.target.value)}
@@ -250,8 +249,8 @@ export default function JobMatch() {
             style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface)' }} />
           <span className="text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>/ {totalPages} 页</span>
           <button onClick={() => inputPage && jumpToPage(Number(inputPage))}
-            className="h-8 px-3 ml-1 rounded-lg text-sm font-medium text-white"
-            style={{ background: 'var(--color-primary)' }}>跳转</button>
+            className="h-8 px-3 ml-1 rounded-lg text-sm font-medium"
+            style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}>跳转</button>
         </nav>
       )}
     </div>

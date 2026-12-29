@@ -39,7 +39,7 @@ export function SectionShell({ title, icon: Icon, count, onEdit, editHint, actio
           <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>{title}</h3>
           {typeof count === 'number' && count > 0 && (
             <span className="text-xs tabular-nums px-2 py-0.5 rounded-full"
-              style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface-variant)' }}>
+              style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface)' }}>
               {count}
             </span>
           )}

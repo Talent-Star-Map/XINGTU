@@ -91,7 +91,7 @@ export default function MySkillGraph() {
               <h3 className="text-lg font-black" style={{ color: 'var(--color-on-surface)' }}>
                 诊断记录 · {historyCount ?? '—'}
               </h3>
-              <button onClick={() => setPage('match')} className="text-xs font-medium flex items-center gap-1"
+              <button onClick={() => setPage('match')} className="min-h-8 text-xs font-medium flex items-center gap-1"
                 style={{ color: 'var(--color-primary)' }}>去诊断 <ArrowRight className="h-3 w-3" /></button>
             </div>
             {historyError && <p role="alert" className="mb-3 text-sm">{historyError}<button onClick={() => void refreshHistory()} className="ml-3 underline">重试</button></p>}
@@ -125,7 +125,7 @@ export default function MySkillGraph() {
                 最近待补技能{!pending && missingSorted.length > 0 ? ` · ${missingSorted.length}` : ''}
               </h3>
               {!pending && missingSorted.length > 0 && (
-                <button onClick={openLatest} className="text-xs font-medium flex items-center gap-1"
+                <button onClick={openLatest} className="min-h-8 text-xs font-medium flex items-center gap-1"
                   style={{ color: 'var(--color-primary)' }}><BookOpen className="h-3 w-3" /> 去学习</button>
               )}
             </div>
@@ -161,7 +161,7 @@ export default function MySkillGraph() {
               <Target className="h-4 w-4" /> 匹配其他岗位
             </button>
             <button onClick={() => setPage('learning')}
-              className="flex-1 h-11 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2"
+              className="flex-1 h-11 rounded-xl text-sm font-semibold text-[var(--color-on-primary)] flex items-center justify-center gap-2"
               style={{ background: 'var(--color-primary)' }}>
               <BookOpen className="h-4 w-4" /> 进入学习中心
             </button>

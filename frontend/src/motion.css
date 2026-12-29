@@ -93,7 +93,7 @@
 .xt-unread {
   position:absolute;inset:-.3rem -.3rem auto auto; min-width:1.2rem;
   padding:0 .25rem; text-align:center; border-radius:1rem;
-  font-size:.7rem; line-height:1.2rem; font-weight:650; color:white;
+  font-size:.7rem; line-height:1.2rem; font-weight:650; color:var(--color-on-error);
   background:var(--accent-red-strong); font-variant-numeric:tabular-nums;
 }
 .xt-transcript {overflow-anchor:none;}

@@ -69,7 +69,7 @@ export default function MessageBell() {
         {unread > 0 && (
           <span
             className="absolute -top-0.5 -right-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold leading-none"
-            style={{ background: 'var(--accent-red-strong)', color: 'white' }}
+            style={{ background: 'var(--accent-red-strong)', color: 'var(--color-on-error)' }}
           >
             {unread > 99 ? '99+' : unread}
           </span>
@@ -99,7 +99,7 @@ export default function MessageBell() {
                 <span className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>消息</span>
                 {unread > 0 && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold"
-                    style={{ background: 'var(--accent-red-strong)', color: 'white' }}>
+                    style={{ background: 'var(--accent-red-strong)', color: 'var(--color-on-error)' }}>
                     {unread} 未读
                   </span>
                 )}

@@ -1,6 +1,7 @@
 .classify-state {min-height:3.6rem;font-variant-numeric:tabular-nums;}
 .classify-name {display:flex;align-items:center;gap:.65rem;}
-.classify-name input {height:1.22rem;width:1.22rem;flex:none;accent-color:var(--color-primary);}
+.classify-name input {height:1.75rem;width:1.75rem;flex:none;accent-color:var(--color-primary);}
+.classify-name input:enabled {cursor:pointer;}
 .classify-detail {overflow-wrap:anywhere;font-size:.92rem;line-height:1.6;}
 .classify-detail h3 {font-weight:600;}
 .classify-detail summary {cursor:pointer;color:var(--color-primary);}

@@ -133,7 +133,7 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope
         <div ref={skillsRef} className="min-w-0 scroll-mt-4" tabIndex={-1}>
           <VisualCard title="岗位中提到的技能" description="每个岗位的同一技能只计一次。点选一项筛选招聘原文，再点取消。">
             <Ranking values={data.skills} onSelect={setSkill} selected={skill} />
-            <button className="mt-3 text-sm underline text-[var(--color-primary)]" onClick={() => reveal(sourceRef.current)}>
+            <button className="mt-3 min-h-8 text-sm underline text-[var(--color-primary)]" onClick={() => reveal(sourceRef.current)}>
               查看{skill || '全部'}招聘来源 ↓
             </button>
           </VisualCard>
@@ -164,7 +164,7 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view }: Scope
       <div ref={sourceRef} id="xt-job-sources" tabIndex={-1} className="scroll-mt-4">
         <VisualCard title={skill ? `招聘原文 · ${skill}` : '招聘样本与数据来源'}
           description={sources ? `共 ${sources.evidence_total} 条，展示最近采集的 ${sources.evidence.length} 条。` : undefined}
-          action={<button className="shrink-0 underline text-xs" onClick={() => reveal(skillsRef.current)}>回到技能 ↑</button>}>
+          action={<button className="min-h-8 shrink-0 underline text-xs" onClick={() => reveal(skillsRef.current)}>回到技能 ↑</button>}>
           {skill && <>
             <button onClick={() => setSkill('')} className="mb-3 text-sm underline">取消 {skill} 筛选</button>
             <ReadState name="招聘原文" source={filtered} />
@@ -191,7 +191,7 @@ function CityTable({ rows, onCity }: { rows: RegionStat[]; onCity: (city: string
       <thead className="text-xs opacity-75 border-b"><tr>{['工作城市', '岗位', '企业', '有效月薪', '中位数'].map(h =>
         <th key={h} className="py-3 pr-4 text-left font-medium">{h}</th>)}</tr></thead>
       <tbody>{rows.slice(0, 15).map(r => <tr key={r.city} className="border-b last:border-0">
-        <td className="py-2 pr-4"><button onClick={() => onCity(r.city)} className="underline">{r.city}</button></td>
+        <td className="py-2 pr-4"><button onClick={() => onCity(r.city)} className="min-h-8 underline">{r.city}</button></td>
         <td className="pr-4"><div className="relative min-w-16">
           <span className="absolute inset-0 rounded bg-blue-400/25 xt-measure" style={{ transform: `scaleX(${r.jobs / Math.max(1, rows[0]?.jobs)})` }} />
           <span className="relative px-2">{r.jobs}</span>

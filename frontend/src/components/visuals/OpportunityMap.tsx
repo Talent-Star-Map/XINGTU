@@ -24,7 +24,7 @@ export default function OpportunityMap({ rows, onPick }: { rows: RegionStat[]; o
   const max = Math.max(1, ...rows.map(row => value(row) || 0))
   const active = values.get(hover)
   return <div>
-    <div className="flex gap-2 mb-2 flex-wrap">{([['jobs', '岗位数量'], ['companies', '招聘企业数'], ['salary', '薪资中位数']] as const).map(([key, title]) => <button key={key} aria-pressed={mode === key} onClick={() => setMode(key)} className="text-xs px-3 py-2 rounded-lg border" style={{ borderColor: mode === key ? '#4f6ef7' : 'var(--color-outline-variant)', color: mode === key ? '#4f6ef7' : undefined }}>{title}</button>)}</div>
+    <div className="flex gap-2 mb-2 flex-wrap">{([['jobs', '岗位数量'], ['companies', '招聘企业数'], ['salary', '薪资中位数']] as const).map(([key, title]) => <button key={key} aria-pressed={mode === key} onClick={() => setMode(key)} className="text-xs px-3 py-2 rounded-lg border" style={{ borderColor: mode === key ? 'var(--color-primary)' : 'var(--color-outline-variant)', color: mode === key ? 'var(--color-primary)' : undefined }}>{title}</button>)}</div>
     {!rows.length ? <EmptyVisual>暂无可映射到国内省级区域的岗位</EmptyVisual> : <svg viewBox="0 0 700 540" className="w-full h-auto" aria-label="采集范围内IT招聘分布地图" role="group">
       <defs><linearGradient id="opportunity-legend"><stop offset="0%" stopColor="#e5eaff" /><stop offset="100%" stopColor="#3b55d6" /></linearGradient></defs>
       {regions.map(({ name, d }: { name: string; d: string }) => {
@@ -39,6 +39,6 @@ export default function OpportunityMap({ rows, onPick }: { rows: RegionStat[]; o
       <rect x="34" y="490" width="145" height="9" rx="4" fill="url(#opportunity-legend)" /><text x="34" y="517" fontSize="11" fill="#788295">少 / 低</text><text x="142" y="517" fontSize="11" fill="#788295">多 / 高</text>
     </svg>}
     <div className="text-xs min-h-8 leading-relaxed opacity-75">{active ? `${hover} · ${active.jobs}条岗位 · ${active.companies}家招聘企业 · ${active.salary_samples}条有效薪资${active.salary_samples >= 3 ? ` · 中位数${active.median_salary_k}K/月` : ' · 薪资样本不足3条，不作地区排名'}` : '悬停查看统计，点击区域查看对应城市。灰色表示无有效样本，不代表当地没有招聘。'}</div>
-    <p className="text-[10px] opacity-50">省级边界：阿里云DataV公开地图数据；招聘地点映射到省级，不代表企业注册地。仅为本次采集样本。</p>
+    <p className="text-[11px] text-[var(--color-on-surface-variant)]">省级边界：阿里云DataV公开地图数据；招聘地点映射到省级，不代表企业注册地。仅为本次采集样本。</p>
   </div>
 }

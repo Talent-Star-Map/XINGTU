@@ -43,7 +43,7 @@ export default function RecommendationCarousel({ jobs, onSelect }: Props) {
               onClick={() => onSelect(j)} whileHover={{ scale: 1.02 }}
               className="shrink-0 w-60 rounded-xl border-2 p-4 cursor-pointer transition-all hover:shadow-lg"
               style={{ borderColor: i === 0 ? 'var(--color-primary)' : 'var(--color-outline-variant)', background: 'var(--color-surface)', boxShadow: i === 0 ? '0 0 0 3px rgba(0,82,217,0.12)' : 'none' }}>
-              {i === 0 && <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded mb-2" style={{ background: 'var(--color-primary)', color: '#fff' }}>🎯 最佳匹配</span>}
+              {i === 0 && <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded mb-2" style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}>🎯 最佳匹配</span>}
               <div className="flex items-start justify-between mb-2">
                 <div className="flex-1 min-w-0">
                   <h4 className="text-sm font-semibold truncate" style={{ color: 'var(--color-on-surface)' }}>{j.title}</h4>

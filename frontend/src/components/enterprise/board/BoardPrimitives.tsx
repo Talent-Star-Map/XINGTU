@@ -174,8 +174,8 @@ export function Heatmap({
                     title={`${city} · ${field}：${value} 个岗位（点击下钻）`}
                     className="h-8 rounded-md text-[10px] font-medium tabular-nums transition-transform hover:scale-[1.06]"
                     style={{
-                      background: `rgba(109, 94, 252, ${0.05 + ratio * 0.82})`,
-                      color: ratio > 0.55 ? '#fff' : 'var(--color-on-surface)',
+                      background: `rgba(109, 94, 252, ${0.05 + ratio * 0.71})`,
+                      color: 'var(--color-on-surface)',
                       border: value === 0 ? '1px solid var(--color-outline-variant)' : '1px solid transparent',
                     }}>
                     {value || ''}

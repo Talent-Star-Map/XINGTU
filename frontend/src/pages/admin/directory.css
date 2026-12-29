@@ -14,6 +14,7 @@
 .directory-table td:last-child .hire-btn {min-width:2.6rem;}
 .directory-table td > div {min-width:0;max-width:24rem;overflow-wrap:anywhere;}
 .directory-table a,.directory-table .action {color:var(--color-primary);}
+.directory-table a {display:inline-flex;align-items:center;min-height:2rem;max-width:100%;overflow-wrap:anywhere;}
 .directory-table a:hover {text-decoration:underline;}
 .directory-table button[data-danger] {color:var(--color-error);}
 .directory-table td[data-label=核验] {white-space:nowrap;}

@@ -85,7 +85,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
                     {/* 消息未读徽标 */}
                     {item.key === 'messages' && unreadCount > 0 && (
                       <span className="relative z-10 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold"
-                        style={{ background: 'var(--accent-red-strong)', color: 'white' }}>
+                        style={{ background: 'var(--accent-red-strong)', color: 'var(--color-on-error)' }}>
                         {unreadCount > 99 ? '99+' : unreadCount}
                       </span>
                     )}
@@ -160,7 +160,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
                       <item.icon className="h-5 w-5" /> {item.label}
                       {item.key === 'messages' && unreadCount > 0 && (
                         <span className="inline-flex items-center justify-center min-w-[18px] h-4.5 px-1 rounded-full text-xs font-bold"
-                          style={{ background: 'var(--accent-red-strong)', color: 'white' }}>
+                          style={{ background: 'var(--accent-red-strong)', color: 'var(--color-on-error)' }}>
                           {unreadCount > 99 ? '99+' : unreadCount}
                         </span>
                       )}

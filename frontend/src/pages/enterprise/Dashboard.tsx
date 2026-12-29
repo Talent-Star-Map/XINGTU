@@ -31,7 +31,7 @@ const STATUS_MAP: Record<string, { label: string, color: string, bg: string }> =
   'closed':  { label: '已关闭', color: 'var(--color-on-surface-variant)', bg: 'var(--color-surface-container-high)' },
 }
 
-const METRIC_COLORS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b']
+const METRIC_COLORS = ['var(--accent-cyan)', 'var(--accent-purple)', 'var(--accent-green)', 'var(--accent-orange)']
 
 export default function Dashboard() {
   const { setPage } = EPNav.use()
@@ -97,7 +97,7 @@ export default function Dashboard() {
               style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>{m.label}</span>
-                <div className="h-8 w-8 rounded-xl flex items-center justify-center" style={{ background: `${color}15` }}>
+                <div className="h-8 w-8 rounded-xl flex items-center justify-center" style={{ background: `color-mix(in srgb, ${color} 10%, transparent)` }}>
                   <Icon className="h-4 w-4" style={{ color }} />
                 </div>
               </div>
@@ -136,7 +136,7 @@ export default function Dashboard() {
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>近期岗位</h2>
             <button onClick={() => setPage('jobs')}
-              className="flex items-center gap-1 text-xs font-medium transition-colors hover:opacity-80"
+              className="flex min-h-8 items-center gap-1 text-xs font-medium hover:underline"
               style={{ color: 'var(--color-primary)' }}>
               全部岗位 <ArrowRight className="h-3.5 w-3.5" />
             </button>

@@ -46,9 +46,9 @@
   --accent-blue-dim: rgba(0, 82, 217, 0.08);
   --accent-purple: #5B21B6;
   --accent-purple-dim: rgba(91, 33, 182, 0.08);
-  --accent-green: #059669;
-  --accent-orange: #D97706;
-  --accent-red: #DC2626;
+  --accent-green: #047052;
+  --accent-orange: #9f4808;
+  --accent-red: #b91c1c;
   --bg-deep: #F0F4FF;
   --bg-body: #F8F9FF;
   --bg-surface: #FFFFFF;
@@ -186,6 +186,11 @@ nav button span, header nav span, [class*="nav"] button span { font-size: 0.92re
 /* 卡片标题更突出 */
 [class*="font-semibold"] { font-weight: 600; letter-spacing: 0.01em; }
 [class*="font-bold"] { font-weight: 700; letter-spacing: 0.01em; }
+
+.xt-shell :where(input, textarea)::placeholder {
+  color: var(--color-on-surface-variant);
+  opacity: 1;
+}
 
 .star-field { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 [data-theme="dark"] .star-field::before {
