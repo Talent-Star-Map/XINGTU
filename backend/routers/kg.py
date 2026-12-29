@@ -11,16 +11,17 @@ routers/kg.py — 岗位图谱 API 层
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Query, Request, HTTPException, Depends
+from anyio import CapacityLimiter, to_thread
+from fastapi import APIRouter, Query, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from database import CrawledJob, SessionLocal, verify_token, RoleDefinitionVersion
+from database import CrawledJob, SessionLocal, RoleDefinitionVersion
 from time_util import fmt
 from services import kg_service
 from services.role_catalog import build_public_catalog, filter_catalog_rows
 from auth_dependencies import require_admin
-from auth_guard import require_jobseeker
+from auth_guard import require_jobseeker, require_user
 
 router = APIRouter(prefix='/api/kg', tags=['kg'])
 
@@ -34,16 +35,9 @@ def _err(message: str, status: int = 400):
                          content={"success": False, "data": None, "message": message})
 
 
-def _current_user_id(request: Request) -> Optional[int]:
-    """优先从 query (?token=...) 取,再从 header。"""
-    token = request.query_params.get("token") or request.headers.get("authorization", "").replace("Bearer ", "")
-    if not token:
-        return None
-    try:
-        payload = verify_token(token)
-        return int(payload.get("user_id"))
-    except Exception:
-        return None
+# Historical reads materialize all eligible snapshots. Keep the former
+# one-at-a-time budget per worker without occupying its HTTP event loop.
+_snapshot_reads = CapacityLimiter(1)
 
 
 # ────────────────────────────────────────────────────────────
@@ -71,10 +65,8 @@ class EvidenceQuestion(BaseModel):
     as_of: Optional[str] = None
 
 
-@router.post('/evidence/answer')
-def evidence_answer(payload: EvidenceQuestion, request: Request):
-    if _current_user_id(request) is None:
-        raise HTTPException(401,'请先登录')
+@router.post('/evidence/answer', dependencies=[Depends(require_user)])
+def evidence_answer(payload: EvidenceQuestion):
     if not 1 <= len(payload.question.strip()) <= 500:
         raise HTTPException(422,'问题长度须为 1 至 500 字')
     from services.evidence_qa import answer_from_evidence
@@ -86,7 +78,7 @@ def evidence_answer(payload: EvidenceQuestion, request: Request):
     return _ok({**result,'as_of':data['as_of']})
 
 @router.get("/jobs/overview")
-async def jobs_overview():
+def jobs_overview():
     return _ok({
         **kg_service.get_overview(),
         "sources": kg_service.get_sources_overview(),
@@ -238,7 +230,7 @@ def role_definition_history(role: str):
 
 
 @router.get("/jobs/graph")
-async def jobs_graph(
+def jobs_graph(
     limit_jobs: int = Query(200, le=500),
     limit_skills: int = Query(120, le=300),
     tech_stack: Optional[str] = Query(None, description="技术栈: java/python/frontend/backend/ai/bigdata/test/devops/mobile/product/design"),
@@ -258,7 +250,7 @@ async def jobs_graph(
 
 
 @router.get("/jobs")
-async def list_jobs(
+def list_jobs(
     limit: int = Query(100, le=500),
     skip: int = Query(0),
     source: Optional[str] = Query(None),
@@ -268,7 +260,7 @@ async def list_jobs(
 
 
 @router.get("/jobs/{job_id}")
-async def job_detail(job_id: int):
+def job_detail(job_id: int):
     data = kg_service.get_job_detail(job_id)
     if not data:
         raise HTTPException(404, "Job not found")
@@ -276,7 +268,7 @@ async def job_detail(job_id: int):
 
 
 @router.get("/jobs/{job_id}/neighbors")
-async def job_neighbors(
+def job_neighbors(
     job_id: int,
     depth: int = Query(1, ge=1, le=2),
     limit: int = Query(50, le=200),
@@ -285,7 +277,7 @@ async def job_neighbors(
 
 
 @router.get("/jobs/{job_id}/evolution")
-async def job_evolution(
+def job_evolution(
     job_id: int,
     metric: str = Query("salary_avg"),
     from_date: Optional[str] = Query(None, alias="from"),
@@ -295,7 +287,7 @@ async def job_evolution(
 
 
 @router.get("/jobs/{job_id}/changes")
-async def job_changes(job_id: int):
+def job_changes(job_id: int):
     return _ok(kg_service.get_job_changes(job_id))
 
 
@@ -304,11 +296,11 @@ async def snapshot_at(
     date: str = Query(..., description="ISO date 2026-08-01"),
     limit: int = Query(100, le=300),
 ):
-    return _ok(kg_service.get_snapshot_at(date, limit))
+    return _ok(await to_thread.run_sync(kg_service.get_snapshot_at, date, limit, limiter=_snapshot_reads))
 
 
 @router.get("/snapshot/timeline")
-async def snapshot_timeline(
+def snapshot_timeline(
     from_date: Optional[str] = Query(None, alias="from"),
     to_date: Optional[str] = Query(None, alias="to"),
     bucket: str = Query("month"),
@@ -317,7 +309,7 @@ async def snapshot_timeline(
 
 
 @router.get("/skills/{skill_name}/co-occurring")
-async def skill_co_occurring(skill_name: str, limit: int = Query(20)):
+def skill_co_occurring(skill_name: str, limit: int = Query(20)):
     return _ok(kg_service.get_co_occurring(skill_name, limit))
 
 
@@ -331,6 +323,10 @@ class SemanticSearchBody(BaseModel):
 async def semantic_search(body: SemanticSearchBody):
     if not body.query.strip():
         raise HTTPException(400, "query 不能为空")
+    return await to_thread.run_sync(_semantic_search, body, limiter=_snapshot_reads)
+
+
+def _semantic_search(body: SemanticSearchBody):
     try:
         results = kg_service.semantic_search_jobs(body.query, body.top_k, body.as_of)
     except ValueError:
@@ -365,19 +361,13 @@ def personal_graph(me: dict = Depends(require_jobseeker)):
 
 
 @router.get("/personal/recommend")
-async def personal_recommend(request: Request, limit: int = Query(5)):
-    uid = _current_user_id(request)
-    if not uid:
-        raise HTTPException(401, "未登录")
-    return _ok(kg_service.get_personal_recommend(uid, limit))
+def personal_recommend(limit: int = Query(5), me: dict = Depends(require_jobseeker)):
+    return _ok(kg_service.get_personal_recommend(me['user_id'], limit))
 
 
 @router.get("/personal/gap")
-async def personal_gap(request: Request, job_id: int = Query(...)):
-    uid = _current_user_id(request)
-    if not uid:
-        raise HTTPException(401, "未登录")
-    return _ok(kg_service.get_gap_analysis(uid, job_id))
+def personal_gap(job_id: int = Query(...), me: dict = Depends(require_jobseeker)):
+    return _ok(kg_service.get_gap_analysis(me['user_id'], job_id))
 
 
 # ────────────────────────────────────────────────────────────

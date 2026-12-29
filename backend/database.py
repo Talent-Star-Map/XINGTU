@@ -1,4 +1,5 @@
 import os, uuid
+from threading import Lock
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import create_engine, Column, Integer, BigInteger, String, DateTime, ForeignKey, func, Text, DECIMAL, UniqueConstraint, Index
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -513,6 +514,7 @@ def verify_token(token):
 # Neo4j 知识图谱驱动（岗位为主体）
 # ────────────────────────────────────────────────────────────────
 _NEO4J_DRIVER = None
+_NEO4J_LOCK = Lock()
 
 def get_neo4j_uri() -> str:
     return os.getenv('NEO4J_URI', 'bolt://localhost:7687')
@@ -530,21 +532,23 @@ def get_neo4j_database() -> str:
 def get_neo4j_driver():
     """同步 Bolt 驱动。脚本和阻塞调用使用。"""
     global _NEO4J_DRIVER
-    if _NEO4J_DRIVER is None:
-        from neo4j import GraphDatabase
-        _NEO4J_DRIVER = GraphDatabase.driver(
-            get_neo4j_uri(),
-            auth=get_neo4j_auth(),
-            max_connection_lifetime=3600,
-        )
-    return _NEO4J_DRIVER
+    with _NEO4J_LOCK:
+        if _NEO4J_DRIVER is None:
+            from neo4j import GraphDatabase
+            _NEO4J_DRIVER = GraphDatabase.driver(
+                get_neo4j_uri(),
+                auth=get_neo4j_auth(),
+                max_connection_lifetime=3600,
+            )
+        return _NEO4J_DRIVER
 
 
 def close_neo4j():
     global _NEO4J_DRIVER
-    if _NEO4J_DRIVER is not None:
-        _NEO4J_DRIVER.close()
-        _NEO4J_DRIVER = None
+    with _NEO4J_LOCK:
+        if _NEO4J_DRIVER is not None:
+            _NEO4J_DRIVER.close()
+            _NEO4J_DRIVER = None
 
 
 # ────────────────────────────────────────────────────────────────
