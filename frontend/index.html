@@ -4,10 +4,38 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Apply a saved preference before the first paint, including on a slow connection.
+      {
+        let theme
+        try { theme = localStorage.getItem('xingtu_theme') } catch {}
+        if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        document.documentElement.dataset.theme = theme
+        document.documentElement.style.colorScheme = theme
+      }
+    </script>
     <title>星图 - 岗位能力图谱分析系统</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <noscript>请启用 JavaScript 后重新打开星图。</noscript>
+      <div id="boot-delay" role="status" hidden style="padding:12vh 1rem;text-align:center">
+        星图暂时未能打开，请检查网络后<button type="button">重新加载</button>。
+      </div>
+    </div>
+    <script>
+      function showBootDelay() {
+        const notice = document.getElementById('boot-delay')
+        if (notice) {
+          notice.hidden = false
+          notice.querySelector('button').onclick = () => location.reload()
+        }
+      }
+      window.addEventListener('error', event => {
+        if (event.target instanceof HTMLScriptElement && event.target.type === 'module') showBootDelay()
+      }, true)
+      setTimeout(showBootDelay, 6000)
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

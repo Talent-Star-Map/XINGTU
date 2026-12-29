@@ -1,7 +1,8 @@
+import PageBoundary from './PageBoundary'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
-import { useState, useRef, useEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
+import { useState, useRef, useEffect, useCallback, lazy, type ComponentType } from 'react'
 import { motion } from 'framer-motion'
 import { LayoutDashboard, Share2, Upload, LineChart, BookOpen, TrendingUp, LogOut, Menu, X, Sun, Moon, User, FileText, Activity, BrainCircuit } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -241,15 +242,15 @@ export default function JobseekerShell({ onLogout }: Props) {
             <JSNav.Provider value={{ setPage, page, params, updateParams, beforeLeave }}>
               {(chatVisited || page === 'ai-chat') && (
                 <div hidden={page !== 'ai-chat'} className="xt-screen h-full">
-                  <Suspense fallback={<div className="flex h-full items-center justify-center text-sm">页面加载中...</div>}>
+                  <PageBoundary workspace>
                     <JSAIChatPage />
-                  </Suspense>
+                  </PageBoundary>
                 </div>
               )}
               {page !== 'ai-chat' && (
-                <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
-                  <div key={page} className="xt-screen h-full"><PageComp /></div>
-                </Suspense>
+                <PageBoundary workspace key={page}>
+                  <div className="xt-screen h-full"><PageComp /></div>
+                </PageBoundary>
               )}
             </JSNav.Provider>
           </LearningProvider>

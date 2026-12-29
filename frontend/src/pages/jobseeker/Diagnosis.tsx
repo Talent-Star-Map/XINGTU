@@ -217,7 +217,7 @@ export default function Diagnosis() {
           <button onClick={() => setPage('match')}
             className="px-4 py-2 rounded-lg text-xs font-semibold border" style={{ borderColor: 'var(--color-outline-variant)', color: 'var(--color-on-surface-variant)' }}>返回</button>
           {error.code === 'AUTH_EXPIRED' && (
-            <button onClick={() => { localStorage.removeItem('xingtu_token'); localStorage.removeItem('xingtu_role'); window.location.href = '/login/jobseeker' }}
+            <button onClick={() => { window.dispatchEvent(new Event('xingtu:unauthorized')); window.location.replace('/login/jobseeker') }}
               className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)] flex items-center gap-1" style={{ background: 'var(--color-primary)' }}>
               <LogIn className="h-3.5 w-3.5" /> 重新登录
             </button>

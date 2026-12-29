@@ -1,4 +1,5 @@
-import { useState, useCallback, useEffect, lazy, Suspense } from 'react'
+import { useState, useCallback, useEffect, lazy } from 'react'
+import PageBoundary from './components/PageBoundary'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import RoleSelect from './pages/RoleSelect'
 import Login from './pages/Login'
@@ -17,9 +18,17 @@ const CompanionRoom = lazy(() => import('./pages/CompanionRoom'))
 type Role = 'jobseeker' | 'enterprise' | 'admin'
 
 function readSession(): { token: string; role: Role } | null {
-  const token = localStorage.getItem('xingtu_token')
-  const role = localStorage.getItem('xingtu_role')
-  return token && (role === 'jobseeker' || role === 'enterprise' || role === 'admin') ? { token, role } : null
+  try {
+    const token = localStorage.getItem('xingtu_token')
+    const role = localStorage.getItem('xingtu_role')
+    if (!token || (role !== 'jobseeker' && role !== 'enterprise' && role !== 'admin')) return null
+    const user = JSON.parse(localStorage.getItem('xingtu_user') || 'null')
+    if (!user?.id || (user.role && user.role !== role) || (user.token && user.token !== token)) return null
+    return { token, role }
+  } catch {
+    // Public links and sign-in help are available without persistent storage.
+    return null
+  }
 }
 
 export default function App() {
@@ -37,7 +46,7 @@ export default function App() {
       setUser(next)
     }
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === 'xingtu_token' || event.key === 'xingtu_role') sync()
+      if (event.key === null || ['xingtu_user', 'xingtu_role', 'xingtu_token'].includes(event.key)) sync()
     }
     const onRestore = (event: PageTransitionEvent) => { if (event.persisted) sync() }
     window.addEventListener('storage', onStorage)
@@ -54,11 +63,11 @@ export default function App() {
   }, [])
 
   const handleLogout = useCallback(() => {
-    localStorage.removeItem('xingtu_token')
-    localStorage.removeItem('xingtu_role')
-    // 掉线后不要把上一个人的资料留在浏览器里：共享电脑上登录态已失效，
-    // 但 xingtu_user 里的姓名/邮箱仍可读
-    localStorage.removeItem('xingtu_user')
+    try {
+      localStorage.removeItem('xingtu_token')
+      localStorage.removeItem('xingtu_role')
+      localStorage.removeItem('xingtu_user')
+    } catch { /* Storage may have been disabled since sign-in. */ }
     setUser(null)
   }, [])
 
@@ -72,7 +81,7 @@ export default function App() {
     <div className="relative h-full w-full" style={{ background: 'var(--color-background)', color: 'var(--color-on-surface)' }}>
       <div className="star-field" />
       <div className="relative z-10 h-full w-full">
-        <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>加载中...</div>}>
+        <PageBoundary key={user?.role ?? 'guest'}>
           {/* 排版页只在浏览器本地接收已授权的导出快照。 */}
           <Routes>
             <Route path="/companion" element={<CompanionRoom />} />
@@ -98,7 +107,7 @@ export default function App() {
               <Route path="*" element={<EnterpriseShell key={user.token} onLogout={handleLogout} />} />
             )}
           </Routes>
-        </Suspense>
+        </PageBoundary>
       </div>
       {!user && <XiaoguiPet />}
     </div>

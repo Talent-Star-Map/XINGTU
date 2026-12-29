@@ -1,8 +1,9 @@
+import PageBoundary from './PageBoundary'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import type { LeaveGuard } from './LeavePrompt'
-import { useState, useRef, useEffect, useLayoutEffect, useCallback, lazy, Suspense, type ComponentType } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, lazy, type ComponentType } from 'react'
 import { motion } from 'framer-motion'
 import { LogOut, Sun, Moon, Menu, X, ChevronRight } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -19,15 +20,15 @@ const AdminClassificationReview = lazy(() => import('../pages/admin/AdminClassif
 const AdminRoleDefinitions = lazy(() => import('../pages/admin/AdminRoleDefinitions'))
 const AdminDataBoard = lazy(() => import('../pages/admin/AdminDataBoard'))
 
-// 用包装组件给 AdminUserManage 传 role prop（懒组件放在 Suspense 内）
-const JobseekerManagePage = () => <Suspense fallback={null}><AdminUserManage role="jobseeker" /></Suspense>
-const EnterpriseManagePage = ({startReview}:{startReview?:boolean}) => <Suspense fallback={null}><AdminUserManage role="enterprise" startReview={startReview}/></Suspense>
+// 用包装组件给 AdminUserManage 传 role prop
+const JobseekerManagePage = () => <AdminUserManage role="jobseeker" />
+const EnterpriseManagePage = ({startReview}:{startReview?:boolean}) => <AdminUserManage role="enterprise" startReview={startReview}/>
 // 工作台接 onNav 回调,卡片点击跳到对应管理页(不引入 NavContext,跟 AdminUserManage 的 role prop 模式一致)
 const AdminDashboardPage = ({ onNav }: { onNav: (p: Page) => void }) => (
-  <Suspense fallback={null}><AdminDashboard onNav={onNav} /></Suspense>
+  <AdminDashboard onNav={onNav} />
 )
 const AdminDataBoardPage = ({ onNav }: { onNav?: (p: Page) => void }) => (
-  <Suspense fallback={null}><AdminDataBoard onNav={onNav} /></Suspense>
+  <AdminDataBoard onNav={onNav} />
 )
 
 const pages: Record<Page, ComponentType<{ onNav?: (p: Page,queue?:boolean) => void; beforeLeave?: LeaveGuard; startReview?: boolean }>> = {
@@ -171,9 +172,9 @@ export default function AdminShell({ onLogout }: Props) {
       </header>
       <main ref={content} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div key={page} className="xt-screen max-w-[1440px] mx-auto">
-          <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
+          <PageBoundary workspace>
             <PageComp onNav={navigate} beforeLeave={beforeLeave} startReview={startReview}/>
-          </Suspense>
+          </PageBoundary>
         </div>
       </main>
     </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
 import { Hand, Moon, Utensils, Footprints, Minimize2, X, RotateCcw } from 'lucide-react'
@@ -7,7 +7,9 @@ import PetMotionSurface, { displayPetAction, type PetCommand, type PetMotionAvai
 import type { MotionSnapshot } from '../../lib/companionMotion'
 import { useDesktopCompanion } from '../../lib/companionBridge'
 import './xiaogui.css'
-import CompanionChat from './CompanionChat'
+import PageBoundary from '../PageBoundary'
+
+const CompanionChat = lazy(() => import('./CompanionChat'))
 
 export function PetSprite({ action, animated = true }: { action: PetAction; animated?: boolean }) {
   const [failed, setFailed] = useState(false)
@@ -84,6 +86,11 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   const view = petViewport()
   const panelScale = Math.min(PET_PANEL_SCALES[preferences.size], Math.max(0.1, (view.width - 24) / 360))
   const enabled = (inHeader || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
+  const chatActive = enabled && open && (docked || !preferences.collapsed) && panelMode === 'chat'
+  const [chatVisited, setChatVisited] = useState(false)
+  useEffect(() => {
+    if (chatActive) setChatVisited(true)
+  }, [chatActive])
   const paused = reduced || preferences.paused === true
   const animated = !paused && pageVisible
 
@@ -245,7 +252,9 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
         <button id="xiaogui-chat-tab" role="tab" aria-selected={panelMode === 'chat'} aria-controls="xiaogui-chat-content" onClick={() => setPanelMode('chat')}>和小星聊天</button>
         <button id="xiaogui-actions-tab" role="tab" aria-selected={panelMode === 'actions'} aria-controls="xiaogui-actions-content" onClick={() => setPanelMode('actions')}>日常互动</button>
       </div>
-      <div id="xiaogui-chat-content" role="tabpanel" aria-labelledby="xiaogui-chat-tab" hidden={panelMode !== 'chat'}><CompanionChat active={open && (docked || !preferences.collapsed) && panelMode === 'chat'} /></div>
+      <div id="xiaogui-chat-content" role="tabpanel" aria-labelledby="xiaogui-chat-tab" hidden={panelMode !== 'chat'}>
+        {(chatActive || chatVisited) && <PageBoundary workspace><CompanionChat active={chatActive} signedIn={inHeader} /></PageBoundary>}
+      </div>
       <div id="xiaogui-actions-content" role="tabpanel" aria-labelledby="xiaogui-actions-tab" hidden={panelMode !== 'actions'}>
       {docked && open && <div className="xiaogui-sample"><PetMotionSurface key={retry} command={command} paused={!animated} onState={motionState} onTravel={travel} onAvailability={setMotion} /></div>}
       <div className="xiaogui-actions">

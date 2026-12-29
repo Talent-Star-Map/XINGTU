@@ -1,8 +1,9 @@
 import { useUnreadBadge } from './useUnreadBadge'
+import PageBoundary from './PageBoundary'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
-import { useState, lazy, Suspense, type ComponentType } from 'react'
+import { useState, lazy, type ComponentType } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { LayoutDashboard, Briefcase, Users, TrendingUp, LogOut, Sun, Moon, User, Menu, X, MessageSquare, BarChart3 } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
@@ -174,9 +175,9 @@ export default function EnterpriseShell({ onLogout }: Props) {
       {/* ── 主内容区 ── */}
       <main className="flex-1 overflow-y-auto">
         <EPNav.Provider value={{ setPage, page, params: navParams }}>
-          <Suspense fallback={<div className="flex h-full items-center justify-center text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>页面加载中...</div>}>
-            <div key={page} className="xt-screen h-full"><PageComp /></div>
-          </Suspense>
+          <PageBoundary workspace key={page}>
+            <div className="xt-screen h-full"><PageComp /></div>
+          </PageBoundary>
         </EPNav.Provider>
       </main>
     </div>

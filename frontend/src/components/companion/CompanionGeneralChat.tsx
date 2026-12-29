@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Send, Square, RotateCcw } from 'lucide-react'
 
+function currentToken() {
+  try { return localStorage.getItem('xingtu_token') } catch { return null }
+}
+
 type Message = { id: number; role: 'user' | 'assistant'; text: string; failed?: boolean }
 const greeting: Message = { id: 0, role: 'assistant', text: '你好，我是小星 ✦\n想聊聊技能学习、简历或面试？我陪你一起想办法。' }
 
-export default function CompanionGeneralChat({ active }: { active: boolean }) {
+export default function CompanionGeneralChat({ active, authenticated }: { active: boolean; authenticated: boolean }) {
   const [messages, setMessages] = useState<Message[]>([greeting])
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const [authenticated] = useState(() => Boolean(localStorage.getItem('xingtu_token')))
   const request = useRef<AbortController | null>(null)
   const messageId = useRef(0)
   const transcript = useRef<HTMLDivElement>(null)
@@ -24,7 +27,7 @@ export default function CompanionGeneralChat({ active }: { active: boolean }) {
   const send = async (text: string, retryId?: number) => {
     text = text.trim()
     if (!text || request.current || !authenticated || text.length > 2000) return
-    const token = localStorage.getItem('xingtu_token')
+    const token = currentToken()
     if (!token) { setError('请先登录，再来找小星聊天。'); return }
     const controller = new AbortController()
     request.current = controller
@@ -52,10 +55,10 @@ export default function CompanionGeneralChat({ active }: { active: boolean }) {
       const data = await response.json()
       if (typeof data.answer !== 'string' || !data.answer.trim()) throw new Error('没有收到有效回答，请重试。')
       // Logout or account switching must never surface another user's answer.
-      if (controller.signal.aborted || localStorage.getItem('xingtu_token') !== token) return
+      if (controller.signal.aborted || currentToken() !== token) return
       setMessages(previous => [...previous, { id: ++messageId.current, role: 'assistant', text: data.answer.trim() }])
     } catch (cause) {
-      if (localStorage.getItem('xingtu_token') !== token) return
+      if (currentToken() !== token) return
       const message = controller.signal.aborted
         ? (timedOut ? '等待回答超时了，可以再试一次。' : '已停止本次回答。')
         : cause instanceof Error && !['TypeError', 'SyntaxError'].includes(cause.name)

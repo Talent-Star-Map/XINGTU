@@ -49,6 +49,18 @@
   .xt-metrics > button {padding:.75rem;min-width:0;}
   .xt-metrics .text-3xl {font-size:clamp(1.2rem,6.5vw,1.75rem) !important;}
 }
+.xt-page-status {
+  display:grid; justify-items:center; gap:.85rem; padding:clamp(2rem,12vh,6rem) 1rem 1rem;
+  text-align:center; color:var(--color-on-surface-variant); overflow-wrap:anywhere;
+}
+.xt-page-status h2 {font-size:1.15rem; color:var(--color-on-surface);}
+.xt-page-status button {
+  border-radius:.7rem; background:var(--color-primary); color:var(--color-on-primary);
+  font-weight:600; min-height:44px; padding:.6rem 1.2rem;
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  .xt-page-loading {animation:xt-fade var(--xt-brief) var(--xt-ease) 100ms backwards;}
+}
 .xt-shell > header {position:relative;}
 .xt-mobile-menu {
   position:absolute; inset:100% 0 auto; max-height:calc(100dvh - 4rem); overflow:auto;
