@@ -1,8 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import ActionDialog from '../../components/ActionDialog'
 import { TrendingUp, Plus, Minus, Edit3, Zap, BarChart3, LineChart, Activity, Database, Clock, AlertCircle, History } from 'lucide-react'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
-import JobEvolutionTimeline from '../../components/kg/JobEvolutionTimeline'
 import JobseekerInsights from '../../components/visuals/JobseekerInsights'
 import SkillChangeRiver from '../../components/visuals/SkillChangeRiver'
 import { sourceTime, useTrendRefresh, useTrendSource } from '../../lib/useTrendRefresh'
@@ -40,6 +38,26 @@ type GrowthRow = { month: string; count: number; cum_count: number; has_observat
 
 const views = {
   visuals: '招聘样本', trend: '热度与薪资', discovery: '潜在新岗位', update: '技能变化', github: '开源观察',
+}
+
+// Keep the recruiting sample view usable if a later chart chunk fails.
+function Evolution({ jobId, jobTitle, revision }: { jobId: number; jobTitle: string; revision: number }) {
+  const [Timeline, setTimeline] = useState<typeof import('../../components/kg/JobEvolutionTimeline').default>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    let open = true
+    import('../../components/kg/JobEvolutionTimeline').then(
+      module => { if (open) setTimeline(() => module.default) },
+      () => { if (open) setFailed(true) },
+    )
+    return () => { open = false }
+  }, [failed])
+  if (failed) return <div role="alert">暂时无法加载演化图。
+    <button className="underline px-3 py-2" onClick={() => setFailed(false)}>重试</button>
+  </div>
+  if (!Timeline) return <p role="status">正在加载演化图…</p>
+  return <Timeline jobId={jobId} refreshKey={revision} jobTitle={jobTitle} height={420}/>
 }
 
 export default function Trend() {
@@ -82,7 +100,7 @@ export default function Trend() {
   }
 
   const top5Skills = skills.slice(0, 5)
-  const growthData = growth.map(g => ({ n: g.month, v: g.count }))
+  const peak = Math.max(0, ...growth.map(g => g.count))
 
   return (
     <div className="space-y-4 px-4 py-5 sm:px-6 sm:py-8 max-w-[1400px] mx-auto">
@@ -168,19 +186,17 @@ export default function Trend() {
                 <Activity className="h-5 w-5" style={{ color: 'var(--accent-green)' }} />
                 <h2 className="text-base font-bold" style={{ color: 'var(--color-on-surface)' }}>新兴岗位候选记录（月度）</h2>
               </div>
-              {growthData.some(d => d.v > 0) ? (
-                <ResponsiveContainer width="100%" height={250}>
-                  <BarChart data={growthData} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-outline-variant)" strokeOpacity={0.4} />
-                    <XAxis type="number" tick={{ fill: 'var(--color-on-surface-variant)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <YAxis dataKey="n" type="category" tick={{ fill: 'var(--color-on-surface-variant)', fontSize: 11 }} axisLine={false} tickLine={false} width={70} />
-                    <Tooltip
-                      contentStyle={{ background: 'var(--color-surface-container-lowest)', border: '1px solid var(--color-outline-variant)', borderRadius: 8, fontSize: 12 }}
-                      formatter={(v: any) => [v, '已记录候选数']}
-                    />
-                    <Bar isAnimationActive={false} dataKey="v" fill="#00C8FF" radius={[0, 6, 6, 0]} maxBarSize={30} />
-                  </BarChart>
-                </ResponsiveContainer>
+              {peak > 0 ? (
+                <ol className="space-y-3 text-sm tabular-nums">
+                  {growth.map(({ month, count }) => <li key={month} className="grid items-center gap-3 grid-cols-[auto_1fr_4rem]">
+                    <span>{month}</span>
+                    <span className="h-3 bg-[var(--color-surface-container)] rounded overflow-hidden" aria-hidden="true">
+                      <span className="block h-full origin-left bg-[var(--color-primary)] xt-measure"
+                        style={{ transform: `scaleX(${count / peak})` }} />
+                    </span>
+                    <span className="text-right">{count ? count.toLocaleString() : '无记录'}</span>
+                  </li>)}
+                </ol>
               ) : (
                 <div className="text-sm py-8 text-center" style={{ color: 'var(--color-on-surface-variant)' }}>{growthSeries.loading ? '正在读取记录…' : growthSeries.failed ? '记录暂不可用' : '近 6 个月暂无带采集时间的候选记录'}</div>
               )}
@@ -453,7 +469,7 @@ export default function Trend() {
               </button>
             </div>
             <div className="flex-1 min-h-0 p-3">
-              <JobEvolutionTimeline jobId={evolutionFor.jobId} refreshKey={revision} jobTitle={evolutionFor.jobTitle} height={420} />
+              <Evolution {...evolutionFor} revision={revision} />
             </div>
           </div>
         </ActionDialog>

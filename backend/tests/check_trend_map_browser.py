@@ -1,4 +1,4 @@
-"""Trend keeps its city controls usable even if the map asset fails."""
+"""The weekly chart is keyboard and touch accessible even when the map fails."""
 import os
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -29,6 +29,12 @@ def exercise(browser, width):
             return route.continue_()
         query = parse_qs(url.query)
         show = url.path == "/api/trend/visuals" and query.get("part") == ["market"]
+        if url.path == "/api/trend/visuals" and query.get("part") == ["weekly"]:
+            return route.fulfill(json={"success": True, "data": [
+                {"date": "2026-11-02", "observed_days": 7, "samples": 10, "counts": {"Java": 4}},
+                {"date": "2026-11-09", "observed_days": 0, "samples": 0, "counts": {}},
+                {"date": "2026-11-23", "observed_days": 1, "samples": 4, "counts": {"Java": 3}},
+            ]})
         return route.fulfill(json={"success": True, "data": fixture if show else []})
 
     page.route("**/*", respond)
@@ -43,6 +49,26 @@ def exercise(browser, width):
     selector = panel.get_by_label("查看省级区域下的城市")
     expect(selector).to_be_attached()
     assert not downloads
+    slider = page.get_by_role("slider", name="查看统计周")
+    expect(slider).to_have_value("2")
+    java = page.get_by_role("button", name=re.compile("^Java"))
+    expect(java).to_contain_text("75%")
+    if width < 500:
+        java.tap()
+    else:
+        java.press("Enter")
+    expect(java).to_have_attribute("aria-pressed", "true")
+    slider.press("ArrowLeft")
+    expect(java).to_contain_text("—")
+    slider.press("Home")
+    expect(slider).to_have_attribute("aria-valuetext", "2026-11-02 起 · 10 条样本")
+    expect(java).to_contain_text("40%")
+    page.get_by_role("button", name="提及数量", exact=True).click()
+    expect(java).to_contain_text("4")
+    expect(java).not_to_contain_text("%")
+    expect(java).to_have_attribute("aria-pressed", "true")
+    java.click()
+    expect(java).to_have_attribute("aria-pressed", "false")
     selector.scroll_into_view_if_needed()
     retry = panel.get_by_role("button", name="重试地图")
     expect(retry).to_be_visible()

@@ -228,10 +228,10 @@ function SkillChangeView({ changes, skillsNow, height }: { changes: JobChange[];
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
               <XAxis dataKey="date" tickFormatter={d => d?.slice(5)} tick={{ fontSize: 9 }} />
               <YAxis tick={{ fontSize: 9 }} />
-              <Tooltip
+              <Tooltip isAnimationActive={false}
                 contentStyle={{ fontSize: 11, background: 'var(--color-surface)', border: '1px solid var(--color-outline)' }}
                 labelFormatter={d => d} />
-              <Bar dataKey="magnitude" fill="#3b82f6" radius={[3, 3, 0, 0]} name="变更强度" />
+              <Bar isAnimationActive={false} dataKey="magnitude" fill="#3b82f6" radius={[3, 3, 0, 0]} name="变更强度" />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -334,11 +334,11 @@ function SalaryView({ data, height }: { data: SalaryPoint[]; height: number }) {
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
           <XAxis dataKey="date" tickFormatter={d => d?.slice(5)} tick={{ fontSize: 10 }} />
           <YAxis tick={{ fontSize: 10 }} unit="K" />
-          <Tooltip
+          <Tooltip isAnimationActive={false}
             contentStyle={{ fontSize: 11, background: 'var(--color-surface)', border: '1px solid var(--color-outline)' }}
             labelFormatter={d => d}
             formatter={(v: any, _: any, p: any) => [`${v}K (¥${(p.payload.value).toLocaleString()})`, '平均薪资']} />
-          <Line type="monotone" dataKey="valueK" stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} name="薪资(K)" />
+          <Line isAnimationActive={false} type="linear" dataKey="valueK" stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} name="薪资(K)" />
         </LineChart>
       </ResponsiveContainer>
     </div>
