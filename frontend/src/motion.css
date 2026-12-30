@@ -59,7 +59,7 @@
   font-weight:600; min-height:44px; padding:.6rem 1.2rem;
 }
 @media screen and (prefers-reduced-motion:no-preference) {
-  .xt-page-loading {animation:xt-fade var(--xt-brief) var(--xt-ease) 100ms backwards;}
+  .xt-page-loading {animation:xt-fade var(--xt-brief) var(--xt-ease) backwards;}
 }
 .xt-shell > header {position:relative;}
 .xt-mobile-menu {

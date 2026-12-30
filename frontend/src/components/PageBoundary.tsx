@@ -1,4 +1,22 @@
-import { Component, Suspense, type ReactNode } from 'react'
+import { Component, Suspense, useDeferredValue, useEffect, useState, type ReactNode } from 'react'
+
+function Loading() {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 100)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return visible ? <div role="status" className="xt-page-status xt-page-loading">正在打开页面…</div> : null
+}
+
+const loading = <Loading />
+
+/** Let the next route replace the loading status as soon as its imports resolve.
+ * Only defer the initial mount. Keep edits and input updates synchronous. */
+function Opening({ children }: { children: ReactNode }) {
+  const ready = useDeferredValue(true, false)
+  return ready ? children : loading
+}
 
 /** Scope failures to one route. Never automatically reload over a draft in a sibling. */
 export default class PageBoundary extends Component<{ children: ReactNode, workspace?: boolean }> {
@@ -21,8 +39,8 @@ export default class PageBoundary extends Component<{ children: ReactNode, works
       )
     }
     return (
-      <Suspense fallback={<div role="status" className="xt-page-status xt-page-loading">正在打开页面…</div>}>
-        {this.props.children}
+      <Suspense fallback={loading}>
+        {this.props.workspace ? <Opening>{this.props.children}</Opening> : this.props.children}
       </Suspense>
     )
   }

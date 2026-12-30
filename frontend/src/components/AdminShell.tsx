@@ -171,11 +171,11 @@ export default function AdminShell({ onLogout }: Props) {
         </div>
       </header>
       <main ref={content} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-        <div key={page} className="xt-screen max-w-[1440px] mx-auto">
-          <PageBoundary workspace>
+        <PageBoundary workspace key={page}>
+          <div className="xt-screen max-w-[1440px] mx-auto">
             <PageComp onNav={navigate} beforeLeave={beforeLeave} startReview={startReview}/>
-          </PageBoundary>
-        </div>
+          </div>
+        </PageBoundary>
       </main>
     </div>
   )
