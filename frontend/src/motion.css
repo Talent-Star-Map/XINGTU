@@ -95,7 +95,11 @@
   .xt-admin .xt-mobile-menu {top:3.7rem;}
   .xt-shell .brand-role-badge {display:none;}
 }
-.xt-inbox {max-height:calc(100dvh - 5rem);max-width:calc(100vw - 13rem);}
+/* Keep the grip inside the viewport when the header is centered or collapses. */
+.xt-inbox {max-height:calc(100dvh - 5rem);max-width:calc(50vw + min(50vw,720px) - 17rem);}
+.xt-resize {border-radius:.3rem;color:var(--color-on-surface-variant);}
+.xt-resize:focus-visible {outline-offset:-2px;}
+.xt-resize:hover::after,.xt-resize:focus-visible::after {opacity:1;}
 .xt-resize::after {content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(45deg,transparent 0 3px,currentColor 3px 4px);clip-path:polygon(0 20%,80% 100%,0 100%);opacity:.45;}
 .xt-dialog {
   padding:0; margin:auto; max-width:calc(100vw - 1.5rem); max-height:calc(100dvh - 2rem);
@@ -124,7 +128,7 @@
 }
 .xt-chat-dialog::backdrop {background:rgb(9 15 34 / .42);}
 @media (max-width:640px) {
-  .xt-inbox {position:fixed; inset:4.3rem .6rem auto; margin:0; width:auto !important; max-width:none;}
+  .xt-inbox {position:fixed; inset:4.3rem .6rem auto; margin:0; width:auto !important; height:min(520px,100dvh - 5rem) !important; max-width:none;}
   .xt-resize {display:none;}
   .xt-chat-dialog > div > div {padding:.8rem;}
 }

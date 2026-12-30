@@ -4,14 +4,33 @@ import { Bell, X, MessageSquare } from 'lucide-react'
 import Inbox from './Inbox'
 import { useUnreadBadge } from './useUnreadBadge'
 
+const initialSize = { width: 360, height: 520 }
+type Drag = {
+  x: number; y: number; pointer: number; panel: HTMLElement; box: DOMRect
+  next: typeof initialSize; frame?: number
+}
+
+function fit(box: DOMRect, dx: number, dy: number) {
+  return {
+    width: Math.min(box.right - 12, Math.max(280, box.width + dx)),
+    height: Math.min(window.innerHeight - box.top - 12, Math.max(220, box.height + dy)),
+  }
+}
+
+function preview(panel: HTMLElement, size: typeof initialSize) {
+  panel.style.width = size.width + 'px'
+  panel.style.height = size.height + 'px'
+}
+
 export default function MessageBell() {
   const [open, setOpen] = useState(false)
   const unread = useUnreadBadge('jobseeker')
   const wrapperRef = useRef<HTMLDivElement>(null)
 
   const trigger = useRef<HTMLButtonElement>(null)
-  const [size, setSize] = useState({ width: 360, height: 520 })
-  const resizeRef = useRef<{ startX: number; startY: number; startW: number; startH: number; right: number; top: number } | null>(null)
+  const [size, setSize] = useState(initialSize)
+  const drag = useRef<Drag | null>(null)
+  const moved = useRef(false)
 
   function dismiss() {
     setOpen(false)
@@ -36,23 +55,59 @@ export default function MessageBell() {
     }
   }, [open])
 
-  // The panel stays anchored to the bell on its right edge.
-  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!e.isPrimary || e.button !== 0) return
-    const box = e.currentTarget.parentElement!.getBoundingClientRect()
+  // Only resize the box during the gesture. Commit the final dimensions once.
+  useEffect(() => () => {
+    if (!drag.current) return
+    if (drag.current.frame != null) cancelAnimationFrame(drag.current.frame)
+    preview(drag.current.panel, size)
+    drag.current = null
+  }, [open, size])
+
+  function startResize(e: React.PointerEvent<HTMLButtonElement>) {
+    if (!e.isPrimary || e.button !== 0 || drag.current) return
+    const panel = e.currentTarget.parentElement!
+    e.currentTarget.focus({ preventScroll: true })
     e.currentTarget.setPointerCapture(e.pointerId)
-    resizeRef.current = {
-      startX: e.clientX, startY: e.clientY, startW: box.width, startH: box.height,
-      right: box.right, top: box.top,
-    }
+    moved.current = false
+    drag.current = { x: e.clientX, y: e.clientY, pointer: e.pointerId, panel, box: panel.getBoundingClientRect(), next: size }
   }
-  const onResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    const start = resizeRef.current
-    if (!start || !e.currentTarget.hasPointerCapture(e.pointerId)) return
-    setSize({
-      width: Math.min(start.right - 12, Math.max(280, start.startW + start.startX - e.clientX)),
-      height: Math.min(window.innerHeight - start.top - 12, Math.max(220, start.startH + e.clientY - start.startY)),
+
+  function onResize(e: React.PointerEvent<HTMLButtonElement>) {
+    const start = drag.current
+    if (start?.pointer !== e.pointerId) return
+    const dx = start.x - e.clientX, dy = e.clientY - start.y
+    if (!moved.current && Math.abs(dx) + Math.abs(dy) < 3) return
+    moved.current = true
+    start.next = fit(start.box, dx, dy)
+    start.frame ??= requestAnimationFrame(() => {
+      start.frame = undefined
+      preview(start.panel, start.next)
     })
+  }
+
+  function finish(cancel = false) {
+    const start = drag.current
+    if (!start) return
+    drag.current = null
+    if (start.frame != null) cancelAnimationFrame(start.frame)
+    preview(start.panel, cancel ? size : start.next)
+    if (!cancel) setSize(start.next)
+    else moved.current = true
+  }
+
+  function resizeKey(e: React.KeyboardEvent<HTMLButtonElement>) {
+    if (drag.current) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        finish(true)
+      }
+      return
+    }
+    const dx = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0
+    const dy = e.key === 'ArrowUp' ? -24 : e.key === 'ArrowDown' ? 24 : 0
+    if (!dx && !dy) return
+    e.preventDefault()
+    setSize(fit(e.currentTarget.parentElement!.getBoundingClientRect(), dx, dy))
   }
 
   return (
@@ -109,11 +164,14 @@ export default function MessageBell() {
         </div>
 
         <Inbox role="jobseeker" compact />
-        <div
-          onPointerDown={startResize} onPointerMove={onResize}
-          onLostPointerCapture={() => { resizeRef.current = null }}
+        <button type="button"
+          onPointerDown={startResize} onPointerMove={onResize} onKeyDown={resizeKey}
+          onPointerCancel={e => { if (e.pointerId === drag.current?.pointer) finish(true) }}
+          onLostPointerCapture={e => { if (e.pointerId === drag.current?.pointer) finish() }}
+          onClick={e => { if (!e.detail || !moved.current) setSize(initialSize) }}
           className="xt-resize absolute bottom-0 left-0 w-6 h-6 touch-none cursor-nesw-resize"
-          title="拖动调整大小"
+          aria-label="调整消息面板大小" aria-description="方向键调整大小，按回车恢复默认大小。"
+          title="拖动或按方向键调整，单击恢复默认大小"
         />
       </TransientPanel>
     </div>
