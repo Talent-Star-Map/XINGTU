@@ -11,15 +11,16 @@ class Handler(SimpleHTTPRequestHandler):
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 origin=f'http://127.0.0.1:{server.server_port}'
-output=ROOT/'tmp/admin-navigation';output.mkdir(parents=True,exist_ok=True)
+output=Path(os.getenv('XINGTU_TEST_OUTPUT', ROOT/'tmp/admin-navigation'));output.mkdir(parents=True,exist_ok=True)
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH',r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'),headless=True)
         page=browser.new_page(viewport={'width':1440,'height':1000})
         errors=[];page.on('pageerror',lambda err:errors.append(str(err)))
         # Keep business pages in their normal empty/error states; this test never writes data.
+        page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
         page.route(origin+'/api/**',lambda route:route.fulfill(status=503,json={'success':False,'message':'离线导航测试','detail':'离线导航测试','data':{'list':[],'total':0,'roles':[]}}))
-        page.add_init_script("localStorage.setItem('xingtu_token','offline-test');localStorage.setItem('xingtu_role','admin');")
+        page.add_init_script("localStorage.setItem('xingtu_token','offline-test');localStorage.setItem('xingtu_role','admin');localStorage.setItem('xingtu_user',JSON.stringify({id:12,role:'admin'}));")
         page.goto(origin+'/#/admin/dashboard')
         primary=page.get_by_role('navigation',name='管理员主导航')
         expect(primary.get_by_role('button')).to_have_count(5)

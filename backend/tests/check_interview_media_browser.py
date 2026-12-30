@@ -9,11 +9,12 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 ROOT=Path(__file__).resolve().parents[2]
 origin=os.getenv('INTERVIEW_TEST_ORIGIN', 'http://127.0.0.1:5173')
-output=ROOT/'tmp/interview-guard'
+output=Path(os.getenv('XINGTU_TEST_OUTPUT', ROOT/'tmp/interview-guard'))
+ffmpeg = os.getenv('FFMPEG_BINARY', 'ffmpeg')
 output.mkdir(parents=True,exist_ok=True)
 fixture=output/'mic-fixture.wav'
-subprocess.run(['ffmpeg','-loglevel','error','-y','-i',str(ROOT/'frontend/public/media/interview/interviewer-720p.mp4'),'-t','8','-ar','16000','-ac','1',str(output/'benchmark.wav')],check=True)
-subprocess.run(['ffmpeg','-loglevel','error','-y','-i',str(output/'benchmark.wav'),'-af','apad=pad_dur=3','-t','11',str(fixture)],check=True)
+subprocess.run([ffmpeg,'-loglevel','error','-y','-i',str(ROOT/'frontend/public/media/interview/interviewer-720p.mp4'),'-t','8','-ar','16000','-ac','1',str(output/'benchmark.wav')],check=True)
+subprocess.run([ffmpeg,'-loglevel','error','-y','-i',str(output/'benchmark.wav'),'-af','apad=pad_dur=3','-t','11',str(fixture)],check=True)
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'),headless=True,args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+str(fixture)])
     page=browser.new_page(viewport={'width':1440,'height':1000},permissions=['camera','microphone'])
@@ -31,8 +32,10 @@ with sync_playwright() as p:
         elif path.endswith('/speech'):route.fulfill(status=503,json={'detail':'test speech disabled'});return
         else:data={'success':True,'data':[]}
         route.fulfill(json=data)
+    page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
     page.route(origin+'/api/**',mock)
     page.add_init_script("""localStorage.setItem('xingtu_token','test');localStorage.setItem('xingtu_role','jobseeker');
+    localStorage.setItem('xingtu_user',JSON.stringify({id:11,role:'jobseeker'}));
     window.SpeechRecognition=class {
       start(track){this.track=track;window.__browserRecognition=this;this.timer=setTimeout(()=>{
         const result=[{transcript:'我正在参加星图面试，苹果森林蓝天白云花园。'}];result.isFinal=true;
@@ -43,7 +46,7 @@ with sync_playwright() as p:
     """)
     page.goto(origin+'/#/interview')
     expect(page.get_by_role('button',name='同意本次声音核验并检查设备')).to_be_visible()
-    page.screenshot(path=str(ROOT/'tmp/interview-guard/setup.png'))
+    page.screenshot(path=str(output/'setup.png'))
     # Real downloaded CPU vision models: a face image then a blank frame.
     result=page.evaluate('''async () => {
       const {InterviewVision}=await import('/src/lib/interviewVision.ts');
