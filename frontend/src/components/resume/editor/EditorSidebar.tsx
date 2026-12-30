@@ -60,16 +60,17 @@ export function EditorSidebar({
 
   const onDrop = (e: React.DragEvent, targetId: string) => {
     e.preventDefault()
-    if (!draggingId || !dropMarker) return
+    if (!draggingId || draggingId === targetId) return
     const fromIdx = sorted.findIndex(s => String(s.id) === draggingId)
     const targetIdx = sorted.findIndex(s => String(s.id) === targetId)
     if (fromIdx < 0 || targetIdx < 0) return
     // 计算拖动到目标元素的上方还是下方
     // 若 drop 在目标前:toIndex = targetIdx;若在目标后:toIndex = targetIdx + 1
     // 移除自身后索引会变,所以 fromIdx < targetIdx 时需要 -1
-    let toIndex = dropMarker.position === -1 ? targetIdx : targetIdx + 1
+    const target = e.currentTarget.getBoundingClientRect()
+    let toIndex = e.clientY < target.top + target.height / 2 ? targetIdx : targetIdx + 1
     if (fromIdx < toIndex) toIndex -= 1
-    callbacks.onReorderSection(draggingId, toIndex)
+    if (fromIdx !== toIndex) callbacks.onReorderSection(draggingId, toIndex)
     setDraggingId(null)
     setDropMarker(null)
   }
@@ -100,7 +101,7 @@ export function EditorSidebar({
                   {showMarkerAbove && (
                     <div className="absolute left-0 right-0 -top-0.5 h-0.5 bg-blue-500 rounded-full z-10" />
                   )}
-                  <div
+                  <button type="button" aria-pressed={isSelected}
                     draggable
                     onDragStart={(e) => onDragStart(e, String(s.id))}
                     onDragOver={(e) => onDragOver(e, String(s.id))}
@@ -117,8 +118,8 @@ export function EditorSidebar({
                   >
                     {/* 拖拽手柄 */}
                     <GripVertical className="h-3.5 w-3.5 text-zinc-300 group-hover:text-zinc-500 shrink-0" />
-                    <span className="truncate">{SECTION_LABELS[secType] || s.title || secType || '(未知)'}</span>
-                  </div>
+                    <span className="truncate">{s.title || SECTION_LABELS[secType] || secType || '未命名模块'}</span>
+                  </button>
                   {/* 下方插入指示线 */}
                   {showMarkerBelow && (
                     <div className="absolute left-0 right-0 -bottom-0.5 h-0.5 bg-blue-500 rounded-full z-10" />
@@ -145,6 +146,7 @@ export function EditorSidebar({
                 <button
                   key={type}
                   type="button"
+                  aria-label={`添加${SECTION_LABELS[type].replace(/模块$/, '')}模块`}
                   onClick={() => callbacks.onAddSection(type)}
                   className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-zinc-600 hover:bg-zinc-50 transition-colors text-left"
                 >

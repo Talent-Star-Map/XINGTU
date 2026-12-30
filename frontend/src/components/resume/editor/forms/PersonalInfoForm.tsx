@@ -81,7 +81,7 @@ function PersonalInfoFormImpl({
                 >
                   {f.options!.map(o => <option key={o} value={o}>{o || f.label}</option>)}
                 </select>
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs">▾</span>
+                <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs">▾</span>
               </div>
             ) : (
               <input
@@ -109,7 +109,7 @@ function PersonalInfoFormImpl({
           title="点击上传头像"
         >
           {c.avatar ? (
-            <img src={c.avatar} alt="avatar" className="h-full w-full object-cover" />
+            <img src={c.avatar} alt="当前证件照" className="h-full w-full object-cover" />
           ) : (
             <Camera className="h-6 w-6" />
           )}
@@ -121,11 +121,11 @@ function PersonalInfoFormImpl({
             className="hidden"
             onChange={onFileChange}
           />
-        {!c.avatar ? <button type="button" className="text-sm text-zinc-500" onClick={onPickFile}>添加证件照（选填）</button>
+        {!c.avatar ? <button type="button" className="text-sm min-h-9 text-zinc-500" onClick={onPickFile}>添加证件照（选填）</button>
         : <><div className="inline-flex p-1 rounded-full bg-zinc-100 text-sm">
           {(['circle', 'photo1inch'] as const).map((shape) => (
             <button
-              key={shape}
+              key={shape} aria-pressed={avatarShape === shape}
               type="button"
               onClick={() => set('avatarShape', shape)}
               className={`px-4 h-8 rounded-full transition-colors ${
@@ -137,7 +137,7 @@ function PersonalInfoFormImpl({
               {shape === 'circle' ? '圆形' : '1寸照'}
             </button>
           ))}
-        </div><button type="button" className="text-sm" onClick={() => set('avatar', '')}>移除照片</button></>}
+        </div><button type="button" className="text-sm min-h-9" onClick={() => set('avatar', '')}>移除照片</button></>}
       </div>
       {other.length > 0 && <details className="editor-optional">
         <summary>更多个人信息（选填）{filled ? ' · 已填 ' + filled + ' 项' : ''}</summary>

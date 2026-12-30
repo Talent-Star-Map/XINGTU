@@ -120,7 +120,7 @@ export function EditorToolbar({
           <button
             onClick={() => onExport && setExportOpen(o => !o)}
             disabled={!onExport || exporting || waiting} aria-expanded={exportOpen}
-            className="h-8 px-2 inline-flex items-center gap-1 rounded text-xs text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="h-8 px-2 inline-flex items-center gap-1 rounded text-xs disabled:opacity-50 disabled:cursor-not-allowed"
             title="导出"
           >
             {exporting

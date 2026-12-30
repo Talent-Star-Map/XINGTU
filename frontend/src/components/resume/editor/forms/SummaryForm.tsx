@@ -6,8 +6,8 @@ function SummaryFormImpl({
 }: { content: SummaryContent; onChange: (c: SummaryContent) => void }) {
   const text = content?.text ?? ''
   return (
-    <div className="space-y-2">
-      <label className="block text-xs text-zinc-500">个人简介</label>
+    <label className="block space-y-2">
+      <span className="block text-xs text-zinc-500">个人简介</span>
       <textarea
         value={text}
         onChange={(e) => onChange({ ...content, text: e.target.value })}
@@ -16,7 +16,7 @@ function SummaryFormImpl({
         className="w-full px-3 py-2 rounded-lg border border-zinc-200 text-sm outline-none focus:border-blue-400 resize-y"
         style={{ background: 'var(--color-surface)' }}
       />
-    </div>
+    </label>
   )
 }
 

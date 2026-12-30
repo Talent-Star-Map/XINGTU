@@ -64,7 +64,7 @@ export function EditorPreviewPanel({ resume, zoom, onZoomChange, templates, onTe
           onChange={(e) => onTemplateChange(e.target.value)}
           className="h-7 px-2 rounded text-xs border outline-none max-w-[160px]"
           style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}
-          title="切换模板"
+          title="切换模板" aria-label="切换模板"
         >
           {!templates.some(t => t.template_key === resume.template_key) &&
             <option value={resume.template_key}>{templateName(resume.template_key)}</option>}

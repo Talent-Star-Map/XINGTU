@@ -62,11 +62,7 @@ export function EditorCanvas({
               onRenameTitle={secType !== 'personal_info'
                 ? (t) => callbacks.onRenameSection(String(section.id), t)
                 : undefined}
-              onDelete={() => {
-                if (confirm(`确认删除「${section.title || SECTION_LABELS[secType]}」模块?`)) {
-                  callbacks.onDeleteSection(String(section.id))
-                }
-              }}
+              onDelete={() => callbacks.onDeleteSection(String(section.id))}
               optimizing={optimizingId === String(section.id)}
               onAIOptimize={['summary', 'work_experience', 'projects'].includes(secType)
                 ? () => callbacks.onAIOptimize(section) : undefined}

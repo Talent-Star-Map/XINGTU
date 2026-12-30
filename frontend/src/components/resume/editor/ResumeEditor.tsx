@@ -118,16 +118,29 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
     }))
   }, [edit])
 
-  // ── 删除 section ──
+  // Moving the section must also move keyboard focus and the active sidebar item.
+  const follow = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const id = follow.current
+    if (!id) return
+    follow.current = null
+    const card = root.current?.querySelector<HTMLElement>('[data-section-id="' + CSS.escape(id) + '"]')
+    if (!card) return
+    card.focus({ preventScroll: true })
+    card.firstElementChild?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  }, [resume.sections])
+
   const deleteSection = useCallback((sectionId: string) => {
-    edit(prev => ({
-      ...prev,
-      sections: prev.sections
-        .filter(s => String(s.id) !== sectionId)
-        // 重新排序
-        .map((s, i) => ({ ...s, sort_order: i })),
-    }))
-  }, [edit])
+    const ordered = [...latest.current.sections].sort((a, b) => a.sort_order - b.sort_order)
+    const index = ordered.findIndex(s => String(s.id) === sectionId)
+    if (index < 0) return
+    ordered.splice(index, 1)
+    const adjacent = ordered[index] || ordered[index - 1]
+    follow.current = adjacent ? String(adjacent.id) : null
+    setSelectedSectionId(follow.current)
+    if (!adjacent) setPanel('modules')
+    edit(prev => ({ ...prev, sections: ordered.map((s, i) => ({ ...s, sort_order: i })) }))
+  }, [edit, latest])
 
   // ── 移动 section(↑↓ 按钮) ──
   const moveSection = useCallback((sectionId: string, dir: 'up' | 'down') => {
@@ -137,6 +150,8 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
       const target = dir === 'up' ? idx - 1 : idx + 1
       if (idx < 0 || target < 0 || target >= sorted.length) return prev
       ;[sorted[idx], sorted[target]] = [sorted[target], sorted[idx]]
+      follow.current = sectionId
+      setSelectedSectionId(sectionId)
       return {
         ...prev,
         sections: sorted.map((s, i) => ({ ...s, sort_order: i })),
@@ -161,8 +176,10 @@ export default function ResumeEditor({ resume: initial, notice, onDismiss, templ
     })
   }, [edit])
 
+  // Local keys only survive the edit session. Persisted sections get numeric server IDs.
+  const additions = useRef(0)
   const addSection = (sectionType: string, field?: string) => {
-    const id = crypto.randomUUID()
+    const id = `draft-${++additions.current}`
     edit(prev => ({
       ...prev,
       sections: [...prev.sections, {

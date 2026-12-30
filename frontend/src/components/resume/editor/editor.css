@@ -73,8 +73,45 @@
 .editor-optional[open] summary {margin-bottom:.55rem;}
 .editor-section {background: var(--panel); overflow-wrap: anywhere;}
 .editor-section input, .editor-section select, .editor-section textarea, .editor-section .grid > * {min-width:0; max-width:100%;}
-.editor-section > div:first-child button:last-child {margin-left: .4rem;}
-.editor-section > div:first-child button:last-child:hover {color:var(--color-error);background:var(--color-error-container);}
+.editor-section > div:first-child .editor-remove {margin-left: .4rem;}
+.editor-section > div:first-child .editor-rename {
+  min-width:0;flex:1;justify-content:flex-start;text-align:left;padding-inline:.15rem;
+  color:var(--ink);font-size:.9rem;font-weight:600;overflow-wrap:anywhere;
+}
+.editor-rename svg {flex:none;color:var(--muted);}
+.editor-section > div:first-child > div {flex:none;}
+.editor-section:focus-visible {outline:2px solid var(--color-primary);outline-offset:2px;}
+.editor-item {
+  min-width:0; padding:.8rem; border-radius:.7rem;
+  background:var(--color-surface-container-low); border:1px solid var(--rule);
+}
+.editor-item-tools, .editor-line {display:flex;gap:.25rem;align-items:center;}
+.editor-item-name {margin-right:auto;min-width:0;color:var(--ink);font-size:.86rem;font-weight:600;}
+.editor-item-name:focus {color:var(--color-primary);}
+.editor-item-tools button, .editor-line button, .editor-section .editor-add {
+  min-height:2.25rem; min-width:2.25rem; border-radius:.5rem;
+  display:inline-flex;flex:none;align-items:center;justify-content:center;
+  color:var(--muted);font-size:.87rem;
+}
+.editor-section .editor-add {padding-inline:.75rem;border:1px dashed var(--color-outline); min-height:2.55rem;}
+.editor-section .editor-remove:not(:disabled):hover {
+  color:var(--color-error);background:var(--color-error-container);
+}
+.editor-item :is(input:not([type=checkbox]),select,textarea) {
+  color:var(--ink);background:var(--panel);border-color:var(--rule);
+}
+.editor-line input {min-width:0;flex:1;padding:.4rem .65rem;border:1px solid var(--rule);border-radius:.5rem;font-size:.9rem;}
+.editor-item label > span:first-child {display:block;}
+.editor-section :is(input,textarea)::placeholder, .editor-section .text-zinc-400, .editor-item .text-zinc-500 {
+  color:var(--muted);opacity:1;
+}
+.editor-item input[type=checkbox] {width:24px;height:24px;accent-color:var(--color-primary);}
+.editor-item input:disabled {opacity:.62;}
+@media (pointer:coarse) {
+  .editor-item-tools button, .editor-line button, .editor-section .editor-add {min-width:2.65rem;min-height:2.65rem;}
+  .editor-fields .editor-section :is(input:not([type=checkbox]),textarea,select) {font-size:16px;}
+  .editor-item label:has(> input[type=checkbox]) {min-height:2.25rem;}
+}
 .editor-section.ring-2 {--tw-ring-color: color-mix(in srgb,var(--color-primary) 48%,transparent);}
 .editor-section :is(input, textarea, select):focus-visible {outline: 2px solid var(--color-primary);outline-offset:1px;}
 .editor-section input:disabled {cursor: not-allowed;}
@@ -108,7 +145,7 @@
   .editor-section > div:first-child {padding-block:.55rem; gap:.3rem;}
   .editor-section > div:first-child button {min-width:1.9rem;}
   .editor-section .grid-cols-2,.editor-section .grid-cols-3 {grid-template-columns: minmax(0,1fr); row-gap:.75rem;}
-  .editor-section > div:first-child button:last-child {margin-left:.15rem;}
+  .editor-section > div:first-child .editor-remove {margin-left:.15rem;}
 }
 @container resume (max-width: 1000px) {
   .editor-tabs {
@@ -122,6 +159,7 @@
   [data-panel="edit"] .editor-panes > main {display:block; animation:xt-in var(--xt-brief) var(--xt-ease);}
   [data-panel="preview"] .editor-panes > .editor-preview {display:flex;}
   .editor-panes > aside:first-child button {min-height:42px;}
+  .editor-section > div:first-child button {min-height:2.5rem;}
   .editor-toolbar {flex-wrap:wrap; gap:.12rem;}
   .editor-filename input {max-width:none;}
   .editor-health > div {left:0; right:auto;}
