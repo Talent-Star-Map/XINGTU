@@ -19,7 +19,7 @@ from sqlalchemy.dialects.mysql import LONGTEXT, TINYINT
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from database import Jobseeker, Resume, ResumeSection, ResumeShare
+from database import Jobseeker, Resume, ResumeSection, ResumeShare, ResumeDraftReceipt
 from routers import resume_center as center
 from services import resume_gen, resume_polish, career_workflow as workflow
 from services.career_store import CareerStore
@@ -303,7 +303,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
         self.sessions = sessionmaker(bind=self.engine)
         metadata.create_all(self.engine)
-        for table in (Resume, ResumeSection, Jobseeker, ResumeShare):
+        for table in (Resume, ResumeSection, Jobseeker, ResumeShare, ResumeDraftReceipt):
             table.__table__.create(self.engine)
         self.store = CareerStore(self.sessions)
         self.owner = 'jobseeker:1'
@@ -510,6 +510,55 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('SQL', sections['summary']['text'])
         self.assertNotIn('应届', sections['summary']['text'])
         self.assertNotIn('_xingtu_generated', str(r))
+
+    def test_generation_replay_never_repolishes_or_recreates_an_edited_or_deleted_resume(self):
+        key = 'a' * 32
+        values = dict(job_title='数据分析实习', request_id=key, selected_skills=['SQL'], polish=True)
+        def generate(user='1', **update):
+            return center.resume_generate(center.GenerateReq(**{**values, **update}), user)
+
+        def polish(sections, profile, params):
+            # A second call arriving before the provider responds must not reach it again.
+            self.assertEqual(generate()['error']['code'], 'GENERATING')
+            return None
+
+        with patch.object(resume_gen, 'polish_sections', side_effect=polish) as model:
+            first = generate()
+            self.assertTrue(first['success'])
+            original = first['data']['id']
+            self.assertNotIn(key, str(first))
+            center.resume_save(original, center.SaveSectionsReq(title='另一窗口的更新'), '1')
+            again = generate()
+            self.assertTrue(again['recovered'])
+            self.assertEqual(again['data']['title'], '另一窗口的更新')
+            self.assertEqual(generate(job_title='另一岗位')['error']['code'], 'REQUEST_CHANGED')
+            self.assertEqual(json.loads(center.draft_result(key, '2').body)['error']['code'], 'NO_RECEIPT')
+            self.assertTrue(center.resume_delete(original, '1')['success'])
+            self.assertEqual(generate()['error']['code'], 'DRAFT_REMOVED')
+            self.assertEqual(model.call_count, 1)
+        self.assertTrue(generate('2', polish=False)['success'])
+
+    def test_generation_receipt_commits_with_sections_and_precedes_source_refresh(self):
+        key = 'b' * 32
+        ctx = center.generate_context('1')['data']
+        def generate():
+            req = center.GenerateReq(job_title='开发实习', request_id=key, source_revision=ctx['sourceRevision'])
+            return center.resume_generate(req, '1')
+        with patch.object(center, '_resume_to_dict', side_effect=RuntimeError('serialization failed')):
+            self.assertEqual(generate()['error']['code'], 'SAVE_ERROR')
+        with self.sessions() as session:
+            self.assertEqual(session.query(ResumeDraftReceipt).count(), 0)
+            self.assertEqual(session.query(Resume).count(), 0)
+        draft = generate()['data']
+        with self.sessions() as session:
+            session.get(Jobseeker, 1).skills = 'CSS'
+            session.commit()
+        self.assertEqual(generate()['data'], draft)
+        result = center.draft_result(key, '1')
+        self.assertIn('no-store', result.headers['cache-control'])
+        self.assertEqual(json.loads(result.body)['data'], draft)
+        with self.sessions() as session:
+            self.assertEqual(session.query(Resume).count(), 1)
 
     def test_manual_material_on_first_draft(self):
         for payload in [{'selected_skills': ['CSS']}, {'introduction': '实现课程项目检索'}]:

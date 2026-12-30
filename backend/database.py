@@ -185,6 +185,17 @@ class Job(Base):
         return cls.status.is_distinct_from(cls.INQUIRY)
 
 
+class ResumeDraftReceipt(Base):
+    """One submission per owner. Keep the receipt even if the draft is deleted."""
+    __tablename__ = 'resume_draft_receipts'
+    user_id = Column(Integer, ForeignKey('jobseekers.id', ondelete='CASCADE'), primary_key=True)
+    request_id = Column(String(32), primary_key=True)
+    request_hash = Column(String(64), nullable=False)
+    resume_id = Column(Integer)
+    polished = Column(Integer, nullable=False, default=0)
+    started_at = Column(DateTime, nullable=False, default=func.now())
+
+
 class JobSaveReceipt(Base):
     """A replay of a completed create must not recreate a closed or deleted posting."""
     __tablename__ = 'job_save_receipts'

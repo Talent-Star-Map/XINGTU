@@ -56,6 +56,9 @@ export default function GenerateResumeDialog({
   const [polish, setPolish] = useState(false)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
+  const submission = useRef<{body: string; key: string} | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState('')
   const [error, fail] = useState('')
   const [stale, setStale] = useState(false)
   const collapsed = useRef(false)
@@ -160,6 +163,15 @@ export default function GenerateResumeDialog({
     ctx.hasBio ? '个人简介' : '',
   ].filter(Boolean).join('　')
 
+  const values = {
+    source_revision: ctx?.sourceRevision, source_resume_id: ctx?.sourceResume?.id || 0,
+    job_title: job.trim(), selected_skills: chosen, introduction: intro.trim(),
+    ...(priority.length ? { priority_skills: priority } : {}),
+    years_of_experience: years === '' ? null : Number(years), include_years: years !== '',
+    industry: polish ? industry.trim() : '', language: 'zh', template_key: template, polish,
+  }
+  const checkOnly = !!unconfirmed && unconfirmed === JSON.stringify(values)
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!ctx || !ready || pending.current) return
@@ -168,36 +180,62 @@ export default function GenerateResumeDialog({
     setSlow(false)
     fail('')
     const actor = localStorage.getItem('xingtu_token')
+    const active = () => dialog.current && actor === localStorage.getItem('xingtu_token')
+    const body = JSON.stringify(values)
+    if (submission.current?.body !== body) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+      submission.current = { body, key }
+    }
+    const { key } = submission.current
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(),120000)
+    const timeout = setTimeout(() => controller.abort(), 120000)
     try {
-      const r = await fetch('/api/resume-center/generate', {
-        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source_revision: ctx.sourceRevision, source_resume_id: ctx.sourceResume?.id || 0, job_title: job.trim(), selected_skills: chosen, introduction: intro.trim(),
-          ...(priority.length ? { priority_skills: priority } : {}),
-          years_of_experience: years === '' ? null : Number(years), include_years: years !== '',
-          industry: polish ? industry.trim() : '', language: 'zh', template_key: template, polish,
-        }),
-      })
-      const d = await r.json()
-      if (!dialog.current || actor !== localStorage.getItem('xingtu_token')) return
-      if (!r.ok || !d.success) {
-        if (d.error?.code === 'SOURCE_CHANGED') {
+      const create = async () => {
+        const response = await fetch('/api/resume-center/generate', {
+          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...values, request_id: key }),
+        })
+        const d = await response.json()
+        if (response.status >= 500 || d?.error?.code === 'SAVE_ERROR' || (response.ok && d?.success !== false && !d?.data?.id)) {
+          throw Error('Unconfirmed save')
+        }
+        return (response.ok || d?.success === false) ? d : null
+      }
+      const readSaved = async () => {
+        if (!active()) return
+        setChecking(true)
+        const receipt = new AbortController()
+        const limit = setTimeout(() => receipt.abort(), 8000)
+        try {
+          const check = await fetch('/api/resume-center/generate-result/' + key, { signal: receipt.signal, cache: 'no-store' })
+          if (check.ok) return await check.json()
+        } finally { clearTimeout(limit) }
+      }
+      const d = checkOnly ? await readSaved() : await create().catch(readSaved)
+      if (!active()) return
+      if (!d?.success || !d.data?.id) {
+        const state = d?.error?.code
+        setUnconfirmed(!state || state === 'GENERATING' || state === 'DRAFT_UNCONFIRMED' ? body : '')
+        if (d?.error?.code === 'SOURCE_CHANGED') {
           setPolish(false)
           setStale(true)
         }
-        fail(d.error?.message || '未能生成，请稍后再试。')
+        fail(d?.error?.message || '未能确认保存结果。请先查看简历列表，填写内容已保留。')
         return
       }
-      const result = d.polished ? '已用 AI 润色，请核对个人职责和成果。'
-        : polish ? '本次没有采用 AI 改写，已按资料原文起草。' : '已按资料原文起草，未调用 AI。'
-      onGenerated(d.data, result + (ctx?.fullName ? '' : '请补上姓名。'), collapsed.current)
+      const restored = d.recovered ? '已找回上次的简历。' : ''
+      const result = restored + (d.polished ? '已用 AI 润色，请核对个人职责和成果。'
+        : polish ? '本次没有采用 AI 改写，已按资料原文起草。' : '已按资料原文起草，未调用 AI。')
+      onGenerated(d.data, result + (ctx.fullName ? '' : '请补上姓名。'), collapsed.current)
     } catch {
-      fail('连接中断。请先查看简历列表，避免重复生成。')
+      if (active()) {
+        setUnconfirmed(body)
+        fail('暂时无法确认是否保存成功。填写内容已保留，恢复连接后可查看结果。')
+      }
     } finally {
       clearTimeout(timeout)
       pending.current = false
+      setChecking(false)
       setBusy(false)
     }
   }
@@ -284,11 +322,11 @@ export default function GenerateResumeDialog({
         {ctx && <footer>
           {error && <p role="alert">{error} {stale && <button type="button" className="compose-link" onClick={() => { setCtx(null); reload(v => v + 1) }}>刷新资料</button>}</p>}
           <div>
-            <p role="status">{busy ? slow ? '还在整理，可以先收起。' : polish ? '正在润色并核对原文…' : '正在整理资料…'
-              : tooLong ? '请把岗位名精简到 120 字以内' : !job.trim() ? '请填写目标岗位' : !material ? '请补充经历或技能' : polish ? 'AI 润色 · 另存新版' : '直接起草 · 另存新版'}</p>
+            <p role="status">{checking ? '正在核对保存结果…' : busy ? slow ? '还在整理，可以先收起。' : polish ? '正在润色并核对原文…' : '正在整理资料…'
+              : checkOnly ? '仅查询，不重复生成' : tooLong ? '请把岗位名精简到 120 字以内' : !job.trim() ? '请填写目标岗位' : !material ? '请补充经历或技能' : polish ? 'AI 润色 · 另存新版' : '直接起草 · 另存新版'}</p>
             <button type="submit" disabled={!ready || busy}>
               {busy ? <Loader2 size={17} className="animate-spin"/> : polish ? <Sparkles size={17}/> : <FileText size={17}/>}
-              {busy ? '制作中' : polish ? '生成简历' : '生成草稿'}
+              {checking ? '查询中' : busy ? '制作中' : checkOnly ? '查看结果' : polish ? '生成简历' : '生成草稿'}
             </button>
           </div>
         </footer>}

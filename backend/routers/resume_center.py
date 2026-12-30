@@ -34,9 +34,10 @@ from pydantic import BaseModel, Field
 
 from database import (
     get_session, verify_token,
-    Resume, ResumeSection, ResumeShare, ResumeTemplate, CrawledJob,
+    Resume, ResumeSection, ResumeShare, ResumeTemplate, ResumeDraftReceipt, CrawledJob,
 )
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from services.resume_gen import build_resume_from_profile, optimize_section
 from services.resume_profile import ORIGIN_KEY, collect_profile, profile_preview, public_content
 from services.resume_import import build_sections, build_title
@@ -118,6 +119,7 @@ def _commit_resume(session, resume: Resume) -> dict:
 # AI 生成 / 优化
 # ════════════════════════════════════════════════════════════════════
 class GenerateReq(BaseModel):
+    request_id: str | None = Field(None, pattern=r'^[a-f0-9]{32}$')
     job_title: str = Field(..., description='目标岗位')
     years_of_experience: int | None = Field(None, ge=0, le=80, description='累计工作年限，未知时留空')
     introduction: str = Field('', max_length=1500, description='只补充到本份简历的经历原文')
@@ -155,6 +157,35 @@ def generate_context(token: str = Depends(request_token)):
         session.close()
 
 
+def _draft_result(session, user_id, key, digest=None):
+    row = session.get(ResumeDraftReceipt, (user_id, key))
+    if not row:
+        return None
+    if digest and row.request_hash != digest:
+        return _err('REQUEST_CHANGED', '本次填写与上次提交不同，请重新确认后起草。')
+    if not row.resume_id:
+        if session.query(func.now()).scalar() - row.started_at > timedelta(minutes=3):
+            return _err('DRAFT_UNCONFIRMED', '暂时未查到新稿。请先查看简历中心，或关闭 AI 润色按原文起草。')
+        return _err('GENERATING', '上次润色还未确认完成。稍后再点可查看进度，不会重复提交。')
+    draft = session.query(Resume).filter_by(user_id=user_id, id=row.resume_id).first()
+    if not draft:
+        return _err('DRAFT_REMOVED', '已保存的简历已被删除。需要新建时，请重新打开起草窗口。')
+    return {'success': True, 'recovered': True, 'polished': bool(row.polished),
+            'data': _resume_to_dict(session, draft)}
+
+
+@router.get('/generate-result/{request_id}')
+def draft_result(request_id: str, token: str = Depends(request_token)):
+    """只读核对，断线时绝不以第二次生成代替查询。"""
+    user_id = _get_user_id(token)
+    if len(request_id) != 32 or any(c not in '0123456789abcdef' for c in request_id):
+        raise HTTPException(400, '无效的起草请求')
+    with get_session() as session:
+        data = _draft_result(session, user_id, request_id)
+        return JSONResponse(data or _err('NO_RECEIPT', '暂时未查到新稿。已保留填写内容，可再试一次。'),
+                            headers={'Cache-Control': 'private, no-store'})
+
+
 @router.post('/generate')
 def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
     """根据账号资料 + 已有简历生成简历并保存
@@ -163,11 +194,14 @@ def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
     模型不可用/输出不合规时会自动回退到未润色版本，不会因为润色失败而报错。
     """
     user_id = _get_user_id(token)
-    session = get_session()
-    try:
+    key = req.request_id
+    digest = hashlib.sha256(req.model_dump_json().encode()).hexdigest() if key else None
+    with get_session() as session:
+        if key:
+            prior = _draft_result(session, user_id, key, digest)
+            if prior:
+                return prior
         profile = collect_profile(session, user_id, for_generation=True, include_learning=False)
-    finally:
-        session.close()
 
     if ((req.source_resume_id is not None and req.source_resume_id != (profile['source_resume']['id'] or 0))
             or (req.source_revision is not None and req.source_revision != _source_revision(profile))):
@@ -186,6 +220,17 @@ def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
     if not (profile['skills'] or (req.selected_skills is None and any(s.strip() for s in req.skills)) or profile['education']
             or profile['work'] or profile['projects'] or profile['basic'].get('bio')):
         return _err('NEED_MATERIAL', '先添加一项技能、教育或项目经历，也可以导入已有简历。')
+    if key and req.polish:
+        # Commit the claim before calling the provider. Do not hold a pool connection
+        # while waiting, and do not automatically repeat a potentially billed request.
+        with get_session() as session:
+            session.add(ResumeDraftReceipt(user_id=user_id, request_id=key, request_hash=digest))
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                return _draft_result(session, user_id, key, digest) or _err('SAVE_ERROR', '未能开始润色，请重试。')
+
     result = build_resume_from_profile(profile, {
         'job_title': req.job_title,
         'years_of_experience': req.years_of_experience,
@@ -225,11 +270,24 @@ def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
             'profile_meta': payload['profile_meta'],
             'warnings': payload['warnings'],
         }
+        if key:
+            if req.polish:
+                receipt = session.get(ResumeDraftReceipt, (user_id, key))
+            else:
+                # For a local draft the unique receipt and sections commit together.
+                receipt = ResumeDraftReceipt(user_id=user_id, request_id=key, request_hash=digest)
+                session.add(receipt)
+            receipt.resume_id = r.id
+            receipt.polished = int(payload['polished'])
         response['data'] = _commit_resume(session, r)
         return response
+    except IntegrityError:
+        session.rollback()
+        prior = _draft_result(session, user_id, key, digest) if key else None
+        return prior or _err('SAVE_ERROR', '保存失败，请检查连接后重试。')
     except Exception:
         session.rollback()
-        return _err('SAVE_ERROR', '保存失败，请检查连接后重试。')
+        return _err('SAVE_ERROR', '暂时无法确认保存结果，请先查看简历列表。')
     finally:
         session.close()
 

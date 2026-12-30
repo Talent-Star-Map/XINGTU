@@ -205,9 +205,52 @@ def exercise(browser, width):
     page.close()
 
 
+def recover_draft(browser, width):
+    page, _, errors = open_editor(browser, width, dark=width == 375, reduced=width == 320)
+    posts, checks = [], []
+
+    def recover(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if path.endswith("/generate-context"):
+            return route.fulfill(json={"success": True, "data": {
+                "targetPosition": "开发实习", "sourceResume": {"id": 123, "title": "原件"},
+                "fullName": "小林", "skills": ["SQL"], "hasMaterial": True,
+            }})
+        if path.endswith("/generate"):
+            posts.append(req.post_data_json)
+            return route.abort()
+        checks.append((req.method, path.rsplit("/", 1)[1]))
+        if len(checks) == 1:
+            return route.fulfill(json={"success": False, "error": {"code": "GENERATING", "message": "正在处理"}})
+        return route.fulfill(json={"success": True, "polished": True, "recovered": True, "data": {
+            "id": 124, "title": "已找回的草稿", "revision": "saved", "template_key": "classic", "language": "zh",
+            "sections": [{"id": 1, "title": "个人信息", "visible": 1, "sort_order": 0,
+                          "section_type": "personal_info", "content": {"fullName": "小林"}}],
+        }})
+
+    page.route("**/api/resume-center/generate**", recover)
+    page.goto(page.url.split("#")[0] + "#/resume-center?compose=profile")
+    target = page.locator("#compose-job")
+    expect(target).to_have_value("开发实习")
+    page.locator(".compose-polish input").check()
+    button(page, "生成简历").evaluate("b => { b.click(); b.click() }")
+    expect(button(page, "查看结果")).to_be_visible()
+    target.fill("其他方向")
+    expect(button(page, "生成简历")).to_be_visible()
+    target.fill("开发实习")
+    button(page, "查看结果").click()
+    expect(page.get_by_label("简历标题", exact=True)).to_have_value("已找回的草稿")
+    assert len(posts) == 1 and posts[0]["polish"]
+    assert checks == [("GET", posts[0]["request_id"])] * 2
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         chrome = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         for size in (320, 375, 1440):
             exercise(chrome, size)
+            recover_draft(chrome, size)
         chrome.close()
