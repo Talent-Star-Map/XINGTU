@@ -51,6 +51,29 @@ _ALIASES.update({name.casefold(): group for group, names in _SPECIFIC.items() fo
 _ALIASES['py'] = 'python'
 
 
+# A complete technology in a job search has boundaries, even next to Chinese
+# text. Keep incomplete, ambiguous phrases and company names as literal searches.
+_SEARCH_NAMES = set(_GROUPS) | set(_SPECIFIC) | {'ai', 'python', 'c#', 'php', 'html', 'css', 'http', 'https'}
+_SEARCH_WORDS = {}
+for _name in sorted(_SEARCH_NAMES.union(_ALIASES)):
+    if re.fullmatch(r'[a-z][a-z0-9+#.]*', _name):
+        _SEARCH_WORDS.setdefault(_ALIASES.get(_name, _name), []).append(_name)
+
+
+def technology_words(keyword: str) -> tuple[str, ...]:
+    """Only known terms and their concrete aliases, never arbitrary user patterns."""
+    word = keyword.casefold()
+    names = _SEARCH_WORDS.get(_ALIASES.get(word, word), ())
+    if word not in names or word[-1].isdigit():
+        return ()
+    return tuple(names)
+
+
+def technology_pattern(words: tuple[str, ...]) -> str:
+    # JS in Node.js and C in C# / C++ are not separate terms. Allow Java17.
+    return r'(?i)(?:^|[^a-z0-9.])(?:' + '|'.join(map(re.escape, words)) + r')(?:$|[^a-z+#])'
+
+
 def forms(name: str) -> tuple[str, ...]:
     """Most specific first. Python 3.11 supplies 3.11, 3 and Python."""
     key = ' '.join(name.casefold().split())

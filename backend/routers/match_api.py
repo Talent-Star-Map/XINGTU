@@ -22,7 +22,7 @@ from routers.jobs import JobPeriod, job_window, load_job_by_id, load_jobs_by_ids
 from services.job_market import current_market, learning_frequencies, build_market
 from services.match_cache import MatchCache
 from services.match_analyzer import compute_match_score, extract_profile_features, SCORE_VERSION
-from services.skill_claims import family, split_labels
+from services.skill_claims import family, split_labels, technology_words
 from services.match_contract import complete_profile, cache_fingerprint
 
 router = APIRouter(prefix='/api/match', tags=['match'])
@@ -161,6 +161,7 @@ def api_match_analyze(req: AnalyzeReq, token: str = Depends(request_token)):
 
 
 class RecommendReq(BaseModel):
+    smart: bool = False
     keyword: str = Field(default='', max_length=256)
     province: str = Field(default='', max_length=64)
     exact_city: str = Field(default='', max_length=64)
@@ -254,7 +255,8 @@ def api_match_recommend(
     n = n or req.n
     market = current_market()
     scope = dict(keyword=req.keyword.strip(), province=req.province, exact_city=req.exact_city,
-                 district=req.district, window=job_window(req.period))
+                 district=req.district, window=job_window(req.period),
+                 words=technology_words(req.keyword.strip()) if req.smart else ())
     if any(scope.values()):
         # Apply the same constraints as browsing *before* limiting the candidates.
         # Recheck the live rows and never put a user's search terms in a shared index.

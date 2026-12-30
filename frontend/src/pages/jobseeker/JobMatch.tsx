@@ -61,7 +61,7 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
   if (skills) {
     const r = await fetch('/api/match/recommend?n=10', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skills, n: 10, ...scope }), signal,
+      body: JSON.stringify({ skills, n: 10, ...scope, smart: true }), signal,
     })
     const d = await r.json()
     if (!r.ok || !d.success || !Array.isArray(d.data)) throw new Error()
@@ -81,7 +81,7 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
     return { jobs, total: jobs.length, recommendations, coverage: d.coverage }
   }
 
-  const params = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE), sort, ...scope })
+  const params = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE), sort, ...scope, smart: 'true' })
   if (page === 1 && !filters.district) params.set('direct_page', String(query.directPage || 1))
   const r = await fetch('/api/jobs?' + params, { signal })
   const d = await r.json()

@@ -11,6 +11,7 @@ from database import Enterprise, EnterpriseVerification, Job, JobPublication
 from services.china_regions import GROUPS
 from services.enterprise_verification import current_company_matches, current_verification, exact_text
 from services.match_engine import split_skills
+from services.posting_evidence import technology_filter
 from time_util import fmt
 
 
@@ -78,14 +79,16 @@ def find(session, reference):
     return None
 
 
-def search(session, page, keyword, province, city, district, sort, *, window=None):
+def search(session, page, keyword, province, city, district, sort, *, window=None, words=()):
     # The employer supplies only a city. Never infer an exact district.
     if district:
         return {'items': [], 'has_more': False}
     query = _visible(session)
     if window:
         query = query.filter(JobPublication.published_at.between(*window))
-    if keyword:
+    if words:
+        query = query.filter(technology_filter(session, words, Job.title, Enterprise.company_name, Job.skills_required))
+    elif keyword:
         query = query.filter(or_(*(column.contains(keyword, autoescape=True)
                                    for column in (Job.title, Enterprise.company_name, Job.skills_required))))
     if province:

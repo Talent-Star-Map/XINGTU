@@ -43,6 +43,51 @@ class DirectJobs(unittest.TestCase):
         return client.put(f"{self.path}/{job['id']}", headers=self.hr,
                           json={**self.role, 'publish_as': self.approval, 'expected_version': job['version'], **kw})
 
+    def test_technical_words_filter_titles_skills_companies_and_direct_publications(self):
+        from services import job_market
+        from services.public_snapshot import PublicSnapshot
+        # Both have SQL-adjacent names. Only one of the two explicitly asks for SQL.
+        self.post(title='JavaScript研发', skills_required='MySQL、MongoDB', location='开封')
+        self.post(title='高级Java17工程师', skills_required='Python、SQL', location='开封')
+        self.assertEqual([j['title'] for j in self.listed(keyword='java', smart=True, exact_city='开封')['items']],
+                         ['高级Java17工程师'])
+        self.assertEqual(len(self.listed(keyword='SQL', smart=True, exact_city='开封')['items']), 1)
+
+        with db.get_session() as session:
+            for title, tags in [('小程序', 'JavaScript、Python、MySQL'), ('高级Java开发', 'SQL、Python'),
+                                ('全栈', 'JDK17、Python'), ('后端', 'Python、Node.js、Django、MongoDB'),
+                                ('Golang工程师', 'Python、Kubernetes'), ('C++工程师', 'C#、Python')]:
+                session.add(db.CrawledJob(title=title, company_name=self.company, skill_tags=tags.split('、')))
+            session.commit()
+
+        def titles(text, smart=True):
+            args = dict(keyword=text, company=self.company, smart=smart)
+            r = client.get('/api/jobs', headers=self.seeker, params=args)
+            self.assertEqual(r.status_code, 200)
+            return {j['title'] for j in r.json()['data']}
+
+        with patch.object(job_market, '_index', PublicSnapshot(30)):
+            java = {'高级Java开发', '全栈'}
+            self.assertEqual(titles(' Java '), java)
+            self.assertEqual(titles('Java', False), {'高级Java开发', '小程序'})
+            self.assertEqual(titles('JS'), {'小程序'})
+            self.assertEqual(titles('SQL'), {'高级Java开发'})
+            self.assertEqual(titles('Go'), {'Golang工程师'})
+            self.assertEqual(titles('K8s'), {'Golang工程师'})
+            self.assertEqual(titles('C'), set())
+            self.assertEqual(titles('C++'), {'C++工程师'})
+            self.assertEqual(titles('C#'), {'C++工程师'})
+            self.assertEqual(titles('高级'), {'高级Java开发'})
+            self.assertEqual(titles('[a-z]+'), set())
+            r = client.post('/api/match/recommend', headers=self.seeker,
+                            json=dict(skills=['Python'], keyword='jAvA', smart=True, n=50))
+            self.assertEqual({item['title'] for item in r.json()['data'] if item['company'] == self.company}, java)
+            with db.get_session() as session:
+                target = session.query(db.CrawledJob).filter_by(company_name=self.company, title='全栈').one()
+                target.skill_tags = ['JavaScript', 'Python']
+                session.commit()
+            self.assertEqual(titles('Java'), {'高级Java开发'})
+
     def test_same_calendar_days_in_search_recommendations_and_direct_jobs(self):
         from services import job_market
         from time_util import CST
