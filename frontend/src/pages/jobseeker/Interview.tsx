@@ -22,6 +22,7 @@ async function request(path: string, body: unknown, signal: AbortSignal) {
 }
 
 interface Prepared {
+  evidence_scope?:'selected'|'recent'
   context_id:string; target_questions:number; resume_title:string; job_evidence_count:number; question_bank_count:number
 }
 interface Profile { profile_available:boolean; resume_title?:string; target_role?:string }
@@ -38,10 +39,14 @@ function explain(e:unknown, fallback:string) {
 export default function Interview() {
   const { params, setPage, beforeLeave } = JSNav.use()
   const [stage, setStage] = useState<'setup' | 'session' | 'report'>('setup')
-  const [role, setRole] = useState((params.interviewRole || '').slice(0,120))
+  const [role, setRole] = useState((params.interviewRole || '').trim().slice(0,120))
+  const [posting, setPosting] = useState(params.interviewPosting)
   const roleEdited = useRef(false)
-  const selectRole = (value:string) => { roleEdited.current = true; setRole(value.slice(0,120)) }
-  const background = role.trim() === params.interviewRole?.trim() ? params.interviewContext || '' : ''
+  const selectRole = (value:string) => {
+    roleEdited.current = true
+    setPosting(undefined)
+    setRole(value.slice(0,120))
+  }
   const difficulty = '基础'
   const contextId = useRef('')
   const [prepared, setPrepared] = useState<Prepared | null>(null)
@@ -260,13 +265,13 @@ export default function Interview() {
     let full = '', completed = false, interviewDone = false
     try {
       if (starting) {
-        const ready = await request('prepare', { role: role.trim(), target_questions: targetCount }, ctrl.signal)
+        const ready = await request('prepare', { role: role.trim(), target_questions: targetCount, job_id: posting?.id, company: posting?.company }, ctrl.signal)
         if (!alive.current || ctrl.signal.aborted) { closeContext(ready.context_id); return }
         setPrepared(ready); contextId.current = ready.context_id
       }
       const response = await fetch('/api/interview/conversation', { method: 'POST', signal: ctrl.signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('xingtu_token') || ''}` },
-        body: JSON.stringify({ role: role.trim(), background, difficulty, history: nextHistory, context_id: contextId.current }) })
+        body: JSON.stringify({ role: role.trim(), difficulty, history: nextHistory, context_id: contextId.current }) })
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}))
         throw new Error(typeof data.detail === 'string' ? data.detail : '面试服务不可用，请重试。')
@@ -496,6 +501,7 @@ export default function Interview() {
           {profileError ? <div role="alert" className="iv-error">{profileError}
             <button className="iv-link" onClick={() => setProfileRevision(v => v + 1)}>重新读取资料</button></div>
             : <div className="iv-sources">
+              {posting && <div><span>所选岗位</span><span>{posting.company || '按原招聘信息准备'}</span></div>}
               <div><span>个人资料</span><span>{profileLoading ? '正在读取…' : profileInfo?.profile_available ? '已关联' : '暂无，可直接练习'}</span></div>
               <div><span>最近简历</span><span>{profileLoading ? '正在读取…' : profileInfo?.resume_title || '暂无，按岗位要求练习'}</span></div>
             </div>}
@@ -553,7 +559,11 @@ export default function Interview() {
         </>}
         {inRoom && answer && <div className="iv-answer"><strong>你的回答</strong><p>{answer}</p></div>}
         {inRoom && !answer && prepared && <p className="iv-small">
-          {prepared.resume_title ? '已关联简历' : '通用岗位练习'} · {prepared.job_evidence_count} 条岗位证据 · {prepared.question_bank_count} 道匹配题
+          {prepared.resume_title && '已关联简历 · '}
+          {prepared.evidence_scope === 'selected'
+            ? prepared.job_evidence_count ? '参考所选招聘信息' : '原招聘信息暂时无法核对，按岗位方向练习'
+            : prepared.job_evidence_count ? `参考近期 ${prepared.job_evidence_count} 条招聘信息` : '按岗位方向练习'}
+          {prepared.question_bank_count > 0 && ` · ${prepared.question_bank_count} 道专项题`}
         </p>}
         {stage === 'report' && <section aria-label="本次练习反馈" className="iv-results">
           <p role="status" className="iv-hint">{exported ? '已发起下载，可在浏览器的下载列表中查看报告。' : '摄像头与麦克风已关闭。离开页面前可下载报告。'}</p>

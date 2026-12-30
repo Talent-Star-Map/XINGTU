@@ -13,7 +13,7 @@ export interface JSNavParams {
   selectedJobId?: number
   graphSources?: string[]
   interviewRole?: string
-  interviewContext?: string
+  interviewPosting?: { id: number; company?: string }
 }
 
 const NavContext = createContext<{

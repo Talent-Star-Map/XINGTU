@@ -152,6 +152,8 @@ def speech(req: SpeechRequest, me: dict = Depends(require_jobseeker)):
 
 class PrepareRequest(BaseModel):
     role: str = Field(min_length=1, max_length=120)
+    job_id: int | None = Field(default=None, gt=0, le=2147483647)
+    company: str | None = Field(default=None, max_length=200)
     target_questions: int = Field(default=7, ge=6, le=8)
 
 @router.get('/bootstrap')
@@ -160,7 +162,7 @@ def bootstrap(me: dict = Depends(require_jobseeker)):
     try:
         profile = read_profile(me['user_id'])
         return {'target_role': profile.get('basic', {}).get('targetPosition', ''),
-                'resume_title': profile.get('source_resume', {}).get('title', ''),
+                'resume_title': (profile.get('source_resume') or {}).get('title', ''),
                 'skills': profile.get('skills', [])[:8], 'profile_available': bool(profile.get('has_any'))}
     except Exception:
         raise HTTPException(503, '个人资料暂时无法读取，请稍后重试') from None
@@ -169,7 +171,7 @@ def bootstrap(me: dict = Depends(require_jobseeker)):
 def prepare_interview(req: PrepareRequest, me: dict = Depends(require_jobseeker)):
     from services.interview_context import prepare
     try:
-        return prepare(me['user_id'], req.role.strip(), req.target_questions)
+        return prepare(me['user_id'], req.role.strip(), req.target_questions, req.job_id, req.company)
     except HTTPException:
         raise
     except Exception:

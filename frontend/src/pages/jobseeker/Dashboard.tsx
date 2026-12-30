@@ -86,7 +86,10 @@ export default function Dashboard() {
   const showResume = skillsError || skillsLoading ? undefined : recentResumeId
   const browse = () => setPage('match', {matchMode:'browse'})
   const readyToPractice = !!(latest && !pending && canLearn && !remaining.length)
-  const interview = () => setPage('interview', title ? { interviewRole: title } : undefined)
+  const interview = () => setPage('interview', title ? {
+    interviewRole: title,
+    interviewPosting: latest.job_id > 0 ? { id: latest.job_id, company: latest.job_company } : undefined,
+  } : undefined)
 
   function handleClickDiagnosis(item: typeof latest) {
     const target = targetFromHistory(item)

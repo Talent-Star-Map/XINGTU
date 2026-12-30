@@ -100,7 +100,7 @@ export default function JobseekerShell({ onLogout }: Props) {
     if (p !== readHash() && beforeLeave.current && !(await beforeLeave.current())) return
     if (attempt !== navigation.current) return
     if (p === 'interview') {
-      updateParams({ interviewRole:next?.interviewRole, interviewContext:next?.interviewContext })
+      updateParams({ interviewRole:next?.interviewRole, interviewPosting:next?.interviewPosting })
     } else if (next) updateParams(next)
     setPageState(p)
     setMobileMenu(false)
@@ -116,11 +116,11 @@ export default function JobseekerShell({ onLogout }: Props) {
   useEffect(() => {
     setParams(prev => {
       const clearMatch = page !== 'match' && prev.matchMode
-      const clearInterview = page !== 'interview' && (prev.interviewRole || prev.interviewContext)
+      const clearInterview = page !== 'interview' && (prev.interviewRole || prev.interviewPosting)
       const clearTarget = page !== 'resume-center' && prev.resumeTarget
       if (!clearMatch && !clearInterview && !clearTarget) return prev
       return { ...prev, ...(clearMatch && {matchMode:undefined}), ...(clearTarget && {resumeTarget:undefined}),
-        ...(clearInterview && {interviewRole:undefined, interviewContext:undefined}) }
+        ...(clearInterview && {interviewRole:undefined, interviewPosting:undefined}) }
     })
   }, [page])
 
