@@ -5,7 +5,7 @@ import { CareerProvider } from './companion/CareerProvider'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import { useState, useRef, useEffect, useCallback, lazy, type ComponentType } from 'react'
-import { motion } from 'framer-motion'
+import TransientPanel from './TransientPanel'
 import { LayoutDashboard, Share2, Upload, LineChart, BookOpen, TrendingUp, LogOut, Menu, X, Sun, Moon, User, FileText, Activity, BrainCircuit } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { JSNav, type JSPage, type JSNavParams } from '../lib/NavContext'
@@ -158,14 +158,13 @@ export default function JobseekerShell({ onLogout }: Props) {
               <BrandLogo />
               <span className="brand-role-badge text-xs px-3 py-0.5 rounded ml-1.5 font-semibold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>求职者</span>
             </div>
-            <nav className="hidden xl:flex items-center gap-1">
+            <nav className="xt-tabs hidden xl:flex items-center gap-1">
               {navItems.map(item => {
                 const active = page === item.key
                 return (
                   <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => setPage(item.key)}
                     className="relative px-2 py-2 rounded-lg transition-all flex items-center gap-2"
                     style={{ color: active ? 'var(--color-primary)' : 'var(--color-on-surface-variant)' }}>
-                    {active && <motion.div layoutId="js-nav" className="absolute inset-0 rounded-lg" style={{ background: 'var(--color-primary-fixed)' }} transition={{ type: 'spring', stiffness: 400, damping: 30 }} />}
                     <item.icon className="h-5 w-5 relative z-10" />
                     <span className="relative z-10 text-sm font-semibold">{item.label}</span>
                   </button>
@@ -177,8 +176,8 @@ export default function JobseekerShell({ onLogout }: Props) {
             {/* 消息铃铛:左侧,主题切换左边;含未读红点,点开可拖拽改尺寸的小弹窗 */}
             <XiaoguiPet workspace={`jobseeker/${page}`} />
             <MessageBell />
-            <button onClick={toggle} className="p-2.5 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }} aria-label="切换主题">
-              {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            <button onClick={toggle} className="p-2.5 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }} aria-label="切换主题" aria-pressed={theme === 'dark'} title={theme === 'dark' ? '切换到浅色' : '切换到深色'}>
+              {theme === 'dark' ? <Sun className="xt-check-icon h-5 w-5" /> : <Moon className="xt-check-icon h-5 w-5" />}
             </button>
             <div className="relative" data-header-menu="account">
               <button data-header-menu="account" onClick={() => setProfileOpen(!profileOpen)} aria-expanded={profileOpen} aria-label="我的"
@@ -187,60 +186,54 @@ export default function JobseekerShell({ onLogout }: Props) {
                 <div className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>{avatarText}</div>
                 <span className="text-sm font-semibold hidden md:block" style={{ color: 'var(--color-on-surface)' }}>我的</span>
               </button>
-              {profileOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="absolute right-0 top-full mt-2 w-48 rounded-xl border py-1.5 shadow-lg z-50"
-                  style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
-                >
-                  {profileItems.map(item => (
-                    <button key={item.key} onClick={() => { setPage(item.key); setProfileOpen(false) }}
-                      className="flex w-full items-center gap-3 px-4 py-2.5 text-sm transition-colors"
-                      style={menuItemStyle}
-                      onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-surface-container-low)'; e.currentTarget.style.color = 'var(--color-on-surface)' }}
-                      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--color-on-surface-variant)' }}
-                    >
-                      <item.icon className="h-4 w-4" /> {item.label}
-                    </button>
-                  ))}
-                  <div className="my-1 border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
-                  <button onClick={async () => {
-                    if (!beforeLeave.current || await beforeLeave.current()) onLogout()
-                    else setProfileOpen(false)
-                  }}
+              <TransientPanel open={profileOpen}
+                className="absolute right-0 top-full mt-2 w-48 rounded-xl border py-1.5 shadow-lg z-50"
+                style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
+              >
+                {profileItems.map(item => (
+                  <button key={item.key} onClick={() => { setPage(item.key); setProfileOpen(false) }}
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-sm transition-colors"
                     style={menuItemStyle}
-                    onMouseEnter={e => { e.currentTarget.style.color = 'var(--accent-red)' }}
+                    onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-surface-container-low)'; e.currentTarget.style.color = 'var(--color-on-surface)' }}
                     onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--color-on-surface-variant)' }}
                   >
-                    <LogOut className="h-4 w-4" /> 退出登录
+                    <item.icon className="h-4 w-4" /> {item.label}
                   </button>
-                </motion.div>
-              )}
+                ))}
+                <div className="my-1 border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
+                <button onClick={async () => {
+                  if (!beforeLeave.current || await beforeLeave.current()) onLogout()
+                  else setProfileOpen(false)
+                }}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm transition-colors"
+                  style={menuItemStyle}
+                  onMouseEnter={e => { e.currentTarget.style.color = 'var(--accent-red)' }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--color-on-surface-variant)' }}
+                >
+                  <LogOut className="h-4 w-4" /> 退出登录
+                </button>
+              </TransientPanel>
             </div>
             <button data-header-menu="navigation" className="xl:hidden p-2" onClick={() => setMobileMenu(!mobileMenu)}
               style={{ color: 'var(--color-on-surface-variant)' }} aria-label="菜单" aria-expanded={mobileMenu}>
-              {mobileMenu ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              {mobileMenu ? <X className="xt-check-icon h-5 w-5" /> : <Menu className="xt-check-icon h-5 w-5" />}
             </button>
           </div>
         </div>
 
-        {mobileMenu && (
-          <nav data-header-menu="navigation" aria-label="移动导航" className="xt-mobile-menu xl:hidden border-t px-4 py-2 flex flex-col"
-            style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
-            {navItems.map(item => {
-              const active = page === item.key
-              return (
-                <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => setPage(item.key)}
-                  className="flex items-center gap-3 px-2 py-2.5 text-sm font-medium rounded-lg"
-                  style={{ color: active ? 'var(--color-primary)' : 'var(--color-on-surface-variant)', background: active ? 'var(--color-primary-fixed)' : 'transparent' }}>
-                  <item.icon className="h-4 w-4" /> {item.label}
-                </button>
-              )
-            })}
-          </nav>
-        )}
+        <TransientPanel as="nav" open={mobileMenu} data-header-menu="navigation" aria-label="移动导航" className="xt-mobile-menu xl:hidden border-t px-4 py-2 flex flex-col"
+          style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)' }}>
+          {navItems.map(item => {
+            const active = page === item.key
+            return (
+              <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => setPage(item.key)}
+                className="flex items-center gap-3 px-2 py-2.5 text-sm font-medium rounded-lg"
+                style={{ color: active ? 'var(--color-primary)' : 'var(--color-on-surface-variant)', background: active ? 'var(--color-primary-fixed)' : 'transparent' }}>
+                <item.icon className="h-4 w-4" /> {item.label}
+              </button>
+            )
+          })}
+        </TransientPanel>
       </header>
       <main className="flex-1 overflow-y-auto min-h-0">
         <div className="max-w-[1440px] mx-auto h-full">

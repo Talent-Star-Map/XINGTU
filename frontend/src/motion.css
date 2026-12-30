@@ -13,7 +13,7 @@
 @media screen and (prefers-reduced-motion:no-preference) {
   .xt-stat {display:inline-block;animation:xt-fade var(--xt-brief) var(--xt-ease);}
   .xt-screen:not([hidden]) {animation:xt-fade var(--xt-brief) var(--xt-ease);}
-  .xt-pop, .xt-mobile-menu, .editor-export ul, .editor-health > div, .editor-notice {
+  .xt-pop, .editor-export ul, .editor-health > div, .editor-notice {
     animation:xt-in var(--xt-enter) var(--xt-ease);
   }
   dialog[open] {animation:xt-settle var(--xt-brief) var(--xt-ease);}
@@ -62,6 +62,26 @@
   .xt-page-loading {animation:xt-fade var(--xt-brief) var(--xt-ease) backwards;}
 }
 .xt-shell > header {position:relative;}
+.xt-tabs > [aria-current] {background-color:var(--color-primary-fixed);}
+.xt-admin .xt-tabs > [aria-current] {background-color:var(--accent-green-dim);}
+.xt-enterprise .xt-tabs > [aria-current] {background-color:var(--color-surface-container-high);}
+@media (hover:hover) {
+  .xt-tabs > button:hover:not([aria-current]) {background-color:var(--color-surface-container);}
+}
+.xt-flyout[inert] {pointer-events:none;}
+.xt-toast {--xt-offset:4px;}
+@media screen and (prefers-reduced-motion:no-preference) {
+  .xt-flyout {
+    transition:opacity var(--xt-brief) var(--xt-ease), transform var(--xt-brief) var(--xt-ease);
+  }
+  .xt-flyout[inert] {
+    opacity:0;transform:translateY(var(--xt-offset,-4px));
+    transition-duration:var(--xt-press);transition-timing-function:var(--xt-exit);
+  }
+  @starting-style {
+    .xt-flyout:not([inert]) {opacity:0;transform:translateY(var(--xt-offset,-4px));}
+  }
+}
 .xt-mobile-menu {
   position:absolute; inset:100% 0 auto; max-height:calc(100dvh - 4rem); overflow:auto;
   overscroll-behavior:contain; background:var(--color-surface); z-index:10; box-shadow:0 12px 24px rgb(0 15 45 / 9%);

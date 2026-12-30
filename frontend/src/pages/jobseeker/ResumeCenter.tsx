@@ -3,7 +3,7 @@ import { isCompositionKey } from '../../lib/textInput'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, LayoutGrid, List, MoreHorizontal, Plus, Wand2, Pencil, Trash2, Share2, Loader2, FileText, X, Upload, Copy, Video } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
+import TransientPanel from '../../components/TransientPanel'
 import ActionDialog from '../../components/ActionDialog'
 import { DraftConflict } from '../../components/resume/editor/useResumeDraft'
 import ResumeEditor from '../../components/resume/editor/ResumeEditor'
@@ -115,7 +115,7 @@ export default function ResumeCenter() {
   const [templates, setTemplates] = useState<Template[]>([])
   const [resumes, setResumes] = useState<Card[]>([])
   const [loading, setLoading] = useState(true)
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState({ message: '', visible: false })
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [loadError, setLoadError] = useState(false)
   const [creating, setCreating] = useState('')
@@ -210,9 +210,9 @@ export default function ResumeCenter() {
   }, [editing, active])
 
   const showToast = useCallback((msg: string) => {
-    setToast(msg)
     clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(''), 3400)
+    setToast({ message: msg, visible: !!msg })
+    if (msg) toastTimer.current = setTimeout(() => setToast({ message: msg, visible: false }), 3400)
   }, [])
 
   const loadAll = useCallback(async () => {
@@ -425,15 +425,13 @@ export default function ResumeCenter() {
 
   // Toast 挂到 body：编辑器分支会早 return，放在任一分支的 JSX 里都会漏掉另一处
   const toastNode = createPortal(
-    <AnimatePresence>
-      {toast && (
-        <motion.div role="status" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-          className="xt-toast fixed bottom-5 inset-x-0 z-[80] mx-auto w-fit max-w-[92%] pointer-events-none px-4 py-2 rounded-lg text-sm shadow-lg"
-          style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface)' }}>
-          {toast}
-        </motion.div>
-      )}
-    </AnimatePresence>,
+    <div role="status">
+      <TransientPanel open={toast.visible}
+        className="xt-toast fixed bottom-5 inset-x-0 z-[80] mx-auto w-fit max-w-[92%] pointer-events-none px-4 py-2 rounded-lg text-sm shadow-lg"
+        style={{ background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface)' }}>
+        {toast.message}
+      </TransientPanel>
+    </div>,
     document.body,
   )
 

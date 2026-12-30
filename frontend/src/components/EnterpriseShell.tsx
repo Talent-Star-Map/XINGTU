@@ -5,7 +5,7 @@ import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
 import { useEffect, lazy, type ComponentType } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import TransientPanel from './TransientPanel'
 import { LayoutDashboard, Briefcase, Users, TrendingUp, LogOut, Sun, Moon, User, Menu, X, MessageSquare, BarChart3 } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { EPNav, type EPPage } from '../lib/NavContext'
@@ -64,7 +64,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
               <BrandLogo />
               <span className="brand-role-badge text-xs px-3 py-0.5 rounded ml-1.5 font-semibold" style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>企业版</span>
             </div>
-            <nav className="hidden xl:flex items-center gap-0.5 xl:gap-1.5">
+            <nav className="xt-tabs hidden xl:flex items-center gap-0.5 xl:gap-1.5">
               {navItems.map(item => {
                 const active = page === item.key
                 return (
@@ -72,14 +72,6 @@ export default function EnterpriseShell({ onLogout }: Props) {
                     className="relative px-2.5 xl:px-4 py-2.5 rounded-md transition-colors flex items-center gap-2 whitespace-nowrap"
                     style={{ color: active ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)' }}
                   >
-                    {active && (
-                      <motion.div
-                        layoutId="ep-nav"
-                        className="absolute inset-0 rounded-md"
-                        style={{ background: 'var(--color-surface-container-high)' }}
-                        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                      />
-                    )}
                     <item.icon className="h-5 w-5 relative z-10 shrink-0" />
                     <span className="relative z-10 text-[13px] xl:text-[15px] font-medium whitespace-nowrap">{item.label}</span>
                     {/* 消息未读徽标 */}
@@ -97,8 +89,8 @@ export default function EnterpriseShell({ onLogout }: Props) {
 
           <div className="flex items-center gap-2">
             <XiaoguiPet workspace={`enterprise/${page}`} />
-            <button onClick={toggle} aria-label="切换主题" className="p-3 rounded-md transition-colors hover:bg-[var(--color-surface-container-high)]" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {theme === 'dark' ? <Sun className="h-6 w-6" /> : <Moon className="h-6 w-6" />}
+            <button onClick={toggle} aria-label="切换主题" aria-pressed={theme === 'dark'} title={theme === 'dark' ? '切换到浅色' : '切换到深色'} className="p-3 rounded-md transition-colors hover:bg-[var(--color-surface-container-high)]" style={{ color: 'var(--color-on-surface-variant)' }}>
+              {theme === 'dark' ? <Sun className="xt-check-icon h-6 w-6" /> : <Moon className="xt-check-icon h-6 w-6" />}
             </button>
             <div className="relative" data-header-menu="account">
               <button data-header-menu="account"
@@ -111,65 +103,57 @@ export default function EnterpriseShell({ onLogout }: Props) {
                   企
                 </div>
               </button>
-              <AnimatePresence>
-                {profileOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.15 }}
-                    className="absolute right-0 top-full mt-1.5 w-56 rounded-lg border py-2 z-50"
-                    style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
-                  >
-                    <button
-                      onClick={() => { setPage('company'); setProfileOpen(false) }}
-                      className="flex w-full items-center gap-3 px-5 py-3 text-base transition-colors hover:bg-[var(--color-surface-container-high)]"
-                      style={{ color: 'var(--color-on-surface)' }}
-                    >
-                      <User className="h-5 w-5" /> 企业信息
-                    </button>
-                    <div className="my-1 border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
-                    <button
-                      onClick={async () => { if (!beforeLeave.current || await beforeLeave.current()) onLogout() }}
-                      className="flex w-full items-center gap-3 px-5 py-3 text-base transition-colors hover:bg-[var(--color-surface-container-high)]"
-                      style={{ color: 'var(--color-on-surface)' }}
-                    >
-                      <LogOut className="h-5 w-5" /> 退出登录
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <TransientPanel open={profileOpen}
+                className="absolute right-0 top-full mt-1.5 w-56 rounded-lg border py-2 z-50"
+                style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}
+              >
+                <button
+                  onClick={() => { setPage('company'); setProfileOpen(false) }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-base transition-colors hover:bg-[var(--color-surface-container-high)]"
+                  style={{ color: 'var(--color-on-surface)' }}
+                >
+                  <User className="h-5 w-5" /> 企业信息
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
+                <button
+                  onClick={async () => { if (!beforeLeave.current || await beforeLeave.current()) onLogout() }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-base transition-colors hover:bg-[var(--color-surface-container-high)]"
+                  style={{ color: 'var(--color-on-surface)' }}
+                >
+                  <LogOut className="h-5 w-5" /> 退出登录
+                </button>
+              </TransientPanel>
             </div>
             <button data-header-menu="navigation" aria-label="菜单" aria-expanded={mobileMenu} className="xl:hidden p-2" onClick={() => setMobileMenu(!mobileMenu)} style={{ color: 'var(--color-on-surface-variant)' }}>
-              {mobileMenu ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+              {mobileMenu ? <X className="xt-check-icon h-6 w-6" /> : <Menu className="xt-check-icon h-6 w-6" />}
             </button>
           </div>
         </div>
 
-        {mobileMenu && (
-            <nav data-header-menu="navigation" aria-label="企业移动导航" className="xt-mobile-menu xl:hidden border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
-              <div className="px-4 py-2 flex flex-col gap-1">
-                {navItems.map(item => {
-                  const active = page === item.key
-                  return (
-                    <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => { setPage(item.key); setMobileMenu(false) }}
-                      className="flex items-center gap-2 px-4 py-2.5 rounded-md text-base font-medium"
-                      style={{
-                        background: active ? 'var(--color-surface-container-high)' : 'transparent',
-                        color: active ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)'
-                      }}
-                    >
-                      <item.icon className="h-5 w-5" /> {item.label}
-                      {item.key === 'messages' && unreadCount > 0 && (
-                        <span className="inline-flex items-center justify-center min-w-[18px] h-4.5 px-1 rounded-full text-xs font-bold"
-                          style={{ background: 'var(--accent-red-strong)', color: 'var(--color-on-error)' }}>
-                          {unreadCount > 99 ? '99+' : unreadCount}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </nav>
-        )}
+        <TransientPanel as="nav" open={mobileMenu} data-header-menu="navigation" aria-label="企业移动导航" className="xt-mobile-menu xl:hidden border-t" style={{ borderColor: 'var(--color-outline-variant)' }}>
+          <div className="px-4 py-2 flex flex-col gap-1">
+            {navItems.map(item => {
+              const active = page === item.key
+              return (
+                <button key={item.key} aria-current={active ? 'page' : undefined} onClick={() => { setPage(item.key); setMobileMenu(false) }}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-md text-base font-medium"
+                  style={{
+                    background: active ? 'var(--color-surface-container-high)' : 'transparent',
+                    color: active ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)'
+                  }}
+                >
+                  <item.icon className="h-5 w-5" /> {item.label}
+                  {item.key === 'messages' && unreadCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[18px] h-4.5 px-1 rounded-full text-xs font-bold"
+                      style={{ background: 'var(--accent-red-strong)', color: 'var(--color-on-error)' }}>
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </TransientPanel>
       </header>
 
       {/* ── 主内容区 ── */}
