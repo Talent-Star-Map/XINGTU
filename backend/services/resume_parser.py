@@ -7,6 +7,7 @@ import re, json, os
 import unicodedata
 import PyPDF2
 from services.evidence_extraction import SkillTerms, header_target, verify_skill_quote
+from services.skill_synonyms import SKILL_TRANSLATIONS
 
 # 某些字体将普通汉字映射成同形部首。仅转换这部分，保留原文的公式和单位。
 _PDF_RADICALS = {cp: unicodedata.normalize('NFKC', chr(cp)) for cp in range(0x2f00, 0x2fd6)}
@@ -233,6 +234,9 @@ _RESUME_TERMS = SkillTerms([
     # 公有云与云基础设施
     'GCP', 'Azure', 'EC2', 'S3', 'Lambda', 'VPC', 'CloudFormation',
     'CloudWatch', 'EKS', 'AKS', 'Serverless Framework',
+    # 研发协作和测试工具
+    'Jira', 'JUnit', 'JVM', 'MLOps', 'OAuth', 'Spring Security', 'WebSocket', 'Shell Scripting',
+    'MyBatis-Plus', 'Tailwind CSS', '分布式训练',
     # 安全/测试
     '渗透测试', 'Burp Suite', 'Metasploit', 'Selenium', 'JMeter', 'Postman',
     'OWASP', 'Nessus', 'Wireshark', 'Appium', 'LoadRunner', 'SonarQube',
@@ -310,8 +314,9 @@ def rule_based_extract(text: str) -> dict:
             if result['name']:
                 break
 
-    hits = _RESUME_TERMS.find(text, resume=True)
+    hits = _RESUME_TERMS.find(text, resume=True, declared=_DECLARED_SKILLS)
     found = [label for label in _RESUME_TERMS.names.values() if label in hits]
+    found.extend(label for label in hits if label.lower() not in _RESUME_TERMS.names)
     result['skills'] = found
 
     # 学历（中英双写法：英文简历写 Bachelor/Master/PhD）
@@ -579,6 +584,13 @@ _JD_SKILLS = [
 ]
 
 _JOB_TERMS = SkillTerms(_JD_SKILLS)
+
+# Only supplement explicit skill fields. Reading a job title or a department
+# in a paragraph is not evidence of the applicant's ability.
+_DECLARED_SKILLS = frozenset(
+    (set(_JOB_TERMS.names) | set(SKILL_TRANSLATIONS.values()) | {'数据分析', '高可用'})
+    - _RESUME_TERMS.names.keys()
+)
 
 
 def _jd_rule_extract(text: str) -> list[tuple[str, list[str]]]:

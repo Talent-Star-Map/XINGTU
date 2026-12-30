@@ -4,7 +4,7 @@ import json
 import math
 import re
 
-SCORE_VERSION = 'v4.0.0-shared'
+SCORE_VERSION = 'v4.1.0-shared'
 WEIGHTS = {'skill': .40, 'experience': .20, 'education': .15, 'location': .15, 'salary': .10}
 
 

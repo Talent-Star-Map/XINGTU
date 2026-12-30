@@ -13,17 +13,52 @@ _VERSIONED = frozenset('python java vue react angular html css c++ php swift'.sp
 _CONTACT = re.compile(r'(?:https?://|www\.)[^\s，。；、]+|(?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9.-]+', re.I | re.ASCII)
 _CLAUSE = re.compile(r'[^。！？;\n；]+')
 _STATEMENT = re.compile(
-    r'(?P<exclude>不熟悉|不掌握|不懂|不会(?:使用)?|不负责|'
-    r'(?:尚未|未|没|没有|从未)(?:使用|用过|接触|掌握|学过|参与)|'
-    r'(?:希望|期望|计划|准备|打算|即将|想)(?:学习?|掌握|从事|应聘)|'
-    r'(?:队友|同组同学|其他成员|其他同学|组员|同事)(?:主要)?(?:负责|实现|使用|开发)|'
+    r'(?P<exclude>不熟悉|不懂|不会(?:使用)?|不负责|'
+    r'(?:待学|待掌握|期望|目标|待提升)技能[ \t]*[：:]|'
+    r'(?:尚未|未|不|没有?|从未)(?:熟练)?(?:使用|用过|接触|掌握|学过|参与)(?:的?技能[ \t]*[：:])?|'
+    r'(?:希望|期望|计划|准备|打算|即将|想)(?:熟练)?(?:学习?|掌握|使用|从事|应聘)(?:的?技能[ \t]*[：:])?|'
+    r'(?:队友|同组同学|其他成员|团队成员|其他同学|组员|同事)(?:主要|熟练)?(?:负责|实现|使用|开发|掌握)|'
     r'(?:意向岗位|求职目标|求职意向|目标岗位|期望岗位|应聘岗位|应聘|求职)[ \t]*[：:]|'
-    r'(?:no experience (?:with|in)|plan to learn)\b)|'
+    r"\b(?:no experience (?:with|in)|plan to learn|(?:never|not|haven't|hasn't) (?:used|using|proficient in)|"
+    r'(?:my |our )?(?:teammates?|colleagues?) (?:uses?|used|implemented|managed|built))\b)|'
     r'(?:本人|我)(?:主要|独立)?(?:负责|使用|用|实现|完成|开发|掌握)|'
     r'熟练掌握|熟练使用|技能[ \t]*[：:]|[。；;！？\n|｜]|\.(?=\s)|'
-    r'[，,][ \t]*(?:掌握|熟悉|擅长|已?使用|精通|负责)',
+    r'[，,][ \t]*(?:掌握|熟悉|擅长|(?:实际)?已?使用|精通|负责)',
     re.I,
 )
+
+
+# Broad words such as "security" only count as standalone entries in a
+# declared skills list. Limit a standalone heading to the very next line.
+_DECLARATION = re.compile(
+    r'(?:技能|技术栈|\bskills?)[ \t]*(?:[:：][ \t]*(?:\r?\n)?|\r?\n)|'
+    r'熟练(?:掌握|使用)|掌握|熟悉|擅长|精通|\bproficient in\b', re.I)
+_LIST = re.compile(r'[^。！？；;\n|｜]+')
+_ITEM = re.compile(r'[^,，、]+')
+
+
+def _listed_skills(clean, vocabulary):
+    """Return one spelling of each recognized item, as written in the list."""
+    names = {}
+    consumed = 0
+    for marker in _DECLARATION.finditer(clean):
+        if marker.start() < consumed:
+            continue
+        line = _LIST.match(clean, marker.end())
+        if not line:
+            continue
+        consumed = line.end()
+        for item in _ITEM.finditer(clean, line.start(), line.end()):
+            raw = item[0].strip().removesuffix('.')
+            # A comma can introduce another verb. Keep known compounds (IDS/IPS)
+            # intact before treating a slash as a separator.
+            if prefix := _DECLARATION.match(raw):
+                raw = raw[prefix.end():].strip()
+            parts = (raw,) if raw.lower() in vocabulary else raw.split('/')
+            for name in map(str.strip, parts):
+                if name.lower() in vocabulary:
+                    names.setdefault(name.lower(), name)
+    return names.values()
 
 
 def _mask(match):
@@ -97,11 +132,16 @@ class SkillTerms:
             branches.append(r'(?<![a-z0-9])(?:' + '|'.join(latin) + r')(?![a-z0-9])')
         self.pattern = re.compile('|'.join(branches), re.I | re.ASCII) if branches else None
 
-    def find(self, text: str, *, resume=False):
+    def find(self, text: str, *, resume=False, declared=None):
         found = {}
         if self.pattern is None:
             return found
         clean = _CONTACT.sub(_mask, _claims_only(text) if resume else text)
+        if resume and declared:
+            # Reuse the masked text so contacts, goals and other people's
+            # responsibilities cannot reappear via a second extraction path.
+            for name in _listed_skills(clean, declared):
+                found[name] = [name]
         for clause in _CLAUSE.finditer(clean):
             for hit in self.pattern.finditer(clean, clause.start(), clause.end()):
                 key = hit[0].lower()

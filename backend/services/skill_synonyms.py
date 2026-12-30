@@ -14,7 +14,20 @@ from typing import Optional
 # 同义词表：标准名 → 变体列表
 # ──────────────────────────────────────────────
 
+# Direct translations shared by vacancy tags, personal claims and exact matching.
+# Preserve the spelling used in the source document when presenting evidence.
+SKILL_TRANSLATIONS = {
+    'API Testing': '接口测试', 'Unit Testing': '单元测试', 'Regression Testing': '回归测试',
+    'Performance Testing': '性能测试', 'Test Automation': '自动化测试', 'Code Review': '代码评审',
+    'Feature Engineering': '特征工程', 'Distributed Training': '分布式训练',
+    'User Research': '用户研究', 'Competitive Analysis': '竞品分析', 'System Design': '系统设计',
+    'Query Optimization': '查询优化', 'Performance Optimization': '性能优化',
+    'Performance Tuning': '性能调优', 'Cost Optimization': '成本优化',
+    'Load Balancing': '负载均衡', 'Auto Scaling': '自动伸缩',
+}
+
 SYNONYM_MAP: dict[str, list[str]] = {
+    **{en.lower(): [cn] for en, cn in SKILL_TRANSLATIONS.items()},
     # ── 编程语言 ──
     "java": ["java8", "java11", "java17", "java21", "jdk", "jdk8", "jdk17"],
     "python": ["python3", "py3", "python2", "py2"],

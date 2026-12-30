@@ -6,7 +6,7 @@ supports its own family, never the converse.
 """
 import re
 
-from services.skill_synonyms import ADJACENT_SKILLS, SYNONYM_MAP, VERSIONED_SKILL
+from services.skill_synonyms import ADJACENT_SKILLS, SKILL_TRANSLATIONS, SYNONYM_MAP, VERSIONED_SKILL
 
 
 # Only these complete alias groups are specific enough for matching.
@@ -19,6 +19,7 @@ keras scikit-learn pandas numpy 数据科学 agent langchain aigc docker
 rocketmq 分布式 高并发 restful graphql websocket grpc
 android flutter uni-app markdown 办公软件 excel ppt word
 """.split() + ['tailwind css', 'spring cloud', 'sql server', 'high availability', 'react native', 'power bi']
+_GROUPS.extend(name.lower() for name in SKILL_TRANSLATIONS)
 _SPECIFIC = {
     'mybatis': ['mybatis 框架', 'mybatis框架'], 'hibernate': ['hibernate框架'],
     'java': ['jdk'], 'javascript': ['js'], 'c++': ['cpp', 'c plus plus'],
@@ -44,7 +45,7 @@ _SPECIFIC = {
     'ios': ['ios开发'], '小程序': ['miniprogram', '小程序开发'],
     '网络安全': ['cybersecurity'], '渗透测试': ['penetration testing', 'pentest'],
     '区块链': ['blockchain'], '物联网': ['iot', 'internet of things'],
-    'ar': ['增强现实'], 'vr': ['虚拟现实'], 'shell': ['shell脚本', 'shell编程'],
+    'ar': ['增强现实'], 'vr': ['虚拟现实'], 'shell': ['shell脚本', 'shell编程', 'shell scripting'],
 }
 _ALIASES = {name.casefold(): group for group in _GROUPS for name in SYNONYM_MAP[group]}
 _ALIASES.update({name.casefold(): group for group, names in _SPECIFIC.items() for name in names})

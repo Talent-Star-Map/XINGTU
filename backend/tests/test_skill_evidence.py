@@ -63,6 +63,34 @@ class SkillEvidenceTests(unittest.TestCase):
         alone = parser.extract_jd_skills('React Native 和 MySQL，I go to the library.')
         self.assertCountEqual(alone['skills'], ['react native', 'mysql'])
 
+    def test_resume_list_uses_job_terms_without_promoting_prose(self):
+        row = parser.rule_based_extract(
+            'Skills: User Research, API Testing, Query Optimization\n'
+            '专业技能：Jira、用户研究、接口测试、特征工程、数据分析、MLOps。'
+            '未熟练掌握 SQL、Vue；队友负责 Spring Security。'
+            "My teammate used JUnit. I haven't used Redis. 计划学习的技能：SQL、TDD。")
+        self.assertCountEqual(row['skills'], ['User Research', 'API Testing', 'Query Optimization',
+                                              'Jira', '用户研究', '接口测试', '特征工程', '数据分析', 'MLOps'])
+        self.assertEqual(parser.rule_based_extract(
+            'Security is handled by other teams. We rest after work. '
+            '职位名称：数据分析师。用户研究报告将另行提供。技能：虚构词、User Researcher')['skills'], [])
+
+    def test_repeated_verbs_slashes_and_capitalization(self):
+        source = ('团队成员使用 Jira，计划掌握的技能：Python、SQL。\n'
+                  '熟练掌握用户研究/接口测试，熟悉 Query Optimization、IDS/IPS、QUERY OPTIMIZATION。')
+        skills = parser.rule_based_extract(source)['skills']
+        self.assertCountEqual(skills, ['用户研究', '接口测试', 'Query Optimization', 'IDS/IPS'])
+        self.assertTrue(all(row['found'] for row in trace_skills(skills, source)))
+
+    def test_plans_and_others_stay_out_of_evidence(self):
+        source = ('尚未熟练使用 Jira、SQL，想熟练掌握 Python。'
+                  '同事熟练掌握 Redis。I plan to learn TDD. I use Excel.')
+        self.assertEqual(parser.rule_based_extract(source)['skills'], ['Excel'])
+        self.assertFalse(any(s['found'] for s in trace_skills(['SQL', 'Python', 'Jira', 'Redis', 'TDD'], source)))
+        self.assertCountEqual(parser.rule_based_extract(
+            '计划学习 SQL，实际已使用 Jira。专业技能\n用户研究、API Testing。')['skills'],
+            ['Jira', '用户研究', 'API Testing'])
+
     def test_model_cannot_invent_credentials_or_erase_local_skills(self):
         source = ('姓名：王示例\n手机：13800000000\n我负责课程平台，使用 JavaScript 和 FluxDBX。'
                   '团队同事负责 Kafka。\n' + '练习。'*2300 + '使用 MySQL。')

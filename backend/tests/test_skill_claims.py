@@ -55,6 +55,16 @@ class EvidenceTests(unittest.TestCase):
                 with self.subTest(source=source, target=target):
                     self.assert_matching(source, target, False)
 
+    def test_translated_skill_names_are_evidence_not_adjacent_work(self):
+        for cn, en in [('特征工程', 'Feature Engineering'), ('接口测试', 'API Testing'),
+                       ('用户研究', 'User Research'), ('查询优化', 'Query Optimization'),
+                       ('负载均衡', 'Load Balancing'), ('Shell脚本', 'Shell Scripting')]:
+            self.assert_matching(cn, en, True)
+            self.assert_matching(en, cn, True)
+        for a, b in [('系统设计', 'System Testing'), ('用户研究', 'Data Analysis'),
+                     ('单元测试', 'Test Automation'), ('高并发', 'High Availability')]:
+            self.assert_matching(a, b, False)
+
     def test_version_is_a_directional_claim(self):
         for a, b in [('Vue 3', 'Vue'), ('Python 3.11', 'Python3'), ('K8s', 'Kubernetes'),
                      ('Py3.11', 'Python'), ('JS', 'JavaScript'), ('C++17', 'cpp'),
