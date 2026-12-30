@@ -10,6 +10,8 @@ export default defineConfig(({ mode }) => {
       name: 'xingtu-province-outlines',
       buildStart() { this.addWatchFile(prepareMap(__dirname)) },
     }],
+    // Keep shared icons together across lazy workspaces and list/detail transitions.
+    build: { rollupOptions: { output: { manualChunks: { icons: ['lucide-react'] } } } },
     server: {
       host: '127.0.0.1',
       port: 5173,

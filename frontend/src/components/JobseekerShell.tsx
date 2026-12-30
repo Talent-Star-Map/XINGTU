@@ -1,4 +1,5 @@
 import PageBoundary from './PageBoundary'
+import JSDashboard from '../pages/jobseeker/Dashboard'
 import { useHeaderMenus } from './useHeaderMenus'
 import { CareerProvider } from './companion/CareerProvider'
 import XiaoguiPet from './companion/XiaoguiPet'
@@ -36,7 +37,6 @@ const navItems: { key: JSPage; icon: any; label: string }[] = [
 
 // 页面按需加载：进入哪个页面才下载哪个页面的代码，
 // 避免首屏一次性加载图谱(Three.js)/简历编辑器等重库
-const JSDashboard = lazy(() => import('../pages/jobseeker/Dashboard'))
 const JSJobGraphPage = lazy(() => import('../pages/jobseeker/JobGraphPage'))
 const JSAIChatPage = lazy(() => import('../pages/jobseeker/AIChatPage'))
 const JSInterview = lazy(() => import('../pages/jobseeker/Interview'))

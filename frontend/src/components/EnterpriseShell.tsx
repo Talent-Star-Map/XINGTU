@@ -1,4 +1,5 @@
 import { useUnreadBadge } from './useUnreadBadge'
+import EPDashboard from '../pages/enterprise/Dashboard'
 import PageBoundary from './PageBoundary'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
@@ -24,7 +25,6 @@ const navItems: { key: Page; icon: any; label: string }[] = [
 ]
 
 // 页面按需加载，避免首屏一次性加载全部业务代码
-const EPDashboard = lazy(() => import('../pages/enterprise/Dashboard'))
 const EPBoard = lazy(() => import('../pages/enterprise/MarketBoard'))
 const EPJobs = lazy(() => import('../pages/enterprise/JobManage'))
 const EPTalent = lazy(() => import('../pages/enterprise/TalentSearch'))

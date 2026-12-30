@@ -1,4 +1,5 @@
 import PageBoundary from './PageBoundary'
+import AdminDashboard from '../pages/admin/AdminDashboard'
 import { useHeaderMenus } from './useHeaderMenus'
 import XiaoguiPet from './companion/XiaoguiPet'
 import BrandLogo from './BrandLogo'
@@ -10,7 +11,6 @@ import { useTheme } from './ThemeProvider'
 import { adminPages, adminGroups, groupForPage, readAdminPage, type AdminPage as Page, type AdminGroup } from '../lib/adminNavigation'
 
 // 页面按需加载，避免首屏一次性加载全部管理端代码
-const AdminDashboard = lazy(() => import('../pages/admin/AdminDashboard'))
 const QualityDashboard = lazy(() => import('../pages/enterprise/QualityDashboard'))
 const AdminUserManage = lazy(() => import('../pages/admin/AdminUserManage'))
 const AdminJobManage = lazy(() => import('../pages/admin/AdminJobManage'))
