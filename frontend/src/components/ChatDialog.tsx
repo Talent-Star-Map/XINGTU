@@ -1,7 +1,8 @@
 import { isCompositionKey } from '../lib/textInput'
-import { useState, useEffect, useRef, useLayoutEffect } from 'react'
+import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react'
 import { X, Send, Loader2 } from 'lucide-react'
 
+import { useMessageDrafts, type Draft } from '../lib/MessageDrafts'
 import { useMessageHistory } from './useMessageHistory'
 
 interface Candidate {
@@ -20,19 +21,15 @@ interface ChatDialogProps {
   role?: 'enterprise' | 'jobseeker'
 }
 
-// Drafts never leave this tab. A late acknowledgement belongs to its original conversation.
-type Draft = { value: string; pending?: Promise<void>; warning?: string }
-const drafts = new Map<string, Draft>()
-
 export default function ChatDialog(props: ChatDialogProps) {
   if (!props.open) return null
-  let user
-  try { user = JSON.parse(localStorage.getItem('xingtu_user') || 'null') } catch { return null }
-  const id = [props.role || 'enterprise', user?.id, props.matchRecordId].join(':')
+  const id = [props.role || 'enterprise', props.matchRecordId].join(':')
   return <Conversation key={id} {...props} id={id} />
 }
 
 function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterprise' }: ChatDialogProps & { id: string }) {
+  const drafts = useMessageDrafts()
+  const [reconciled, setReconciled] = useState(false)
   const [draft] = useState<Draft>(() => drafts.get(id) || { value: '' })
   const [waiting] = useState(() => draft.pending)
   const [initializing, setInitializing] = useState(!!waiting)
@@ -64,34 +61,52 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
     return () => { open = false }
   }, [draft, waiting])
 
-  function edit(text: string) {
+  const edit = useCallback((text: string) => {
+    setReconciled(false)
+    draft.afterId = undefined
     draft.value = text
     draft.warning = undefined
     if (text) drafts.set(id, draft)
     else drafts.delete(id)
     warn(undefined)
     setInput(text)
-  }
+  }, [drafts, id, draft])
+
+  useEffect(() => {
+    if (sending || !ready || draft.afterId === undefined) return
+    const after = draft.afterId
+    if (messages.some(m => m.id > after && m.sender_type === role && m.content === draft.value.trim())) {
+      edit('')
+      setReconciled(true)
+    }
+  }, [draft, edit, messages, ready, role, sending])
 
   function handleSend() {
     const content = input.trim()
     if (!content || !ready || draft.pending) return
+    const after = draft.afterId ?? messages[messages.length - 1]?.id ?? 0
     setSending(true)
     warn(undefined)
     draft.pending = fetch(apiBase + '/messages', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ match_record_id: matchRecordId, content }),
+      body: JSON.stringify({ match_record_id: matchRecordId, content, after_id: after }),
       signal: AbortSignal.timeout(30000),
     }).then(async r => {
+      if (r.status >= 500) throw Error()
       const result = await r.json()
       if (!r.ok || !result.success || !result.data?.id) {
-        draft.warning = '发送失败，内容已保留。请稍后重试。'
+        if (result.error?.code === 'SEND_MESSAGE_ERROR') throw Error()
+        draft.warning = r.status === 403 ? '企业暂时无法沟通，消息已保留。'
+          : [404, 409].includes(r.status) ? '岗位或会话已变化，消息已保留。请刷新后重新确认。'
+          : '发送失败，内容已保留。请稍后重试。'
         return
       }
       history.sent({ ...result.data, content, sender_type: role })
       edit('')
     }).catch(() => {
-      draft.warning = '未确认是否送达。请先重新打开会话核对，避免重复发送。'
+      draft.afterId = after
+      draft.warning = '暂未确认发送结果，原文已保留。请先核对消息记录。'
+      history.refresh()
     }).finally(() => {
       draft.pending = undefined
       warn(draft.warning)
@@ -175,6 +190,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
           {error === 'past' ? '更早消息暂时无法读取。' : '消息暂时无法更新。'}
           <button className="underline p-2" onClick={history.refresh}>重试</button>
         </p>}
+        {reconciled && <p className="px-5 pb-2 text-sm" role="status">已在记录中找到这条消息，无需重发。</p>}
         {warning && <p className="px-5 pb-2 text-sm" role="alert">{warning}</p>}
         <div className="shrink-0 px-6 py-4 border-t flex items-center gap-3"
           style={{ borderColor: 'var(--color-outline-variant)' }}>

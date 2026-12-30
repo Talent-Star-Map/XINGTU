@@ -9,8 +9,8 @@ import json
 
 from auth_guard import require_enterprise, require_admin
 from services.enterprise_verification import VerificationSubmission, submit, require_approved_enterprise, lock_enterprise
-from database import get_session, CrawledJob, Job, Jobseeker, MatchRecord, Message, JobPublication, JobSaveReceipt
-from services.conversations import ReadWindow, history, inbox, mark_incoming, unread_count
+from database import get_session, CrawledJob, Job, Jobseeker, MatchRecord, JobPublication, JobSaveReceipt
+from services.conversations import ReadWindow, SendMessageReq, begin_delivery, deliver, history, inbox, mark_incoming, unread_count
 from services.posting_evidence import comparable_pay, recruitment_filter
 from database import get_neo4j_driver
 from services import candidate_pool, direct_jobs
@@ -601,12 +601,6 @@ def _status_label(status: str) -> str:
 
 # ─── 沟通消息 API ─────────────────────────────────────────────────────
 
-class SendMessageReq(BaseModel):
-    """发送消息请求体"""
-    match_record_id: int = Field(..., description='关联的匹配记录 ID')
-    content: str = Field(..., min_length=1, max_length=2000, description='消息内容')
-
-
 @router.get('/messages/{match_record_id}')
 def get_messages(match_record_id: int, ent: dict = Depends(require_enterprise),
                  page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200),
@@ -653,6 +647,7 @@ def send_message(req: SendMessageReq, ent: dict = Depends(require_enterprise)):
     """
     session = get_session()
     try:
+        begin_delivery(session, req)
         mr = _own_record(session, req.match_record_id, ent['user_id'])
 
         require_approved_enterprise(session, ent['user_id'])
@@ -666,33 +661,10 @@ def send_message(req: SendMessageReq, ent: dict = Depends(require_enterprise)):
                 raise HTTPException(409, '当前岗位或匹配条件已变化，请刷新候选人列表')
         if not req.content.strip():
             raise HTTPException(422, '请先输入消息')
-        msg = Message(
-            match_record_id=req.match_record_id,
-            sender_type='enterprise',   # 企业端发送
-            sender_id=ent['user_id'],   # 发送者是企业（此前误记成了岗位 id）
-            content=req.content,
-            is_read=0,
-        )
-        session.add(msg)
-
-        # 首次沟通时更新匹配状态
         if mr.status != 'communicating':
             mr.status = 'communicating'
             mr.updated_at = func.now()
-
-        session.commit()
-        session.refresh(msg)
-
-        return {
-            'success': True,
-            'data': {
-                'id': msg.id,
-                'sender_type': msg.sender_type,
-                'content': msg.content,
-                'created_at': fmt(msg.created_at, '%Y-%m-%d %H:%M:%S'),
-            },
-            'message': '消息已发送',
-        }
+        return deliver(session, req, 'enterprise', ent['user_id'])
     except HTTPException:
         raise
     except Exception as e:

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Send, ExternalLink, CheckCircle2, Building, X } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
+import { useMessageDrafts } from '../../lib/MessageDrafts'
 import ChatDialog from '../ChatDialog'
 import ActionDialog from '../ActionDialog'
 
@@ -31,13 +32,18 @@ function destination(url: string | undefined) {
   return null
 }
 
-type Props = { job: ApplyJob; onRefresh: () => void; draft?: string; onDraft?: (message: string) => void }
+type Props = { job: ApplyJob; onRefresh: () => void }
 
 export default function ApplyJobCard(props: Props) {
   return <Contact key={props.job.reference ?? props.job.id} {...props} />
 }
 
-function Contact({ job, onRefresh, draft, onDraft }: Props) {
+function Contact({ job, onRefresh }: Props) {
+  const drafts = useMessageDrafts()
+  const defaultMessage = `您好，我对贵司「${job.title}」岗位很感兴趣，想了解招聘要求和应聘流程。`
+  // Never transfer a greeting to a new recipient, role or publication.
+  const scope = JSON.stringify([job.reference ?? job.id, job.title, job.company, job.location])
+  const draftKey = (recipient: number) => `greeting:${recipient}:${scope}`
   const { setPage } = JSNav.use()
   const direct = job.reference ? 'direct/' + encodeURIComponent(job.reference) : ''
   const [channel, setChannel] = useState<ChannelData | null>(null)
@@ -49,7 +55,14 @@ function Contact({ job, onRefresh, draft, onDraft }: Props) {
   const [delivery, setDelivery] = useState<'unsent' | 'unknown'>()
   const view = useRef<HTMLButtonElement>(null)
   const [tip, setTip] = useState('')
-  const [message, setMessage] = useState(draft ?? `您好，我对贵司「${job.title}」岗位很感兴趣，想了解招聘要求和应聘流程。`)
+  const [message, setMessage] = useState(defaultMessage)
+  function edit(value: string) {
+    setMessage(value)
+    if (!channel?.enterprise_id) return
+    const key = draftKey(channel.enterprise_id)
+    if (value === defaultMessage) drafts.delete(key)
+    else drafts.set(key, { value })
+  }
   const pending = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -71,6 +84,11 @@ function Contact({ job, onRefresh, draft, onDraft }: Props) {
         } else if (next.closed) {
           setUnavailable('closed')
         } else {
+          const saved = next.enterprise_id ? drafts.get(draftKey(next.enterprise_id)) : undefined
+          if (saved) {
+            setMessage(saved.value)
+            if (next.applied && saved.value.trim()) setDelivery('unknown')
+          } else if (!check.recipient) setMessage(defaultMessage)
           setChannel(next)
         }
       })
@@ -101,6 +119,7 @@ function Contact({ job, onRefresh, draft, onDraft }: Props) {
       const result = await response.json()
       if (pending.current !== op) return
       if (response.ok && result.success) {
+        if (!result.data?.existing) drafts.delete(draftKey(channel.enterprise_id))
         setChannel({ ...channel, applied: true, match_record_id: result.data?.match_record_id })
         setDelivery(result.data?.existing ? 'unsent' : undefined)
         setOpen(false)
@@ -165,7 +184,7 @@ function Contact({ job, onRefresh, draft, onDraft }: Props) {
       </> : <p className="text-sm">暂时没有可用的应聘渠道。</p>}
 
       {(delivery === 'unsent' || (delivery === 'unknown' && (unavailable || channel?.applied))) && <label className="block text-sm">
-        {delivery === 'unsent' ? '这条消息未发送，可先复制保留。' : '发送时连接中断，请先核对聊天记录。'}
+        {delivery === 'unsent' ? '这条消息未发送，可先复制保留。' : '已保留原文，请先核对聊天记录，避免重复发送。'}
         <textarea className="mt-2 w-full rounded-lg border p-2 text-base" readOnly value={message}
           onFocus={event => event.currentTarget.select()} />
       </label>}
@@ -178,7 +197,7 @@ function Contact({ job, onRefresh, draft, onDraft }: Props) {
           <p className="text-sm">{job.title}</p>
           <textarea className="w-full border rounded-lg p-3 text-base" rows={4} maxLength={2000} value={message}
             style={{ borderColor: 'var(--color-outline-variant)' }} aria-label="发给企业的消息"
-            onChange={e => { setMessage(e.target.value); onDraft?.(e.target.value) }} disabled={sending} />
+            onChange={e => edit(e.target.value)} disabled={sending} />
           <p className="text-sm text-[var(--color-on-surface-variant)]">这次只发送上面的消息，不附带简历文件。</p>
           {tip && <p role="alert" className="text-sm">{tip}</p>}
           <div className="flex gap-3 items-center">

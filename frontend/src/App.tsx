@@ -1,4 +1,5 @@
-import { useState, useCallback, useEffect, lazy } from 'react'
+import { useState, useCallback, useEffect, useMemo, lazy } from 'react'
+import { MessageDrafts, type Draft } from './lib/MessageDrafts'
 import PageBoundary from './components/PageBoundary'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import RoleSelect from './pages/RoleSelect'
@@ -34,6 +35,7 @@ function readSession(): { token: string; role: Role } | null {
 export default function App() {
   const [user, setUser] = useState(readSession)
   const navigate = useNavigate()
+  const drafts = useMemo(() => new Map<string, Draft>(), [user])
 
   // 同一浏览器共享登录态。切换账号时卸载前一个人的工作区，保留公开分享和打印页。
   useEffect(() => {
@@ -82,33 +84,35 @@ export default function App() {
     <div className="relative h-full w-full" style={{ background: 'var(--color-background)', color: 'var(--color-on-surface)' }}>
       <div className="star-field" />
       <div className="relative z-10 h-full w-full">
-        <PageBoundary key={user?.role ?? 'guest'}>
-          {/* 排版页只在浏览器本地接收已授权的导出快照。 */}
-          <Routes>
-            <Route path="/companion" element={<><CompanionRoom />{!user && <XiaoguiPet />}</>} />
-            <Route path="/print/:token" element={<ResumePrint />} />
-            {/* /share/:token — 简历中心生成的公开分享链接，免登录查看 */}
-            <Route path="/share/:token" element={<SharedResume />} />
-            {!user ? (
-              <>
-                <Route element={<RoleSelect />}>
-                  <Route path="/" element={null} />
-                  <Route path="/login/:role" element={<Login onLogin={handleLogin} />} />
-                </Route>
-                <Route path="*" element={<Navigate to="/" />} />
-              </>
-            ) : user.role === 'jobseeker' ? (
-              <>
-                <Route path="/resume-reader" element={<ResumeAttachmentReader key={user.token} />} />
-                <Route path="*" element={<JobseekerShell key={user.token} onLogout={handleLogout} />} />
-              </>
-            ) : user.role === 'admin' ? (
-              <Route path="*" element={<AdminShell key={user.token} onLogout={handleLogout} />} />
-            ) : (
-              <Route path="*" element={<EnterpriseShell key={user.token} onLogout={handleLogout} />} />
-            )}
-          </Routes>
-        </PageBoundary>
+        <MessageDrafts.Provider value={drafts}>
+          <PageBoundary key={user?.role ?? 'guest'}>
+            {/* 排版页只在浏览器本地接收已授权的导出快照。 */}
+            <Routes>
+              <Route path="/companion" element={<><CompanionRoom />{!user && <XiaoguiPet />}</>} />
+              <Route path="/print/:token" element={<ResumePrint />} />
+              {/* /share/:token — 简历中心生成的公开分享链接，免登录查看 */}
+              <Route path="/share/:token" element={<SharedResume />} />
+              {!user ? (
+                <>
+                  <Route element={<RoleSelect />}>
+                    <Route path="/" element={null} />
+                    <Route path="/login/:role" element={<Login onLogin={handleLogin} />} />
+                  </Route>
+                  <Route path="*" element={<Navigate to="/" />} />
+                </>
+              ) : user.role === 'jobseeker' ? (
+                <>
+                  <Route path="/resume-reader" element={<ResumeAttachmentReader key={user.token} />} />
+                  <Route path="*" element={<JobseekerShell key={user.token} onLogout={handleLogout} />} />
+                </>
+              ) : user.role === 'admin' ? (
+                <Route path="*" element={<AdminShell key={user.token} onLogout={handleLogout} />} />
+              ) : (
+                <Route path="*" element={<EnterpriseShell key={user.token} onLogout={handleLogout} />} />
+              )}
+            </Routes>
+          </PageBoundary>
+        </MessageDrafts.Provider>
       </div>
     </div>
   )

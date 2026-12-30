@@ -13,14 +13,11 @@
 """
 
 from fastapi import APIRouter, Query, Depends, HTTPException
-from pydantic import BaseModel, Field
 
 from auth_guard import require_jobseeker
-from database import get_session, Job, MatchRecord, Message
-from services.conversations import ReadWindow, history, inbox, mark_incoming, unread_count
+from database import get_session, Job, MatchRecord
+from services.conversations import ReadWindow, SendMessageReq, begin_delivery, deliver, history, inbox, mark_incoming, unread_count
 from services.enterprise_verification import require_approved_enterprise
-# 库里存的是 UTC，返回前统一转北京时间，否则消息时间差 8 小时
-from time_util import fmt
 
 router = APIRouter(prefix='/api/jobseeker', tags=['jobseeker-msg'])
 
@@ -78,16 +75,12 @@ def get_messages(match_record_id: int, me: dict = Depends(require_jobseeker),
         session.close()
 
 
-class SeekerSendReq(BaseModel):
-    match_record_id: int = Field(...)
-    content: str = Field(..., min_length=1, max_length=2000)
-
-
 @router.post('/messages')
-def send_message(req: SeekerSendReq, me: dict = Depends(require_jobseeker)):
+def send_message(req: SendMessageReq, me: dict = Depends(require_jobseeker)):
     """求职者发消息 — 发送者身份取自 token，不接受前端传 user id"""
     session = get_session()
     try:
+        begin_delivery(session, req)
         mr = _own_record(session, req.match_record_id, me['user_id'])
         job = session.get(Job, mr.job_id)
         if job is None:
@@ -95,17 +88,9 @@ def send_message(req: SeekerSendReq, me: dict = Depends(require_jobseeker)):
         require_approved_enterprise(session, job.enterprise_id)
         if not req.content.strip():
             raise HTTPException(422, '请先输入消息')
-        msg = Message(match_record_id=req.match_record_id, sender_type='jobseeker',
-                      sender_id=me['user_id'], content=req.content, is_read=0)
-        session.add(msg)
         if mr.status == 'pending':
             mr.status = 'communicating'
-        session.commit()
-        session.refresh(msg)
-        return {'success': True, 'data': {'id': msg.id, 'sender_type': msg.sender_type,
-                                          'content': msg.content,
-                                          'created_at': fmt(msg.created_at, '%Y-%m-%d %H:%M:%S')},
-                'message': '消息已发送'}
+        return deliver(session, req, 'jobseeker', me['user_id'])
     except HTTPException:
         raise
     except Exception as e:

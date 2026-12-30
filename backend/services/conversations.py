@@ -1,6 +1,6 @@
 """Owner-scoped inbox projections shared by jobseekers and employers."""
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func
+from sqlalchemy import LargeBinary, case, cast, func
 from sqlalchemy.orm import load_only
 
 from database import Enterprise, Job, Jobseeker, MatchRecord, Message
@@ -98,6 +98,47 @@ def history(session, record, page, size, *, latest=False, before=None, after=Non
         'content': m.content, 'is_read': m.is_read,
         'created_at': fmt(m.created_at, '%Y-%m-%d %H:%M:%S'),
     } for m in rows], 'total': total, 'page': page, 'size': size, 'has_older': older, 'has_newer': newer}
+
+
+class SendMessageReq(BaseModel):
+    match_record_id: int
+    content: str = Field(..., min_length=1, max_length=2000)
+    after_id: int | None = Field(None, ge=0, le=2_147_483_647)
+
+
+def begin_delivery(session, request):
+    # Limit the isolation change to this checkout. Ownership checks can precede
+    # the employer lock. Once acquired, a plain read must see the last sender's
+    # commit without placing next-key locks on unrelated conversations.
+    if request.after_id is not None and session.get_bind().dialect.name == 'mysql':
+        session.connection(execution_options={'isolation_level': 'READ COMMITTED'})
+
+
+def deliver(session, request, role, owner):
+    """Call after checking ownership and locking the approved employer.
+
+    Replaying an interrupted send can acknowledge a matching message *after*
+    the original view. An intentional repeat after seeing it is a new message.
+    Clients without a cursor keep the previous append-only behavior.
+    """
+    message = None
+    if request.after_id is not None:
+        # Binary comparison keeps case, diacritics and trailing spaces significant.
+        message = (session.query(Message)
+                   .filter(Message.match_record_id == request.match_record_id,
+                           Message.id > request.after_id,
+                           Message.sender_type == role, Message.sender_id == owner,
+                           cast(Message.content, LargeBinary) == request.content.encode('utf-8'))
+                   .order_by(Message.id.desc()).first())
+    if message is None:
+        message = Message(match_record_id=request.match_record_id, sender_type=role,
+                          sender_id=owner, content=request.content, is_read=0)
+        session.add(message)
+        session.flush()
+    data = {'id': message.id, 'sender_type': message.sender_type, 'content': message.content,
+            'created_at': fmt(message.created_at, '%Y-%m-%d %H:%M:%S')}
+    session.commit()
+    return {'success': True, 'data': data, 'message': '消息已发送'}
 
 
 class ReadWindow(BaseModel):

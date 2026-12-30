@@ -16,7 +16,7 @@ def button(scope, name):
 def exercise(browser, width):
     fixture = DirectJobs()
     fixture.setUp()
-    errors, attempts = [], []
+    errors, attempts, replies = [], [], []
     title = fixture.role['title']
     origin = os.getenv('DIRECT_TEST_ORIGIN', 'http://127.0.0.1:5173').rstrip('/')
     assert urlsplit(origin).hostname in {'localhost', '127.0.0.1'}
@@ -38,6 +38,11 @@ def exercise(browser, width):
                                         '/api/enterprise/messages', '/api/jobseeker/messages',
                                         '/api/match/recommend', '/api/learning/skills')):
                 return call.fulfill(json={'success': True, 'data': []})
+            reply = req.method == 'POST' and url.path == '/api/jobseeker/messages'
+            if reply:
+                replies.append(req.post_data_json)
+                if len(replies) == 3:  # Lost before the server saw the request.
+                    return call.abort()
             response = client.request(req.method, url.path + '?' + url.query, headers=auth,
                                       json=req.post_data_json if req.post_data else None)
             if req.method == 'POST' and (url.path == fixture.path or url.path.startswith('/api/apply/direct/')):
@@ -45,6 +50,9 @@ def exercise(browser, width):
                 if response.is_success and response.json()['success'] and attempts.count(url.path) == 1:
                     # The write reached the server. Only its acknowledgement is lost.
                     return call.abort()
+            if reply and len(replies) == 1:
+                assert response.json()['success']
+                return call.abort()  # Only the server's acknowledgement was lost.
             return call.fulfill(status=response.status_code, json=response.json())
 
         page.route('**/*', respond)
@@ -89,10 +97,60 @@ def exercise(browser, width):
     heading.click()
     button(opening, '联系企业').click()
     expect(text).to_have_value(greeting)
+    button(dialog, '取消').click()
+    search.fill('另一个岗位')
+    expect(heading).to_have_count(0)
+    search.fill(title)
+    heading.click()
+    button(opening, '联系企业').click()
+    expect(text).to_have_value(greeting)
     button(dialog, '确认发送消息').evaluate('b => { b.click(); b.click() }')
     button(opening, '查看沟通消息').click()
     expect(candidate.get_by_role('log').get_by_text(greeting, exact=True)).to_have_count(1)
     assert len(attempts) == 2
+    chat = candidate.get_by_role('dialog')
+    field = chat.get_by_label('输入消息')
+    sent = '周二可以面试。'
+    field.fill(sent)
+    button(chat, '发送').evaluate('b => { b.click(); b.click() }')
+    log = chat.get_by_role('log')
+    expect(log.get_by_text(sent, exact=True)).to_have_count(1)
+    expect(field).to_have_value('')
+    expect(chat.get_by_text('已在记录中找到这条消息，无需重发。')).to_be_visible()
+    assert len(replies) == 1
+    candidate.keyboard.press('Escape')
+    button(opening, '查看沟通消息').click()
+    expect(log.get_by_text(sent, exact=True)).to_have_count(1)
+    expect(field).to_have_value('')
+    # Repeating the same text after seeing it is intentional.
+    field.fill(sent)
+    field.press('Enter')
+    expect(log.get_by_text(sent, exact=True)).to_have_count(2)
+    assert replies[1]['after_id'] > replies[0]['after_id']
+    kept = '暂时无法连网。'
+    field.fill(kept)
+    button(chat, '发送').click()
+    expect(chat.get_by_role('alert')).to_contain_text('原文已保留')
+    candidate.keyboard.press('Escape')
+    button(opening, '查看沟通消息').click()
+    expect(field).to_have_value(kept)
+    button(chat, '发送').click()
+    expect(log.get_by_text(kept, exact=True)).to_have_count(1)
+    assert len(replies) == 4 and replies[2] == replies[3]
+    field.fill('不应跟随新的登录状态')
+    assert not candidate.evaluate("""() => [localStorage,sessionStorage].some(s =>
+        Object.values(s).some(v => v.includes('不应跟随新的登录状态')))""")
+    # Same account signs in again in a second tab. Even that session must start fresh.
+    candidate.evaluate("""() => {
+      localStorage.xingtu_token = 'fixture-2'
+      dispatchEvent(new StorageEvent('storage', {key:'xingtu_token'}))
+    }""")
+    expect(chat).to_have_count(0)
+    search.fill(title)
+    heading.click()
+    button(opening, '查看沟通消息').click()
+    expect(log.get_by_text(kept, exact=True)).to_have_count(1)
+    expect(field).to_have_value('')
     candidate.keyboard.press('Escape')
     # A second HR session has edited this job since the list was loaded.
     saved = client.get(fixture.path, headers=fixture.hr).json()['data']['jobs'][0]

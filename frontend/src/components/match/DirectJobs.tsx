@@ -23,7 +23,6 @@ export type DirectResults = {items: Opening[]; has_more: boolean}
 function OpeningRow({ job, reload }: {job: Opening; reload: () => void}) {
   const [open, setOpen] = useState(false)
   const id = useId()
-  const [draft, setDraft] = useState<string>()
   return <article className="xt-direct">
     <h3>
       <button aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
@@ -47,7 +46,7 @@ function OpeningRow({ job, reload }: {job: Opening; reload: () => void}) {
       <p className="whitespace-pre-wrap text-sm leading-relaxed">{job.description}</p>
       <div className="xt-inquiry">
         <Suspense fallback={<p className="xt-muted text-sm" role="status">正在确认联系渠道…</p>}>
-          <ApplyJobCard job={job} onRefresh={reload} draft={draft} onDraft={setDraft} />
+          <ApplyJobCard job={job} onRefresh={reload} />
         </Suspense>
       </div>
     </div>}

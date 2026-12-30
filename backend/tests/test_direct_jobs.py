@@ -291,6 +291,39 @@ class DirectJobs(unittest.TestCase):
             self.assertFalse(self.details(job)['listed'])
             self.assertIn(self.post().status_code, [403,409])
 
+    def test_recovery_uses_sender_conversation_and_last_observed_message(self):
+        self.post()
+        url = '/api/apply/direct/' + self.listed()['items'][0]['reference']
+        record = client.post(url, headers=self.seeker, json=self.greeting()).json()['data']['match_record_id']
+
+        def send(role, sender, body):
+            return client.post('/api/' + role + '/messages', headers=sender,
+                               json={'match_record_id': record, **body})
+
+        text = '下午三点可以吗？'
+        req = dict(content=text, after_id=0)
+        ids = set()
+        for role, auth in [('jobseeker', self.seeker), ('enterprise', self.hr)]:
+            self.assertEqual(send(role, header(role, 9500000), req).status_code, 404)
+            self.assertEqual(send(role, auth, dict(content=text, after_id=-1)).status_code, 422)
+            first = send(role, auth, req).json()['data']
+            self.assertEqual(first['sender_type'], role)
+            self.assertEqual(send(role, auth, req).json()['data'], first)
+            second = send(role, auth, {**req, 'after_id': first['id']}).json()['data']
+            self.assertGreater(second['id'], first['id'])
+            ids.update((first['id'], second['id']))
+        self.assertEqual(len(ids), 4)
+        # Older clients can intentionally repeat a message without a cursor.
+        for _ in range(2):
+            ids.add(send('jobseeker', self.seeker, dict(content=text)).json()['data']['id'])
+        self.assertEqual(len(ids), 6)
+        with db.get_session() as session:
+            self.assertEqual(session.query(db.Message).filter_by(match_record_id=record, content=text).count(), 6)
+            session.get(db.EnterpriseVerification, self.org).status = 'rejected'
+            session.commit()
+        for role, auth in [('jobseeker', self.seeker), ('enterprise', self.hr)]:
+            self.assertEqual(send(role, auth, req).status_code, 403)
+
     def test_pages_and_contact_without_qualification_or_identity_leak(self):
         for i in range(4):
             self.post(salary_min=11+i)
