@@ -79,6 +79,7 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
   const [revision, retry] = useState(0)
   const latest = useRef(0)
   const tail = useRef(true)
+  const viewport = useRef<{ width: number; height: number } | null>(null)
   const anchor = useRef<{ node: HTMLElement; y: number } | null>(null)
   const pastRequest = useRef<AbortController | null>(null)
   useReceipts(list, '/api/' + role + '/messages/read?match_record_id=' + record, messages)
@@ -163,6 +164,18 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
     tail.current = true
     setMore(false)
   }
+  // A growing composer or a resized window changes the space left for messages.
+  // Keep the bottom pinned only if the reader hasn't scrolled up.
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const resize = new ResizeObserver(() => {
+      viewport.current = { width: el.clientWidth, height: el.clientHeight }
+      if (tail.current && !anchor.current) el.scrollTop = el.scrollHeight
+    })
+    resize.observe(el)
+    return () => resize.disconnect()
+  }, [])
   useLayoutEffect(() => {
     const saved = anchor.current
     if (!list.current) return
@@ -174,6 +187,11 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
   function scrolled() {
     const el = list.current
     if (!el) return
+    // Replacing selected text can clamp scrollTop before ResizeObserver fires.
+    // Wait for the new box before interpreting that event as scrolling away.
+    const previous = viewport.current
+    if (tail.current && previous &&
+        (el.clientHeight !== previous.height || el.clientWidth !== previous.width)) return
     tail.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
     if (tail.current && more) setMore(false)
   }

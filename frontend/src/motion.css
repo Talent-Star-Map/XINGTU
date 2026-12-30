@@ -132,13 +132,33 @@
   font-size:.7rem; line-height:1.2rem; font-weight:650; color:var(--color-on-error);
   background:var(--accent-red-strong); font-variant-numeric:tabular-nums;
 }
-.xt-transcript {overflow-anchor:none;}
+.xt-transcript {overflow-anchor:none;contain:layout paint;}
 .xt-chat-dialog {
   margin:auto; width:min(36rem,calc(100vw - 1.5rem));height:min(600px,calc(100dvh - 2rem));
   padding:0;max-width:none;max-height:none;overflow:hidden; color:var(--color-on-surface);
-  border-color:var(--color-outline-variant);background:var(--color-surface);
+  border:1px solid var(--color-outline-variant);background:var(--color-surface);
 }
-.xt-chat-dialog::backdrop {background:rgb(9 15 34 / .42);}
+.xt-bubble {background:var(--color-surface-container-high);color:var(--color-on-surface);border-end-start-radius:.38rem;}
+.xt-bubble[data-mine] {
+  color:var(--color-on-primary);background:var(--color-primary);
+  border-end-start-radius:1rem;border-end-end-radius:.38rem;
+}
+.xt-chat-field {
+  field-sizing:content;resize:none;line-height:1.375rem;
+  min-height:2.75rem;max-height:clamp(2.75rem,22dvh,8.25rem);
+  padding-block:.625rem;overscroll-behavior:contain;
+}
+@supports not (field-sizing:content) {
+  .xt-chat-field {height:clamp(2.75rem,12dvh,4.125rem);}
+}
+@media (max-height:440px) {
+  .xt-chat-dialog > div > div:not(.xt-transcript) {padding-block:.35rem;}
+  .xt-chat-field {max-height:3.9rem;}
+  .xt-chat-dialog>div {overflow:auto;}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .xt-bubble[data-new] {animation:xt-in var(--xt-brief) var(--xt-ease);}
+}
 @media (max-width:640px) {
   .xt-inbox {position:fixed; inset:4.3rem .6rem auto; margin:0; width:auto !important; height:min(520px,100dvh - 5rem) !important; max-width:none;}
   .xt-resize {display:none;}

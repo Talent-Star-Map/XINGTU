@@ -1,9 +1,10 @@
 import { isCompositionKey } from '../lib/textInput'
-import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react'
+import { useState, useEffect, useRef, memo, useCallback } from 'react'
 import { X, Send, Loader2 } from 'lucide-react'
 
 import { useMessageDrafts, type Draft } from '../lib/MessageDrafts'
-import { useMessageHistory } from './useMessageHistory'
+import ActionDialog from './ActionDialog'
+import { useMessageHistory, type Message } from './useMessageHistory'
 
 interface Candidate {
   id: number
@@ -35,18 +36,12 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
   const [initializing, setInitializing] = useState(!!waiting)
   const history = useMessageHistory(role, matchRecordId, initializing)
   const { messages, ready, error } = history
-  const [input, setInput] = useState(draft.value)
+  // Let the browser retain caret, selection, undo and IME state while typing.
+  const [hasText, setHasText] = useState(() => !!draft.value.trim())
   const [sending, setSending] = useState(!!draft.pending)
   const [warning, warn] = useState(draft.warning)
-  const dialog = useRef<HTMLDialogElement>(null)
-  const field = useRef<HTMLInputElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
   const apiBase = '/api/' + role
-
-  useLayoutEffect(() => {
-    const el = dialog.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
 
   useEffect(() => {
     if (!waiting) return
@@ -54,7 +49,8 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
     waiting.then(() => {
       if (!open) return
       setSending(false)
-      setInput(draft.value)
+      if (field.current) field.current.value = draft.value
+      setHasText(!!draft.value.trim())
       warn(draft.warning)
       setInitializing(false)
     })
@@ -69,7 +65,8 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
     if (text) drafts.set(id, draft)
     else drafts.delete(id)
     warn(undefined)
-    setInput(text)
+    if (field.current && field.current.value !== text) field.current.value = text
+    setHasText(!!text.trim())
   }, [drafts, id, draft])
 
   useEffect(() => {
@@ -82,7 +79,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
   }, [draft, edit, messages, ready, role, sending])
 
   function handleSend() {
-    const content = input.trim()
+    const content = draft.value.trim()
     if (!content || !ready || draft.pending) return
     const after = draft.afterId ?? messages[messages.length - 1]?.id ?? 0
     setSending(true)
@@ -111,14 +108,12 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
       draft.pending = undefined
       warn(draft.warning)
       setSending(false)
-      if (dialog.current?.open) field.current?.focus({ preventScroll: true })
+      if (document.activeElement === document.body) field.current?.focus({ preventScroll: true })
     })
   }
 
   return (
-    <dialog ref={dialog} className="xt-chat-dialog rounded-2xl border" aria-label={'与' + candidate.name + '沟通'}
-      onCancel={e => { e.preventDefault(); onClose() }}
-      onClick={e => { if (e.target === dialog.current) onClose() }}>
+    <ActionDialog label={'与' + candidate.name + '沟通'} className="xt-chat-dialog" onClose={onClose}>
       <div className="h-full flex flex-col overflow-hidden">
         {/* 头部 */}
         <div className="flex items-center justify-between px-6 py-4 border-b shrink-0"
@@ -126,7 +121,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
           <div className="min-w-0 flex items-center gap-3">
             <div className="shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-base font-semibold"
               style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>
-              {candidate.name[0]}
+              {Array.from(candidate.name)[0]}
             </div>
             <div className="min-w-0">
               <p className="truncate text-base font-medium" style={{ color: 'var(--color-on-surface)' }}>{candidate.name}</p>
@@ -135,7 +130,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
               </p>
             </div>
           </div>
-          <button aria-label="关闭对话" onClick={onClose} className="shrink-0 p-2 rounded-lg transition-colors hover:bg-[var(--color-surface-container-high)]">
+          <button aria-label="关闭对话" onClick={onClose} className="shrink-0 size-11 grid place-items-center rounded-lg transition-colors hover:bg-[var(--color-surface-container-high)]">
             <X className="h-5 w-5" style={{ color: 'var(--color-on-surface-variant)' }} />
           </button>
         </div>
@@ -158,30 +153,8 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
               <Loader2 className="h-5 w-5 animate-spin" />
               <span className="text-base">加载消息</span>
             </div>
-          ) : messages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-2">
-              <p className="text-base" style={{ color: 'var(--color-on-surface-variant)' }}>暂无消息</p>
-              <p className="text-sm" style={{ color: 'var(--color-on-surface-variant)', opacity: 0.6 }}>发送第一条消息开始沟通</p>
-            </div>
           ) : (
-            messages.map(msg => {
-              const isMine = msg.sender_type === role
-              return (
-                <div key={msg.id} data-bubble={msg.id} data-incoming={!isMine && !msg.is_read ? msg.id : undefined} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-base`}
-                    style={{
-                      minWidth: 0,
-                      background: isMine ? 'var(--color-primary)' : 'var(--color-surface-container-high)',
-                      color: isMine ? 'var(--color-on-primary, white)' : 'var(--color-on-surface)',
-                    }}>
-                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.content}</p>
-                    <p className="text-xs mt-1 opacity-60 text-right">
-                      {msg.created_at?.slice(11, 16) || ''}
-                    </p>
-                  </div>
-                </div>
-              )
-            })
+            <MessageRows messages={messages} role={role} />
           )}
         </div>
 
@@ -192,31 +165,60 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
         </p>}
         {reconciled && <p className="px-5 pb-2 text-sm" role="status">已在记录中找到这条消息，无需重发。</p>}
         {warning && <p className="px-5 pb-2 text-sm" role="alert">{warning}</p>}
-        <div className="shrink-0 px-6 py-4 border-t flex items-center gap-3"
+        <div className="shrink-0 px-6 py-4 border-t flex items-end gap-2"
           style={{ borderColor: 'var(--color-outline-variant)' }}>
-          <input
-            ref={field} value={input} maxLength={2000} aria-label="输入消息"
+          <textarea rows={1} enterKeyHint="send" title="回车发送，Shift + 回车换行"
+            ref={field} defaultValue={draft.value} maxLength={2000} aria-label="输入消息"
             onChange={e => edit(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && !isCompositionKey(e.nativeEvent) && !e.repeat) {
+              if (e.key === 'Enter' && !e.shiftKey && !isCompositionKey(e.nativeEvent)) {
                 e.preventDefault()
-                handleSend()
+                if (!e.repeat) handleSend()
               }
             }}
             placeholder="输入消息" readOnly={sending}
-            className="min-w-0 flex-1 h-11 px-4 rounded-lg border text-base outline-none focus:border-[color:var(--color-primary)] disabled:opacity-50"
+            className="xt-chat-field min-w-0 flex-1 px-3 rounded-xl border text-base"
             style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}
           />
           <button
             onClick={handleSend}
-            aria-label={sending ? '发送中' : '发送'} disabled={!input.trim() || sending || !ready}
-            className="shrink-0 h-11 w-11 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
+            aria-label={sending ? '发送中' : '发送'} disabled={!hasText || sending || !ready}
+            className="shrink-0 h-11 w-11 rounded-xl flex items-center justify-center transition-colors disabled:opacity-50"
             style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary, white)' }}
           >
             {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
           </button>
         </div>
       </div>
-    </dialog>
+    </ActionDialog>
   )
 }
+
+// Editing a draft should not revisit every loaded message on each keystroke.
+const MessageRows = memo(function MessageRows({ messages, role }: {
+  messages: Message[]
+  role: 'jobseeker' | 'enterprise'
+}) {
+  const [openedAt] = useState(() => messages[messages.length - 1]?.id ?? 0)
+  if (!messages.length) return <div className="text-center py-20 space-y-1">
+    <p>还没有消息</p>
+    <p className="text-sm text-[var(--color-on-surface-variant)]">发条消息，开始沟通</p>
+  </div>
+  return messages.map(msg => <Bubble key={msg.id} message={msg} mine={msg.sender_type === role}
+    fresh={msg.id > openedAt && msg === messages[messages.length - 1]} />)
+})
+
+const Bubble = memo(function Bubble({ message, mine, fresh }: {
+  message: Message
+  mine: boolean
+  fresh: boolean
+}) {
+  return <div data-bubble={message.id} data-incoming={!mine && !message.is_read ? message.id : undefined}
+    className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+    <div className="xt-bubble min-w-0 max-w-[82%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-base"
+      data-new={fresh || undefined} data-mine={mine || undefined}>
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
+      <p className="text-xs tabular-nums mt-1 text-right">{message.created_at?.slice(11, 16)}</p>
+    </div>
+  </div>
+})
