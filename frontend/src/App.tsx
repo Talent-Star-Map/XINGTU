@@ -85,7 +85,7 @@ export default function App() {
         <PageBoundary key={user?.role ?? 'guest'}>
           {/* 排版页只在浏览器本地接收已授权的导出快照。 */}
           <Routes>
-            <Route path="/companion" element={<CompanionRoom />} />
+            <Route path="/companion" element={<><CompanionRoom />{!user && <XiaoguiPet />}</>} />
             <Route path="/print/:token" element={<ResumePrint />} />
             {/* /share/:token — 简历中心生成的公开分享链接，免登录查看 */}
             <Route path="/share/:token" element={<SharedResume />} />
@@ -110,7 +110,6 @@ export default function App() {
           </Routes>
         </PageBoundary>
       </div>
-      {!user && <XiaoguiPet />}
     </div>
   )
 }

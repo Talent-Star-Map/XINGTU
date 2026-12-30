@@ -96,7 +96,7 @@ export default function EnterpriseShell({ onLogout }: Props) {
           </div>
 
           <div className="flex items-center gap-2">
-            <XiaoguiPet inHeader compact={page === 'market' || page === 'board' || page === 'messages'} />
+            <XiaoguiPet workspace={`enterprise/${page}`} />
             <button onClick={toggle} aria-label="切换主题" className="p-3 rounded-md transition-colors hover:bg-[var(--color-surface-container-high)]" style={{ color: 'var(--color-on-surface-variant)' }}>
               {theme === 'dark' ? <Sun className="h-6 w-6" /> : <Moon className="h-6 w-6" />}
             </button>

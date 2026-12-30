@@ -2,7 +2,7 @@ import { isCompositionKey } from '../../lib/textInput'
 import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
-import { Hand, Moon, Utensils, Footprints, Minimize2, X, RotateCcw } from 'lucide-react'
+import { Hand, Moon, Utensils, Footprints, Minimize2, X, RotateCcw, PanelTop, PictureInPicture2 } from 'lucide-react'
 import { clampPetPosition, PET_DEFAULTS, PET_LABELS, PET_SIZES, PET_PANEL_SCALES, PET_STORAGE_KEY, petAsset, readPetPreferences, type PetAction, type PetPreferences, type Point } from '../../lib/companion'
 import PetMotionSurface, { displayPetAction, type PetCommand, type PetMotionAvailability } from './PetMotionSurface'
 import type { MotionSnapshot } from '../../lib/companionMotion'
@@ -61,11 +61,15 @@ function defaultPosition(size: number): Point {
 
 const smallScreen = '(max-width: 820px), (max-height: 440px)'
 
-export default function XiaoguiPet({ inHeader = false, compact = false }: { inHeader?: boolean; compact?: boolean }) {
-  const { pathname, hash } = useLocation()
-  const focusedTask = /^#\/(ai-chat|resume-center|interview|messages)(?:\?|$)/.test(hash)
+export default function XiaoguiPet({ workspace, guestDock }: { workspace?: string; guestDock?: boolean }) {
+  const { pathname } = useLocation()
+  const dockPage = guestDock ? pathname : workspace
+  const inHeader = !!dockPage
+  const focusedTask = /^jobseeker\/(ai-chat|resume-center|interview|messages)$/.test(workspace ?? '')
   const [small, setSmall] = useState(() => matchMedia(smallScreen).matches)
-  const docked = inHeader && (small || compact || /^#\/(skill-graph|my-skill-graph|match|diagnosis|job-detail|learning|trend)(?:\?|$)/.test(hash))
+  // A deliberate float belongs only to this page. Never restore it over another task.
+  const [floatingOn, setFloatingOn] = useState<string>()
+  const docked = inHeader && (small || floatingOn !== dockPage)
   const desktopCompanion = useDesktopCompanion()
   const [preferences, setPreferences] = useState<PetPreferences>(loadPreferences)
   const [position, setPosition] = useState<Point>(() => clampToViewport(preferences.position || defaultPosition(PET_SIZES[preferences.size]), PET_SIZES[preferences.size]))
@@ -87,12 +91,13 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   const dock = useRef<HTMLButtonElement>(null)
   const moved = useRef(false)
   const focusTab = useRef(false)
+  const focusTrigger = useRef(false)
   const size = PET_SIZES[preferences.size]
   const effectiveSize = docked ? 36 : preferences.collapsed ? 52 : size
   const [view, setView] = useState(petViewport)
   const panelBase = Math.max(1, Math.min(360, view.width - 24))
   const panelScale = docked || panelBase < 360 ? 1 : Math.max(1, Math.min(PET_PANEL_SCALES[preferences.size], (view.width - 24) / panelBase))
-  const enabled = (inHeader || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
+  const enabled = (!!workspace || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
   const chatActive = enabled && open && (docked || !preferences.collapsed) && panelMode === 'chat'
   const [chatVisited, setChatVisited] = useState(false)
   useEffect(() => {
@@ -123,6 +128,30 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
   }, [size, docked, animated, view])
 
   useEffect(() => () => { clearTimeout(bubbleTimer.current) }, [])
+
+  useLayoutEffect(() => {
+    if (floatingOn && (floatingOn !== dockPage || small || !enabled)) {
+      setFloatingOn(undefined)
+      setBubble('')
+      if (floatingOn !== dockPage) setOpen(false)
+    }
+    if (focusTrigger.current && enabled) {
+      focusTrigger.current = false
+      const trigger = docked ? dock.current : root.current?.querySelector<HTMLButtonElement>('.xiaogui-character')
+      trigger?.focus({ preventScroll: true })
+    }
+  }, [docked, floatingOn, dockPage, small, enabled])
+
+  const placeOnPage = (floating: boolean) => {
+    if (floating) {
+      setPreferences(p => p.collapsed ? { ...p, collapsed: false } : p)
+      setPosition(p => clampToViewport(p, size))
+    }
+    focusTrigger.current = true
+    setOpen(false)
+    setBubble('')
+    setFloatingOn(floating ? dockPage : undefined)
+  }
 
   useEffect(() => {
     if (!enabled || (preferences.collapsed && !docked)) {
@@ -175,9 +204,9 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
 
   const closePanel = useCallback(() => {
     setOpen(false)
-    const trigger = dock.current || root.current?.querySelector<HTMLButtonElement>('.xiaogui-character')
+    const trigger = docked ? dock.current : root.current?.querySelector<HTMLButtonElement>('.xiaogui-character')
     trigger?.focus({ preventScroll: true })
-  }, [])
+  }, [docked])
 
   useEffect(() => {
     if (!open) return
@@ -315,7 +344,7 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
         <button id="xiaogui-actions-tab" role="tab" tabIndex={panelMode === 'actions' ? 0 : -1} aria-selected={panelMode === 'actions'} aria-controls="xiaogui-actions-content" onClick={() => setPanelMode('actions')}>日常互动</button>
       </div>
       <div id="xiaogui-chat-content" role="tabpanel" aria-labelledby="xiaogui-chat-tab" hidden={panelMode !== 'chat'}>
-        {(chatActive || chatVisited) && <PageBoundary workspace><CompanionChat active={chatActive} signedIn={inHeader} /></PageBoundary>}
+        {(chatActive || chatVisited) && <PageBoundary workspace><CompanionChat active={chatActive} signedIn={!!workspace} /></PageBoundary>}
       </div>
       <div id="xiaogui-actions-content" role="tabpanel" aria-labelledby="xiaogui-actions-tab" hidden={panelMode !== 'actions'}>
       {docked && enabled && open && panelMode === 'actions' && <div className="xiaogui-sample"><PetMotionSurface key={retry} command={command} paused={!animated} onState={motionState} onTravel={travel} onAvailability={setMotion} /></div>}
@@ -331,6 +360,9 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
         const value = event.currentTarget.checked
         setPreferences(p => ({ ...p, paused: value }))
       }} /></label>
+      {inHeader && !small && <button type="button" className="xiaogui-wake" onClick={() => placeOnPage(docked)}>
+        {docked ? <><PictureInPicture2 size={16} />仅在本页悬浮</> : <><PanelTop size={16} />收回导航栏</>}
+      </button>}
       {!docked && <><footer><button onClick={() => { setPosition(defaultPosition(size)); setOpen(false) }}><RotateCcw size={14} />回到角落</button><button onClick={() => { setPreferences(p => ({ ...p, collapsed: true })); setOpen(false); setBubble('') }}><Minimize2 size={14} />收起</button></footer>
       <p>拖动换位置，也可聚焦后按方向键移动</p></>}
       </div>
@@ -340,12 +372,14 @@ export default function XiaoguiPet({ inHeader = false, compact = false }: { inHe
     </button>}
   </div>
   return <>
-    {docked && enabled && <div className="xiaogui-pet is-docked">
-      <button ref={dock} className="xiaogui-dock" aria-controls={open ? 'xiaogui-panel-content' : undefined}
-        aria-label="小星互动" aria-expanded={open} onClick={event => {
+    {inHeader && enabled && <div className="xiaogui-pet is-docked">
+      <button ref={dock} className="xiaogui-dock" aria-controls={docked && open ? 'xiaogui-panel-content' : undefined}
+        aria-label={docked ? '小星互动' : '收回小星到导航栏'} title={docked ? '小星互动' : '收回小星到导航栏'}
+        aria-expanded={docked ? open : undefined} onClick={event => {
+          if (!docked) return placeOnPage(false)
           focusTab.current = event.detail === 0 && !open
           setOpen(value => !value)
-        }}><PetPortrait /></button>
+        }}>{docked ? <PetPortrait /> : <PanelTop size={18} aria-hidden="true" />}</button>
     </div>}
     {createPortal(pet, document.body)}
   </>

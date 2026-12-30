@@ -6,6 +6,35 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
+def exercise_entry(browser):
+    page = browser.new_page(viewport={"width": 1024, "height": 768})
+    page.set_default_timeout(5000)
+    calls = []
+
+    def local(route):
+        url = urlsplit(route.request.url)
+        if url.hostname not in {"localhost", "127.0.0.1"}:
+            return route.abort()
+        if url.path.startswith("/api/") or url.path.endswith(".webm"):
+            calls.append(url.path)
+            return route.abort()
+        route.continue_()
+
+    page.route("**/*", local)
+    page.goto(os.getenv("CAREER_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/") + "/")
+    dock = page.get_by_role("button", name="小星互动", exact=True)
+    dock.press("Enter")
+    expect(page.get_by_placeholder("登录后开启聊天")).to_be_disabled()
+    page.keyboard.press("Escape")
+    expect(dock).to_be_focused()
+    expect(page.locator(".xiaogui-character")).to_have_count(0)
+    assert not calls, calls
+    page.locator("a[href='/login/enterprise']").click()
+    expect(page.locator("#auth-account")).to_be_visible()
+    expect(page.locator(".xiaogui-character")).to_have_count(0)
+    page.close()
+
+
 def exercise(browser, width):
     page = browser.new_page(viewport={"width": width, "height": 810},
                             has_touch=width < 500,
@@ -67,7 +96,33 @@ def exercise(browser, width):
         {"name": "经历.txt", "mimeType": "text/plain", "buffer": b"test"})
     expect(page.get_by_role("button", name="移除经历.txt")).to_be_visible()
     page.evaluate("location.hash = '/trend'")
-    page.locator(".xiaogui-dock").click()
+    dock = page.locator(".xiaogui-dock")
+    floating = page.locator(".xiaogui-character")
+    expect(dock).to_be_visible()
+    expect(floating).to_have_count(0)
+    dock.press("Enter")
+    expect(page.get_by_role("tab", name="和小星聊天")).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    float_here = page.get_by_role("button", name="仅在本页悬浮")
+    if width > 820:
+        float_here.press("Enter")
+        expect(floating).to_be_focused()
+        expect(dock).to_have_accessible_name("收回小星到导航栏")
+        dock.click()
+        expect(floating).to_have_count(0)
+        expect(dock).to_be_focused()
+        dock.press("Enter")
+        float_here.click()
+        expect(floating).to_be_visible()
+        page.evaluate("location.hash = '/ai-chat'")
+        expect(floating).to_have_count(0)
+        expect(field).to_have_value(original)
+        page.evaluate("location.hash = '/trend'")
+        dock.click()
+        expect(floating).to_have_count(0)
+    else:
+        expect(float_here).to_have_count(0)
+    page.get_by_role("tab", name="和小星聊天").click()
     expect(field).to_have_value(original)
     expect(repo).to_have_value(url)
     page.set_viewport_size({"width": 760, "height": 350})
@@ -274,6 +329,7 @@ def exercise_search_composition(browser, width):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         chromium = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        exercise_entry(chromium)
         for viewport in (320, 1440):
             exercise_search_composition(chromium, viewport)
             exercise(chromium, viewport)

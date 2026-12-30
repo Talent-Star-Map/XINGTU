@@ -118,6 +118,11 @@
 
 .xiaogui-pet.is-panel-host {width:0;height:0;top:0;left:0;}
 .xiaogui-pet.is-docked {position:static;width:2.5rem;height:2.5rem;display:grid;place-items:center;}
-.xt-shell > header .xiaogui-pet.is-docked .xiaogui-dock {padding:.12rem;display:grid;place-items:center;border-radius:50%;width:100%;height:100%;}
+.role-select .nav .xiaogui-pet.is-docked {margin-inline:auto .3rem;}
+.role-select .nav .entry-return + .xiaogui-pet.is-docked {margin-left:0;}
+:is(.xt-shell > header,.role-select .nav) .xiaogui-pet.is-docked .xiaogui-dock {padding:.12rem;display:grid;place-items:center;border-radius:50%;width:100%;height:100%;}
+.xiaogui-dock svg { color:var(--color-primary); }
+.xiaogui-dock:hover { background:var(--color-surface-container-high); }
+.xiaogui-wake { min-height:40px; }
 .xiaogui-dock .xiaogui-portrait {width:2.05rem;height:2.05rem;}
 .xiaogui-sample {margin:.2rem auto;width:108px;height:108px;--pet-size:108px;}

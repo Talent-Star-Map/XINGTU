@@ -119,7 +119,7 @@ export default function AdminShell({ onLogout }: Props) {
             </nav>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <XiaoguiPet inHeader />
+            <XiaoguiPet workspace={`admin/${page}`} />
             <button onClick={toggle} aria-label="切换主题" className="p-2.5 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }}>
               {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </button>

@@ -175,7 +175,7 @@ export default function JobseekerShell({ onLogout }: Props) {
           </div>
           <div className="flex items-center gap-4">
             {/* 消息铃铛:左侧,主题切换左边;含未读红点,点开可拖拽改尺寸的小弹窗 */}
-            <XiaoguiPet inHeader />
+            <XiaoguiPet workspace={`jobseeker/${page}`} />
             <MessageBell />
             <button onClick={toggle} className="p-2.5 rounded-lg" style={{ color: 'var(--color-on-surface-variant)' }} aria-label="切换主题">
               {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}

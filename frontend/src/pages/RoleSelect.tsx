@@ -5,6 +5,7 @@ import { useTheme } from '../components/ThemeProvider'
 import { mountRoleSelectGalaxy } from './roleSelectGalaxy'
 import './RoleSelect.css'
 import BrandLogo from '../components/BrandLogo'
+import XiaoguiPet from '../components/companion/XiaoguiPet'
 
 const entrances = [
   { path: '/login/jobseeker', label: '求职者', description: '浏览岗位 · 简历解析 · 人岗匹配' },
@@ -82,6 +83,7 @@ export default function RoleSelect() {
       <header className={scrolled && !isLogin ? 'nav scrolled' : 'nav'}>
         <Link className="brand" to="/" onClick={backToTop}><BrandLogo /></Link>
         {awayFromEntries && !isLogin && <Link className="entry-return" to="/" onClick={backToTop}>选择身份</Link>}
+        <XiaoguiPet guestDock />
         <button className="icon-btn" type="button" onClick={toggle}
           aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>
           {theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
