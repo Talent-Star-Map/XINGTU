@@ -5,7 +5,15 @@ import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/lib/recommendationOrder.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { recommendationOrder } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { recommendationOrder, visibleJobSkills } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+test('长列表保留命中的原始技能，不改写诊断顺序或添加简历里没有的证据', () => {
+  const tags = Object.freeze(['JavaScript','Go','MySQL','Redis','Git','Docker','Java'])
+  assert.deepEqual(visibleJobSkills(tags, 'Java'), ['Java','JavaScript','Go','MySQL','Redis','Git'])
+  assert.deepEqual(visibleJobSkills(tags, 'SQL'), tags.slice(0, 6))
+  assert.deepEqual(visibleJobSkills(tags), tags.slice(0, 6))
+  assert.deepEqual(visibleJobSkills([], 'UI'), [])
+})
+
 const row = (job_id, overall, matched_count=1, job_skill_count=matched_count) =>
   Object.freeze({job_id, overall, matched_count, job_skill_count})
 

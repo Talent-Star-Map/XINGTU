@@ -1,5 +1,12 @@
 import type { Recommendation } from '../components/match/JobSelector'
 
+/** Reserve a visible slot for the search hit, even on long skill lists. */
+export function visibleJobSkills(labels: string[], hit?: string): string[] {
+  return hit && labels.includes(hit)
+    ? [hit, ...labels.filter(label => label !== hit).slice(0, 5)]
+    : labels.slice(0, 6)
+}
+
 /** Keep the leader. For an all-single-label opening, show one comparable
  * multi-skill option next to it. Never change the scores or salary sort. */
 export function recommendationOrder(rows: Recommendation[]): Recommendation[] {

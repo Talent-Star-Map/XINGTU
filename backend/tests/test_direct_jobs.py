@@ -46,7 +46,7 @@ class DirectJobs(unittest.TestCase):
     def test_technical_words_filter_titles_skills_companies_and_direct_publications(self):
         from services import job_market
         from services.public_snapshot import PublicSnapshot
-        # Both have SQL-adjacent names. Only one of the two explicitly asks for SQL.
+        # Check direct openings before the first matching market records arrive.
         self.post(title='JavaScript研发', skills_required='MySQL、MongoDB', location='开封')
         self.post(title='高级Java17工程师', skills_required='Python、SQL', location='开封')
         self.assertEqual([j['title'] for j in self.listed(keyword='java', smart=True, exact_city='开封')['items']],
@@ -74,6 +74,15 @@ class DirectJobs(unittest.TestCase):
             self.assertEqual(titles('SQL'), {'高级Java开发'})
             self.assertEqual(titles('Go'), {'Golang工程师'})
             self.assertEqual(titles('K8s'), {'Golang工程师'})
+            def find(word):
+                return client.post('/api/match/recommend', headers=self.seeker,
+                                   json=dict(skills=['Python'], keyword=word, smart=True, n=50)).json()
+            by_skill = find('K8s')
+            by_title = find('Go')
+            self.assertEqual(by_skill['data'][0]['job']['search_skill'], 'Kubernetes')
+            self.assertTrue(by_title['cache_hit'])
+            self.assertNotIn('search_skill', by_title['data'][0]['job'])
+            self.assertEqual(by_title['data'][0]['overall'], by_skill['data'][0]['overall'])
             self.assertEqual(titles('C'), set())
             self.assertEqual(titles('C++'), {'C++工程师'})
             self.assertEqual(titles('C#'), {'C++工程师'})

@@ -4,6 +4,7 @@
 """
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
@@ -16,7 +17,7 @@ from services import direct_jobs
 from database import get_session, CrawledJob
 from services.china_regions import GROUPS, province_for_city
 from services.posting_evidence import pay_label, recruitment_filter, source_link, technology_filter
-from services.skill_claims import technology_words
+from services.skill_claims import technology_pattern, technology_words
 from services.public_snapshot import PublicSnapshot
 from time_util import CST, fmt
 
@@ -73,6 +74,16 @@ def _format_job(job: CrawledJob, include_description: bool = True) -> dict:
     if include_description:
         data['description'] = job.job_description or ''
     return data
+
+
+def search_card(card, keyword, words):
+    """Name the matching label without changing the job's skill order or the scored evidence."""
+    pattern = re.compile(technology_pattern(words)) if words else None
+    text = keyword.casefold()
+    for skill in card['skills']:
+        if (pattern.search(skill) if pattern else text in skill.casefold()):
+            return {**card, 'search_skill': skill}
+    return card
 
 
 def load_all_jobs(include_description: bool = False) -> list[dict]:
@@ -275,6 +286,8 @@ def list_jobs(
     words = technology_words(keyword.strip()) if smart else ()
     result = _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district,
                           window, words)
+    if smart and keyword.strip() and not ids:
+        result['data'] = [search_card(card, keyword.strip(), words) for card in result['data']]
     if window and not ids:
         result['period'] = period
     if direct_page and page == 1 and not (ids or skill or city or company):

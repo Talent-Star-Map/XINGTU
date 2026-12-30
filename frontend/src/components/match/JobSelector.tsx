@@ -2,7 +2,7 @@ import DirectJobs, { type DirectResults } from './DirectJobs'
 import LiveSearchInput from '../LiveSearchInput'
 import { useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown, Check } from 'lucide-react'
-import { recommendationOrder } from '../../lib/recommendationOrder'
+import { recommendationOrder, visibleJobSkills } from '../../lib/recommendationOrder'
 import { useLocations } from './regionData'
 
 export interface JobSummary {
@@ -12,6 +12,7 @@ export interface JobSummary {
   salary: string
   location: string
   skills: string[]
+  search_skill?: string
   collected_at?: string
   has_source_link?: boolean
   source?: string
@@ -210,7 +211,7 @@ export default function JobSelector({
               </div>
               <div className="flex items-center gap-1.5 my-3 flex-wrap">
                 {compared && slot === 1 && <span className="text-xs xt-muted">可对照多项技能</span>}
-                {tags.slice(0, 6).map(s => (
+                {visibleJobSkills(tags, job.search_skill).map(s => (
                   <span className="xt-tag" data-hit={matched.has(s)} key={s}>
                     {matched.has(s) && <Check className="size-3" aria-label="已匹配" />}{s}
                   </span>

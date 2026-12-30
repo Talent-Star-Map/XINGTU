@@ -18,7 +18,7 @@ from collections import Counter
 
 from database import get_session, get_user_model_by_role
 # 跨模块引用：routers/services 已分目录
-from routers.jobs import JobPeriod, job_window, load_job_by_id, load_jobs_by_ids, market_scope_ids
+from routers.jobs import JobPeriod, job_window, load_job_by_id, load_jobs_by_ids, market_scope_ids, search_card
 from services.job_market import current_market, learning_frequencies, build_market
 from services.match_cache import MatchCache
 from services.match_analyzer import compute_match_score, extract_profile_features, SCORE_VERSION
@@ -283,9 +283,15 @@ def api_match_recommend(
     key = cache_fingerprint(profile, candidate_jobs, user_id=user_id, n=n, popularity=popularity)
     response = {'success': True, 'score_version': SCORE_VERSION,
                 'coverage': coverage, 'filters_applied': any(scope.values())}
+    def finish(rows, hit):
+        # Two searches can lead to identical scored cards but highlight different skills.
+        if req.smart and scope['keyword']:
+            rows = [{**r, 'job': search_card(r['job'], scope['keyword'], scope['words'])} for r in rows]
+        return {**response, 'data': rows, 'cache_hit': hit}
+
     cached = _results.get(user_id, key)
     if cached is not None:
-        return {**response, 'data': cached, 'cache_hit': True}
+        return finish(cached, True)
 
     scores = []
     for job in candidate_jobs:
@@ -319,7 +325,7 @@ def api_match_recommend(
 
     result_data = _recommendations(scores, n)
     _results.put(user_id, key, result_data)
-    return {**response, 'data': result_data, 'cache_hit': False}
+    return finish(result_data, False)
 
 
 @router.delete('/cache')

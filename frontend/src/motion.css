@@ -108,8 +108,20 @@
   box-shadow:0 12px 48px rgba(0,16,44,.17);
 }
 @media (max-width:540px) {
-  .xt-analysis > div > :is(div,fieldset) {padding-inline:1rem;}
+  .xt-analysis > div > div {padding-inline:1rem;}
   .xt-analysis input {font-size:1rem;}
+}
+.xt-analysis .xt-search-items li + li {border-top:1px solid var(--color-outline-variant);}
+.xt-analysis .xt-opening-fields {color:var(--color-on-surface-variant);}
+.xt-analysis .xt-search-items button:is(:hover, [aria-pressed=true]) .xt-opening-fields {color:var(--color-on-surface);}
+.xt-analysis .xt-pay-fields input {scroll-margin-block:1rem;}
+.xt-analysis .xt-search-items[inert] {opacity:.56;}
+@media (prefers-reduced-motion:no-preference) {
+  .xt-analysis .xt-search-items {transition:opacity var(--xt-brief) var(--xt-ease);}
+  .xt-analysis .xt-search-items[inert] {transition-delay:140ms;}
+}
+@media (hover:hover) {
+  .xt-analysis .xt-search-items button:enabled:hover {background:var(--color-surface-container);}
 }
 .xt-dialog::backdrop {background:rgb(9 15 34 / .42);}
 .xt-dialog[open] > * {max-width:100%;}
