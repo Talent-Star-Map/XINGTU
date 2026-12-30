@@ -19,6 +19,18 @@ def exercise_landing(browser, width):
             route.abort()
 
     p.route('**/*', local_only)
+    if width == 320:
+        # A direct link must allow input before canvas initialization.
+        p.add_init_script("""if (location.search === '?hold-frames') {
+            window.requestAnimationFrame = () => 1
+        }""")
+        p.goto(origin + '/login/enterprise?hold-frames')
+        p.wait_for_function("!!document.querySelector('#auth-account')", polling=20)
+        assert p.evaluate("""() => {
+            const overlay = document.querySelector('.auth-overlay')
+            const style = getComputedStyle(overlay)
+            return !overlay.inert && style.opacity === '1' && style.pointerEvents === 'auto'
+        }""")
     p.goto(origin + '/login/enterprise')
     back = p.locator('.auth-back')
     account = p.locator('#auth-account')

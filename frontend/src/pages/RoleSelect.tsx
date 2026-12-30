@@ -29,6 +29,12 @@ export default function RoleSelect() {
   useLayoutEffect(() => {
     const html = document.documentElement
     html.dataset.authLayout = 'true'
+    // Direct links must be usable even if the first canvas frame is delayed.
+    const root = viewport.current
+    if (root?.dataset.authRoute === 'login') {
+      root.style.setProperty('--auth-reveal', '1')
+      root.dataset.authReady = 'true'
+    }
     return () => { delete html.dataset.authLayout }
   }, [])
 
@@ -45,8 +51,17 @@ export default function RoleSelect() {
   }, [pathname, isLogin])
 
   useEffect(() => {
-    if (!canvas.current || !viewport.current || !scrollArea.current || !statement.current) return
-    return mountRoleSelectGalaxy(canvas.current, viewport.current, scrollArea.current, statement.current)
+    // Keep the first canvas allocation out of the form's mount task.
+    let dispose: (() => void) | undefined
+    const frame = requestAnimationFrame(() => {
+      if (canvas.current && viewport.current && scrollArea.current && statement.current) {
+        dispose = mountRoleSelectGalaxy(canvas.current, viewport.current, scrollArea.current, statement.current)
+      }
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      dispose?.()
+    }
   }, [])
 
   useEffect(() => {
