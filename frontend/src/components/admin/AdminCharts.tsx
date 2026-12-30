@@ -1,218 +1,125 @@
-/** 管理端通用图表组件
- *
- * 全部基于 recharts（项目已有依赖，不额外引入 echarts）。
- * 颜色统一走 CSS 变量，亮色/暗色主题自动跟随，不在图表里写死黑白。
- */
-import type { ReactNode } from 'react'
-import {
-  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  BarChart, Bar, Cell, PieChart, Pie,
-} from 'recharts'
-import { Inbox } from 'lucide-react'
+import { memo, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { LoadIssue } from '../Management'
 
-export interface NameValue {
-  name: string
-  value: number
-}
+export type NameValue = { name: string; value: number }
+type ReadState = { loading: boolean; error?: string; reload: () => void }
 
-const AXIS = { fontSize: 10, fill: 'var(--color-on-surface-variant)' }
-const GRID = 'var(--color-outline-variant)'
-
-export function ChartCard({ title, subtitle, action, children, state, height = 200 }: {
-  state?: { loading: boolean; error?: string; reload: () => void; data?: unknown }
-  title: string
-  subtitle?: string
-  action?: ReactNode
-  children: ReactNode
-  height?: number
+/** One notice per request, even when several charts share the result. */
+export function DataGroup({ name, state, available, className = '', actions, detail, note, children }: {
+  name: string; state: ReadState; available: boolean; className?: string
+  actions?: ReactNode; detail?: string; note?: string; children: ReactNode
 }) {
-  return (
-    <div className="rounded-2xl border p-4 shadow-sm flex flex-col"
-      style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
-      <div className="flex items-start justify-between gap-2 mb-3">
-        <div className="min-w-0">
-          <p className="text-sm font-bold" style={{ color: 'var(--color-on-surface)' }}>{title}</p>
-          {subtitle && <p className="text-[11px] mt-0.5" style={{ color: 'var(--color-on-surface-variant)' }}>{subtitle}</p>}
-        </div>
-        {action}
-      </div>
-      <div style={{ height }} aria-busy={state?.loading}>
-        {state?.error ? <div className="h-full flex flex-col items-center justify-center gap-2 text-sm">
-          <p>{state.error}</p><button onClick={state.reload} className="px-3 py-2 underline">重试</button>
-        </div> : state?.loading ? <div className="h-full flex items-center justify-center text-sm" style={{color:'var(--color-on-surface-variant)'}}>正在读取…</div>
-          : children}
-      </div>
-    </div>
-  )
+  return <section className={'ops-group relative ' + className} aria-label={name} aria-busy={state.loading}>
+    <header className="flex items-center flex-wrap justify-between gap-2">
+      <h2 className="font-semibold">{name}</h2>
+      {actions}
+    </header>
+    {detail && <p className="hire-sub">{detail}</p>}
+    {state.error && <LoadIssue error={(available ? '更新失败，仍显示上次结果。' : '未能读取' + name + '。') + state.error} retry={state.reload} />}
+    {!available && state.loading && <p role="status" className="hire-sub ops-wait">正在读取{name}…</p>}
+    {available && state.loading && <span role="status" className="sr-only">正在刷新{name}</span>}
+    {available && children}
+    {note && <p className="hire-sub">{note}</p>}
+  </section>
 }
 
-export function ChartEmpty({ text = '暂无数据' }: { text?: string }) {
-  return (
-    <div className="h-full flex flex-col items-center justify-center gap-1.5">
-      <Inbox className="h-6 w-6 opacity-30" style={{ color: 'var(--color-on-surface-variant)' }} />
-      <p className="text-[11px]" style={{ color: 'var(--color-on-surface-variant)' }}>{text}</p>
-    </div>
-  )
-}
-
-/* ── 折线/面积：新增趋势 ───────────────────────────────── */
-export interface TrendSeries { key: string; name: string; color: string }
-
-export function TrendChart({ data, series }: {
-  data: Record<string, any>[]
-  series: TrendSeries[]
+export function RankBars({ data, unit = '条', of, empty = '暂无记录' }: {
+  data: NameValue[]; unit?: string; of?: number; empty?: string
 }) {
-  const empty = !data.length || series.every(s => data.every(d => !d[s.key]))
-  if (empty) return <ChartEmpty text="这段时间没有新增数据" />
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <AreaChart data={data} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-        <defs>
-          {series.map(s => (
-            <linearGradient key={s.key} id={`grad-${s.key}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={s.color} stopOpacity={0.32} />
-              <stop offset="100%" stopColor={s.color} stopOpacity={0.02} />
-            </linearGradient>
-          ))}
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-        <XAxis dataKey="date" tick={AXIS} tickLine={false} axisLine={false}
-          tickFormatter={(v: string) => String(v).slice(5)} minTickGap={16} />
-        <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={42} />
-        <Tooltip isAnimationActive={false}
-          contentStyle={{
-            fontSize: 11, borderRadius: 10,
-            background: 'var(--color-surface-container-lowest)',
-            border: '1px solid var(--color-outline-variant)',
-            color: 'var(--color-on-surface)',
+  const total = of ?? Math.max(...data.map(d => d.value), 0)
+  if (!data.length || !total) return <p className="ops-wait hire-sub">{empty}</p>
+  return <ol className="ops-bars">
+    {data.map(({ name, value }, index) => {
+      const percent = value / total * 100
+      const share = percent > 0 && percent < .1 ? '<0.1' : String(+percent.toFixed(1))
+      return <li key={name + index}>
+        <span>{name}</span>
+        <span className="ops-track" aria-hidden="true"><span style={{ transform: 'scaleX(' + Math.min(1, value / total) + ')'}} /></span>
+        <span>{value.toLocaleString()} {unit}{of != null && <span className="ops-ratio">{share}%</span>}</span>
+      </li>
+    })}
+  </ol>
+}
+
+const series = [
+  ['jobseeker', '求职者', '人', '#3478de'],
+  ['enterprise', '企业', '家', '#9770e1'],
+  ['job', '企业岗位', '个', '#139780'],
+  ['resume', '简历', '份', '#d88431'],
+] as const
+type Counts = Record<(typeof series)[number][0], number>
+type Day = Counts & { date: string }
+export type Growth = { days: number; items: Day[]; totals: Counts }
+
+const DayLines = memo(function DayLines({ items }: { items: Day[] }) {
+  return <div className="ops-lines" aria-hidden="true">
+    {series.map(([key,,,color]) => {
+      const peak = Math.max(1, ...items.map(row => row[key]))
+      const path = items.map((row, i) => (i ? 'L' : 'M') + i + ' ' + (36 - row[key] * 32 / peak)).join('')
+      return <svg key={key} viewBox={'0 0 ' + (items.length - 1) + ' 40'} preserveAspectRatio="none">
+        <path d={path + ' V40 H0 Z'} fill={color} fillOpacity=".12" />
+        <path d={path} fill="none" stroke={color} strokeWidth="1.8" vectorEffect="non-scaling-stroke" strokeLinejoin="round"/>
+      </svg>
+    })}
+  </div>
+})
+
+export function TrendChart({ data }: { data: Growth }) {
+  const [date, setDate] = useState('')
+  // A range input also changes on touch-down during a vertical page scroll.
+  // Wait for a tap or intentional horizontal movement before selecting that day.
+  const touch = useRef<{ x: number; y: number; day: number } | null>(null)
+  const { items, totals } = data
+  if (items.length < 2) return <p className="hire-sub ops-wait">暂无每日数据</p>
+  const last = items.length - 1
+  const selected = items.findIndex(row => row.date === date)
+  const index = selected < 0 ? last : selected
+  const pick = (day: number) => setDate(items[day].date)
+  const row = items[index]
+  const value = row.date + '，' + series.map(([key,name,unit]) => name + row[key] + unit).join('，')
+  return <>
+    <div className="ops-history">
+      <span>期间合计</span>
+      <div className="flex justify-between"><span>{items[0].date.slice(5)}</span><span>{items[last].date.slice(5)}</span></div>
+      <span className="text-right">当日新增</span>
+      <div className="ops-series">
+        {series.map(([key, name]) => <span key={key}>{name}<b>{totals[key].toLocaleString()}</b></span>)}
+      </div>
+      <div className="ops-plot">
+        <DayLines items={items}/>
+        <span className="ops-cursor" aria-hidden="true" style={{ transform: 'translateX(' + index / last * 100 + '%)' }}/>
+        <input type="range" min={0} max={last} value={index} aria-label="查看每日新增" aria-valuetext={value}
+          onPointerDown={event => {
+            touch.current = event.pointerType === 'touch' && event.isPrimary
+              ? { x: event.clientX, y: event.clientY, day: index } : null
           }}
-          labelStyle={{ color: 'var(--color-on-surface-variant)', fontSize: 10 }}
-        />
-        {series.map(s => (
-          <Area isAnimationActive={false} key={s.key} type="monotone" dataKey={s.key} name={s.name}
-            stroke={s.color} strokeWidth={1.8} fill={`url(#grad-${s.key})`} dot={false} />
-        ))}
-      </AreaChart>
-    </ResponsiveContainer>
-  )
-}
-
-/* ── 横向条形：城市/技能/来源排行 ─────────────────────── */
-export function RankBars({ data, color = 'var(--accent-blue, #3b82f6)', unit = '' }: {
-  data: NameValue[]
-  color?: string
-  unit?: string
-}) {
-  if (!data.length) return <ChartEmpty />
-  const max = Math.max(...data.map(d => d.value), 1)
-  return (
-    <div className="h-full overflow-auto space-y-2 pr-1">
-      {data.map((d, i) => (
-        <div key={d.name} className="flex items-center gap-2">
-          <span className="w-4 shrink-0 text-[10px] tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>{i + 1}</span>
-          <span className="w-20 shrink-0 truncate text-[11px]" style={{ color: 'var(--color-on-surface)' }} title={d.name}>{d.name}</span>
-          <div className="flex-1 h-2 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-            <div className="h-full rounded-full" style={{ width: `${(d.value / max) * 100}%`, background: color }} />
-          </div>
-          <span className="w-12 shrink-0 text-right text-[10px] tabular-nums whitespace-nowrap"
-            style={{ color: 'var(--color-on-surface-variant)' }}>
-            {d.value}{unit}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-/* ── 柱状：薪资区间 ───────────────────────────────────── */
-export function ColumnChart({ data, color = '#8b5cf6' }: { data: NameValue[]; color?: string }) {
-  if (!data.length || data.every(d => !d.value)) return <ChartEmpty />
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-        <XAxis dataKey="name" tick={{ ...AXIS, fontSize: 9 }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={4} />
-        <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={42} />
-        <Tooltip isAnimationActive={false}
-          cursor={{ fill: 'var(--color-surface-container)' }}
-          contentStyle={{
-            fontSize: 11, borderRadius: 10,
-            background: 'var(--color-surface-container-lowest)',
-            border: '1px solid var(--color-outline-variant)',
-            color: 'var(--color-on-surface)',
+          onPointerMove={event => {
+            const start = touch.current
+            if (!start || !event.isPrimary) return
+            if (Math.abs(event.clientX - start.x) > Math.max(5, Math.abs(event.clientY - start.y))) {
+              touch.current = null
+              pick(start.day)
+            }
           }}
-        />
-        <Bar isAnimationActive={false} dataKey="value" name="岗位数" fill={color} radius={[4, 4, 0, 0]} maxBarSize={38} />
-      </BarChart>
-    </ResponsiveContainer>
-  )
-}
-
-/* ── 环形：学历/状态占比 ───────────────────────────────── */
-export const DONUT_COLORS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#94a3b8']
-
-export function DonutChart({ data, unit = '' }: { data: NameValue[]; unit?: string }) {
-  const total = data.reduce((s, d) => s + d.value, 0)
-  if (!total) return <ChartEmpty />
-  return (
-    <div className="h-full flex items-center gap-2">
-      <div className="h-full" style={{ width: '55%' }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
-            <Pie isAnimationActive={false} data={data} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="85%"
-              paddingAngle={2} stroke="none">
-              {data.map((_, i) => <Cell key={i} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />)}
-            </Pie>
-            <Tooltip isAnimationActive={false}
-              contentStyle={{
-                fontSize: 11, borderRadius: 10,
-                background: 'var(--color-surface-container-lowest)',
-                border: '1px solid var(--color-outline-variant)',
-                color: 'var(--color-on-surface)',
-              }}
-            />
-          </PieChart>
-        </ResponsiveContainer>
+          onPointerCancel={() => { touch.current = null }}
+          onPointerUp={() => {
+            if (touch.current) pick(touch.current.day)
+            touch.current = null
+          }}
+          onChange={event => {
+            if (touch.current) touch.current.day = event.currentTarget.valueAsNumber
+            else pick(event.currentTarget.valueAsNumber)
+          }} />
       </div>
-      <ul className="flex-1 space-y-1 min-w-0">
-        {data.map((d, i) => (
-          <li key={d.name} className="flex items-center gap-1.5 text-[10px]">
-            <span className="h-2 w-2 rounded-sm shrink-0" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
-            <span title={d.name} className="truncate flex-1" style={{ color: 'var(--color-on-surface)' }}>{d.name}</span>
-            <span className="tabular-nums shrink-0" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {Math.round((d.value / total) * 100)}%{unit}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <div className="ops-series text-right">
+        {series.map(([key, name, unit]) => <b key={key}><span className="sr-only">{name}</span>{row[key].toLocaleString()} {unit}</b>)}
+      </div>
     </div>
-  )
-}
-
-/* ── 漏斗：各环节规模 ─────────────────────────────────── */
-export function FunnelBars({ steps }: {
-  steps: { label: string; value: number; ratio?: number; hint?: string }[]
-}) {
-  if (!steps.length || steps.every(s => !s.value)) return <ChartEmpty text="还没有用户行为数据" />
-  return (
-    <div className="h-full flex flex-col justify-center gap-2.5">
-      {steps.map((s, i) => (
-        <div key={s.label}>
-          <div className="flex items-center justify-between text-[11px] mb-1">
-            <span style={{ color: 'var(--color-on-surface)' }}>{s.label}</span>
-            <span className="tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>
-              {s.value}{s.ratio !== undefined ? ` · ${s.ratio}%` : ''}
-            </span>
-          </div>
-          <div className="h-2.5 rounded-full overflow-hidden" style={{ background: 'var(--color-surface-container-high)' }}>
-            <div className="h-full rounded-full"
-              style={{
-                width: `${Math.min(s.ratio||0,100)}%`,
-                background: DONUT_COLORS[i % DONUT_COLORS.length],
-              }} />
-          </div>
-        </div>
-      ))}
+    <div className="flex items-center justify-center gap-2">
+      <button type="button" className="hire-btn" aria-label="前一天" disabled={index === 0} onClick={() => pick(index - 1)}><ChevronLeft size={18}/></button>
+      <time className="text-sm font-semibold" dateTime={row.date}>{row.date}</time>
+      <button type="button" className="hire-btn" aria-label="后一天" disabled={index === last} onClick={() => pick(index + 1)}><ChevronRight size={18}/></button>
     </div>
-  )
+  </>
 }

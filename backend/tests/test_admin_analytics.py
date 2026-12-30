@@ -54,6 +54,28 @@ class OperationsAnalytics(TestCase):
         self.assertNotIn('AI生成私人标题',str(detail))
         self.assertEqual(next(a['value'] for a in detail['sections'] if a['key']=='skills'),0)
 
+    def test_public_records_have_one_vote_per_skill_and_pay_requires_bounds(self):
+        with db.get_session() as session:
+            for i in range(11):
+                session.add(db.CrawledJob(
+                    id=95310+i, title='开发', source=f'站点{i}', data_type=1,
+                    skill_tags=(['JS', ' javascript ', 'PYTHON', 'python'] if i < 2 else ['JavaScript']),
+                    salary_min=8000 if i < 2 else 200, salary_max=8000 if i == 0 else None,
+                    education='  本科 ' if i == 0 else '本科' if i == 1 else '  ',
+                ))
+            session.add_all([
+                db.CrawledJob(id=95325, title='资讯', data_type=2, skill_tags=['JavaScript']),
+                db.CrawledJob(id=95326, title='推测', source='ai_discovered', skill_tags=['JavaScript']),
+            ])
+            session.commit()
+        jobs = self.read('analytics/jobs?top=10')
+        self.assertEqual(jobs['total'], 11)
+        self.assertEqual(jobs['skills'], [{'name':'JavaScript', 'value':11}, {'name':'Python', 'value':2}])
+        self.assertEqual(jobs['education'], [{'name':'本科', 'value':2}])
+        self.assertEqual(sum(item['value'] for item in jobs['source']), 8)
+        self.assertEqual(jobs['salary_sample'], 1)
+        self.assertEqual(jobs['salary'][1]['value'], 1)
+
     def test_time_buckets_and_repeated_activity(self):
         data=self.read('analytics/funnel')
         self.assertEqual(data['unit'],'distinct_jobseekers')

@@ -38,6 +38,20 @@ def private(i, skills='Python,SQL', **fields):
 
 
 class MarketBoardTest(unittest.TestCase):
+    def test_snapshot_tag_normalization_is_local_bounded_and_equivalent(self):
+        memo = {}
+        values = [
+            ['JS', 'javascript', None, 'k8S', 'Kubernetes', 23, '  '],
+            '["js", "C++", "  Python ", "cpp"]', 'Node.js， node  , 12.3',
+            ['长' * 800, {}, ['x'], 'Go', 'golang'], ['标签' + str(i) for i in range(3000)],
+        ]
+        for raw in values + values:
+            self.assertEqual(board.parse_skills(raw, memo=memo), board.parse_skills(raw))
+        self.assertEqual(len(memo), 2048)
+        self.assertTrue(all(len(key) <= 80 for key in memo))
+        self.assertEqual(board.parse_skills(['private-skill']), ['private-skill'])
+        self.assertNotIn('private-skill', memo)
+
     def test_scope_covers_monitor_cluster_and_pay_confidence(self):
         data = snapshot([public(1, ('C++','custom-db')), public(2, ('CUSTOM-DB', 'custom-db')),
                          public(3, ('Python',), city='上海')])

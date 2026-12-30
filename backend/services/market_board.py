@@ -134,7 +134,8 @@ def canon_skill(raw: Any) -> str | None:
     return _SKILL_ALIASES.get(s.casefold(), s)
 
 
-def parse_skills(raw: Any) -> list[str]:
+def parse_skills(raw: Any, *, memo: dict[str, str | None] | None = None) -> list[str]:
+    """Only a public snapshot passes a short-lived, bounded normalization dictionary."""
     if raw is None:
         return []
     if isinstance(raw, (list, tuple)):
@@ -151,7 +152,15 @@ def parse_skills(raw: Any) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for item in arr:
-        name = canon_skill(item)
+        if memo is not None and isinstance(item, str) and len(item) <= 80:
+            if item in memo:
+                name = memo[item]
+            else:
+                name = canon_skill(item)
+                if len(memo) < 2048:
+                    memo[item] = name
+        else:
+            name = canon_skill(item)
         if not name:
             continue
         key = name.casefold()
@@ -285,6 +294,7 @@ def clean_jobs(raw_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     seen: set[tuple] = set()
     labels: dict[str, str] = {}
+    memo = {}
     ordered = sorted(
         raw_rows,
         key=lambda r: (_source_priority(r.get('source')), -(r.get('id') or 0)),
@@ -303,7 +313,7 @@ def clean_jobs(raw_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         seen.add(key)
         months = r.get('salary_months')
-        skills = [labels.setdefault(tag.casefold(), tag) for tag in parse_skills(r.get('skill_tags'))]
+        skills = [labels.setdefault(tag.casefold(), tag) for tag in parse_skills(r.get('skill_tags'), memo=memo)]
         rows.append({
             'id': r.get('id'),
             'title': title,

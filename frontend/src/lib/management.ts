@@ -28,13 +28,24 @@ export function useList<T>(path: string) {
   const key = generation + ':' + path
   useEffect(() => {
     const controller = new AbortController()
-    const {signal} = controller
-    requestData<T>(path, {signal}).then(data => {
-      if (!signal.aborted) setResult({key, data, scope:path})
+    const { signal } = controller
+    const failed = (error: string) => setResult(previous => ({
+      key, data: previous.data, scope: previous.scope, error,
+    }))
+    // Only list reads time out here. Cancelling a write cannot establish whether it was saved.
+    const timer = window.setTimeout(() => {
+      controller.abort()
+      failed('读取超时，请重试')
+    }, 20_000)
+    requestData<T>(path, { signal }).then(data => {
+      if (!signal.aborted) setResult({ key, data, scope: path })
     }).catch(e => {
-      if (!signal.aborted) setResult(previous => ({key, data: previous.data, scope:previous.scope, error: errorText(e)}))
-    })
-    return () => controller.abort()
+      if (!signal.aborted) failed(errorText(e))
+    }).finally(() => window.clearTimeout(timer))
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
   }, [path, key])
   const loading = result.key !== key
   return {data: result.data, scope:result.scope, loading, error: loading ? '' : result.error, reload: () => setGeneration(g => g + 1)}

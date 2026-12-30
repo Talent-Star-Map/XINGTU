@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import JSON, case, column, func, select, table, text, type_coerce
 from services.enterprise_verification import current_company_matches
 from services.public_snapshot import PublicSnapshot
+from services.market_board import parse_skills
 from services.resume_profile import ORIGIN_KEY, _filled
 from services.posting_evidence import recruitment_filter, comparable_pay
 
@@ -214,34 +215,28 @@ def _profile():
         city, field, edu, exp, source = Counter(), Counter(), Counter(), Counter(), Counter()
         salary = Counter()
         skills: dict[str, list] = {}
+        memo = {}
 
         for city_v, field_v, edu_v, exp_v, src_v, low, high, tags in rows:
             total += 1
-            if city_v:
-                city[city_v] += 1
-            if field_v:
-                field[field_v] += 1
-            if edu_v:
-                edu[edu_v] += 1
-            if exp_v:
-                exp[exp_v] += 1
-            if src_v:
-                source[src_v] += 1
+            for counts, value in ((city, city_v), (field, field_v), (edu, edu_v), (exp, exp_v), (source, src_v)):
+                label = (value or '').strip()
+                if label:
+                    counts[label] += 1
             bucket = _salary_bucket(low, high)
             if bucket:
                 salary[bucket] += 1
-            for tag in tags if isinstance(tags, list) else []:
-                name = str(tag).strip()
-                if not name:
-                    continue
-                key = name.lower()
+            # Administrators see ingestion volume, including repeated postings.
+            # Within one record use the same aliases and counts as the employer view.
+            for name in parse_skills(tags, memo=memo):
+                key = name.casefold()
                 entry = skills.setdefault(key, [name, 0])
                 entry[1] += 1
 
         def top_list(counter: Counter, limit: int):
-            return [{'name': k, 'value': v} for k, v in counter.most_common(limit)]
+            return [{'name': k, 'value': v} for k, v in sorted(counter.items(), key=lambda item: (-item[1], item[0]))[:limit]]
 
-        skill_list = sorted(skills.values(), key=lambda x: -x[1])[:15]
+        skill_list = sorted(skills.values(), key=lambda x: (-x[1], x[0]))[:15]
         return {
             'total': total, 'salary_sample': sum(salary.values()),
             'city': top_list(city, 30),
