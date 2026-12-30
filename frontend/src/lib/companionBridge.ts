@@ -1,31 +1,44 @@
 import { useEffect, useState } from 'react'
 
-/** Desktop ownership comes from the installed companion extension, never from URL parameters. */
+/** Only an active desktop needs a heartbeat. A newly attached host announces itself. */
 export function useDesktopCompanion() {
   const [available, setAvailable] = useState(false)
   useEffect(() => {
-    let lastReply = 0
-    const receive = (event: MessageEvent) => {
-      if (event.source === window && event.origin === location.origin && event.data?.type === 'xingtu-desktop-state') { lastReply = Date.now(); setAvailable(event.data.available === true) }
+    let owns = false
+    let next: number | undefined
+    let expiry: number | undefined
+    function cancel() {
+      window.clearTimeout(next)
+      window.clearTimeout(expiry)
+      next = expiry = undefined
     }
-    const request = () => {
-      if (document.hidden) return
-      if (Date.now() - lastReply > 12000) setAvailable(false)
+    function apply(value: boolean) {
+      cancel()
+      owns = value
+      setAvailable(value)
+      if (value && !document.hidden) next = window.setTimeout(request, 5000)
+    }
+    function receive(event: MessageEvent) {
+      if (event.source === window && event.origin === location.origin &&
+          event.data?.type === 'xingtu-desktop-state') apply(event.data.available === true)
+    }
+    function request() {
+      if (document.hidden || expiry !== undefined) return
+      window.clearTimeout(next)
+      // Keep ownership steady while the extension replies after a background tab returns.
+      if (owns) expiry = window.setTimeout(() => apply(false), 7000)
       window.postMessage({ type: 'xingtu-desktop-status-request' }, location.origin)
+    }
+    function resume() {
+      if (document.hidden) cancel()
+      else request()
     }
     window.addEventListener('message', receive)
     window.addEventListener('focus', request)
-    let timer: number | undefined
-    const resume = () => {
-      window.clearInterval(timer)
-      if (document.hidden) return
-      request()
-      timer = window.setInterval(request, 5000)
-    }
     document.addEventListener('visibilitychange', resume)
-    resume()
+    request()
     return () => {
-      window.clearInterval(timer)
+      cancel()
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('focus', request)
       window.removeEventListener('message', receive)

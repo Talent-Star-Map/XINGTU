@@ -97,7 +97,9 @@ export default function XiaoguiPet({ workspace, guestDock }: { workspace?: strin
   const [view, setView] = useState(petViewport)
   const panelBase = Math.max(1, Math.min(360, view.width - 24))
   const panelScale = docked || panelBase < 360 ? 1 : Math.max(1, Math.min(PET_PANEL_SCALES[preferences.size], (view.width - 24) / panelBase))
-  const enabled = (!!workspace || !small) && !focusedTask && !desktopCompanion && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
+  // A desktop handshake must not close a live conversation or cancel a drag.
+  const yieldToDesktop = desktopCompanion && !open && !dragging
+  const enabled = (!!workspace || !small) && !focusedTask && !yieldToDesktop && !/^\/(print|share|resume-reader)(\/|$)/.test(pathname)
   const chatActive = enabled && open && (docked || !preferences.collapsed) && panelMode === 'chat'
   const [chatVisited, setChatVisited] = useState(false)
   useEffect(() => {
@@ -205,8 +207,13 @@ export default function XiaoguiPet({ workspace, guestDock }: { workspace?: strin
   const closePanel = useCallback(() => {
     setOpen(false)
     const trigger = docked ? dock.current : root.current?.querySelector<HTMLButtonElement>('.xiaogui-character')
-    trigger?.focus({ preventScroll: true })
-  }, [docked])
+    if (desktopCompanion) {
+      // The companion trigger itself will disappear after handoff.
+      const next = dock.current?.parentElement?.nextElementSibling
+      const target = next instanceof HTMLButtonElement ? next : next?.querySelector('button')
+      target?.focus({ preventScroll: true })
+    } else trigger?.focus({ preventScroll: true })
+  }, [docked, desktopCompanion])
 
   useEffect(() => {
     if (!open) return
@@ -294,8 +301,9 @@ export default function XiaoguiPet({ workspace, guestDock }: { workspace?: strin
   const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (event.detail > 0 && moved.current) { moved.current = false; return }
     if (preferences.collapsed) { setPreferences(p => ({ ...p, collapsed: false })); speak('小星回来啦！'); return }
-    focusTab.current = event.detail === 0 && !open
-    setOpen(v => !v)
+    if (open) return closePanel()
+    focusTab.current = event.detail === 0
+    setOpen(true)
   }
   const switchTab = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -377,8 +385,9 @@ export default function XiaoguiPet({ workspace, guestDock }: { workspace?: strin
         aria-label={docked ? '小星互动' : '收回小星到导航栏'} title={docked ? '小星互动' : '收回小星到导航栏'}
         aria-expanded={docked ? open : undefined} onClick={event => {
           if (!docked) return placeOnPage(false)
-          focusTab.current = event.detail === 0 && !open
-          setOpen(value => !value)
+          if (open) return closePanel()
+          focusTab.current = event.detail === 0
+          setOpen(true)
         }}>{docked ? <PetPortrait /> : <PanelTop size={18} aria-hidden="true" />}</button>
     </div>}
     {createPortal(pet, document.body)}
