@@ -25,10 +25,10 @@ export default function AdminDashboard({onNav}: {onNav:(page:AdminPage,queue?:bo
   return <div className="hire-page space-y-6" aria-busy={loading}>
     <header className="hire-top">
       <h1>管理员工作台</h1>
-      <button className="hire-btn" disabled={loading} onClick={reload}><RefreshCw size={16}/>{loading?'更新中…':'刷新'}</button>
+      <button className="hire-btn min-w-28" disabled={loading} onClick={reload}><RefreshCw size={16}/>{loading?'更新中…':'刷新'}</button>
     </header>
     {error && <LoadIssue error={(data?'显示上次结果。':'')+error} retry={reload}/>}
-    <DashboardInsights onNav={onNav} pending={data?.pending_enterprises} reviews={data?.reviews}/>
+    <DashboardInsights onNav={onNav} loading={loading} pending={data?.pending_enterprises} reviews={data?.reviews}/>
     <section>
       <h2 className="mb-3 font-semibold">平台概览</h2>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -39,8 +39,8 @@ export default function AdminDashboard({onNav}: {onNav:(page:AdminPage,queue?:bo
           </button>)}
       </div>
     </section>
-    <div className="grid lg:grid-cols-3 gap-6 items-start">
-      <section className="lg:col-span-2 min-w-0">
+    <div className="grid md:grid-cols-3 gap-6 items-start">
+      <section className="md:col-span-2 min-w-0">
         <div className="hire-top mb-3"><h2>最近动态</h2><small>北京时间</small></div>
         <div className="hire-list">
           {data?.recent.map(({page,at,label},i)=><button key={page+at+i} className="hire-row xt-interactive !flex-row !items-center w-full text-left text-sm" onClick={()=>onNav(page)}>
@@ -60,7 +60,7 @@ export default function AdminDashboard({onNav}: {onNav:(page:AdminPage,queue?:bo
           <button className="hire-row xt-interactive !flex-row !items-center w-full text-sm" onClick={()=>onNav('models')}>
             <span className="hire-actions"><Cpu size={17}/>模型配置</span><small>查看设置</small>
           </button>
-          <p className="hire-row text-sm">管理员账号 <small>{data?.admin_count??'—'} 个</small></p>
+          <p className="hire-row !flex-row !items-center text-sm">管理员账号 <small>{data?.admin_count??'—'} 个</small></p>
         </div>
       </section>
     </div>

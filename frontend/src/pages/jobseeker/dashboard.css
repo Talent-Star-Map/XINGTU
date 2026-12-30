@@ -34,7 +34,7 @@
   background-image: linear-gradient(118deg, var(--color-surface-container-low) 0%, transparent 68%);
 }
 .desk-hero > section {display: flex; flex-direction: column; justify-content: center; padding: clamp(1.35rem, 3vw, 2.3rem);}
-.desk-focus {min-height: 17rem; align-items: start;}
+.desk-focus {min-height:calc(15.6rem + clamp(2.7rem,6vw,4.6rem)); align-items:start; min-width:0;}
 .desk-kicker {color: var(--color-primary); font-size: .9rem; font-weight: 650; margin-bottom: .7rem;}
 .desk-kicker span {color: var(--color-on-surface-variant); font-size: .815rem; font-weight: 400; margin-left: .45rem;}
 .desk-focus h2 {font-weight: 740; line-height: 1.35; font-size: clamp(1.35rem, 2.75vw, 1.95rem);}
@@ -56,7 +56,9 @@
 .desk-catalog {display:flex; gap:.45rem; align-items:baseline; min-height: 4rem; padding-top: .35rem; color:var(--color-on-surface-variant);}
 .desk-catalog strong {font-size: 1.8rem; color:var(--color-on-surface); line-height: 1.45;}
 .desk-explore > div:last-child {display: flex; gap:.75rem; flex-wrap: wrap; justify-content:space-between;}
-.desk-track {width:min(100%, 26rem); border-radius:1rem; overflow:hidden; background-color:var(--color-surface-container-highest); margin:.95rem 0 .6rem;}
+.desk-progress {display:flex; align-items:center; gap:.6rem; width:min(100%,26rem); margin:.45rem 0 .25rem; font-variant-numeric:tabular-nums;}
+.desk-progress span {font-size:.86rem; color:var(--color-on-surface-variant);}
+.desk-track {flex:1; min-width:2rem; border-radius:1rem; overflow:hidden; background-color:var(--color-surface-container-highest);}
 .desk-track > div {height:.38rem; border-radius:inherit; background-color:var(--color-primary);}
 .desk-tools {display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:1rem;}
 .desk-tools > :is(a, button), .desk-recent button {
@@ -65,6 +67,18 @@
   font-size: 1rem; gap:1rem; justify-content: start;
 }
 .desk-tools > :is(a, button) {border-radius:1.1rem;}
+.desk-await {border-radius:1.1rem; background:var(--color-surface-container-low); min-height:4.9rem; display:grid; align-content:center; gap:.45rem; padding-inline:1.4rem;}
+.desk-pending {width:100%;}
+.desk-pending::before,.desk-pending::after,.desk-await::before,.desk-await::after {
+  content:""; display:block; border-radius:.5rem; height:.65rem;
+  width:40%; background-color:var(--color-surface-container-highest);
+}
+.desk-pending::before {width:69%; height:1.4rem; margin-bottom:1rem;}
+.desk-pending::after {width:84%; margin-top:1rem;}
+.desk-await::after {width:65%;}
+@media (prefers-reduced-motion:no-preference) {
+  .desk-await,.desk-pending {animation:xt-fade var(--xt-brief) var(--xt-ease) 100ms backwards;}
+}
 .desk-tools svg:first-child {color: var(--color-primary);}
 .desk-tools svg:last-child {margin-left:auto; width:1rem; color:var(--color-on-surface-variant);}
 .seeker-desk :is(a, button) small {display:block; margin-top:.18rem;}
@@ -89,7 +103,9 @@
   .desk-hero, .desk-tools {grid-template-columns: minmax(0, 1fr);}
   .desk-hero > section {padding:1.2rem;}
   .desk-hero .desk-explore {padding-block:.8rem;}
-  .desk-focus {min-height:14rem;}
+  .desk-focus {min-height:clamp(16.25rem,25rem - 27vw,19.5rem);}
+  .desk-focus:has(.desk-progress) .desk-kicker {margin-bottom:.38rem;}
+  .desk-focus:has(.desk-progress) h2 + p {margin-top:.4rem;}
   .desk-explore::before {top:0; bottom:auto; height:1px; left:1.2rem; right:1.2rem; width:auto;}
   .desk-catalog {min-height:2rem; padding:0;}
   .desk-catalog strong {font-size:1.3rem;}

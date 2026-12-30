@@ -41,8 +41,19 @@ def exercise(browser, width):
         localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:1})
     """)
     origin = os.getenv("DIAGNOSIS_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/")
+    pending = []
+    page.route("**/api/learning/history?*", lambda route: pending.append(route), times=1)
     page.goto(origin + "/#/dashboard")
     main = page.locator("main")
+    expect(main.get_by_text("正在读取你的技能和诊断记录…")).to_be_visible()
+    expect(main.get_by_role("button", name="浏览全部岗位")).to_be_enabled()
+    tools = main.locator(".desk-tools")
+    expect(tools.locator("a, button")).to_have_count(1)
+    expect(tools.get_by_role("button", name="智能助手")).to_be_enabled()
+    assert len(pending) == 1
+    pending[0].fulfill(json={"success": True, "data": [archived]})
+    expect(main.get_by_role("progressbar", name="最近诊断待补技能的学习进度")).to_have_attribute("aria-valuenow", "0")
+    expect(tools.locator("a, button")).to_have_count(3)
     recent = main.locator(".desk-recent button").filter(has_text=archived["job_title"])
     expect(recent).to_be_visible()
     page.evaluate("""job => {

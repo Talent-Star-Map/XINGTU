@@ -73,7 +73,8 @@ export default function Dashboard() {
   const gaps = latest?.skills?.miss || []
   const targets = Object.values(groupMissingSkills(gaps)).flat()
   const remaining = remainingSkills(gaps, masteredSkills)
-  const pending = historyCount === null || skillsLoading || !!skillsError || !!historyError
+  const loadingTools = (historyCount === null || skillsLoading) && !skillsError && !historyError
+  const pending = loadingTools || !!skillsError || !!historyError
   const completed = targets.length - remaining.length
   const learningPercent = targets.length ? Math.round(completed / targets.length * 100) : 0
   const target = targetFromHistory(latest)
@@ -115,17 +116,20 @@ export default function Dashboard() {
             {skillsError && <p role="alert">{skillsError} <button onClick={() => void refreshSkills()}>重试技能</button></p>}
             {historyError && <p role="alert">{historyError} <button onClick={() => void refreshHistory()}>重试诊断记录</button></p>}
             <p>仍可浏览岗位或打开简历中心。</p>
-          </> : pending ? <p role="status">正在读取你的技能和诊断记录…</p>
+          </> : pending ? <p role="status" className="desk-pending">正在读取你的技能和诊断记录…</p>
           : latest ? <>
             <div className="desk-kicker">最近诊断 <span>{fmtDate(toTimestamp(latest.created_at))}</span></div>
             <h2>{title || '最近一次岗位诊断'}</h2>
             <p>{latest.job_company && latest.job_company + ' · '}当时匹配得分 {latest.overall} 分</p>
             {targets.length ? <>
-              <div className="desk-track" role="progressbar" aria-label="最近诊断待补技能的学习进度"
-                aria-valuemin={0} aria-valuemax={100} aria-valuenow={learningPercent}>
-                <div className="xt-measure" style={{transform:'scaleX(' + learningPercent / 100 + ')'}}/>
+              <div className="desk-progress">
+                <p>已补齐 {completed} / {targets.length} 项技能</p>
+                <div className="desk-track" role="progressbar" aria-label="最近诊断待补技能的学习进度"
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={learningPercent}>
+                  <div className="xt-measure" style={{transform:'scaleX(' + learningPercent / 100 + ')'}}/>
+                </div>
+                <span>{learningPercent}%</span>
               </div>
-              <p>诊断时待补 {targets.length} 项，当前掌握 {completed} 项（{learningPercent}%）</p>
               {focus && <p>优先练习 <b>{focus}</b></p>}
             </> : <p>{canLearn ? '没有待补技能，可以用项目经历练习面试。' : '这条记录缺少技能明细，可以重新诊断。'}</p>}
             <div className="desk-actions">
@@ -172,7 +176,7 @@ export default function Dashboard() {
 
       <h2>求职工具</h2>
       <div className="desk-tools">
-        {showResume && !needsSkills
+        {loadingTools ? <div className="desk-await" aria-hidden="true"/> : showResume && !needsSkills
           ? <a href={resumeUrl(showResume)} className="xt-interactive">
               <FilePenLine/><span>继续编辑<small>打开最近修改的简历</small></span><ChevronRight/>
             </a>
@@ -182,7 +186,7 @@ export default function Dashboard() {
         <button onClick={() => setPage('ai-chat')} className="xt-interactive">
           <MessagesSquare/><span>智能助手<small>分析经历、准备投递</small></span><ChevronRight/>
         </button>
-        {readyToPractice
+        {loadingTools ? <div className="desk-await" aria-hidden="true"/> : readyToPractice
           ? <button onClick={() => setPage('my-skill-graph')} className="xt-interactive">
               <Network/><span>能力图谱<small>回看掌握的技能和经历</small></span><ChevronRight/>
             </button>
