@@ -7,6 +7,7 @@ changed pay and edited evidence do not survive as cached recommendations.
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache
+from heapq import heappush, heapreplace
 from itertools import chain
 from typing import NamedTuple
 
@@ -63,6 +64,8 @@ class SkillMarket:
 
     def shortlist(self, profile: dict, limit: int = 50, *, allowed: set[int] | None = None) -> list[int]:
         """Use the same five dimensions before the card limit as after it."""
+        if limit <= 0:
+            return []
         if not self.conditions:
             return self.candidates(profile['skills'], limit, allowed=allowed)
         counts, direct = self._hits(profile['skills'], allowed)
@@ -89,11 +92,26 @@ class SkillMarket:
                               education(fields.education), salary(fields.salary), location(fields.location))
             return score, counts[i], fields.has_link, fields.day, -i
 
-        ordered = sorted((i for i in counts if counts[i]), key=rank, reverse=True)
-        # Preserve top fits and leave space for alternatives backed by more
-        # than one tag. A one-tag post has 100% coverage with just one hit.
-        multiple = [i for i in ordered if counts[i] > 1][:limit // 2]
-        return list(dict.fromkeys(ordered[:limit - len(multiple)] + multiple + ordered[:limit]))[:limit]
+        # Only the first limit and the first limit//2 multi-hit jobs can be shown.
+        # Keep their existing tie-break order, without sorting every match.
+        best, broad = [], []
+        for i, count in counts.items():
+            if not count:
+                continue
+            key = (rank(i), i)
+            if len(best) < limit:
+                heappush(best, key)
+            elif key > best[0]:
+                heapreplace(best, key)
+            if count > 1 and limit >= 2:
+                if len(broad) < limit // 2:
+                    heappush(broad, key)
+                elif key > broad[0]:
+                    heapreplace(broad, key)
+
+        ordered = [i for _, i in sorted(best, reverse=True)]
+        multiple = [i for _, i in sorted(broad, reverse=True)]
+        return list(dict.fromkeys(ordered[:limit - len(multiple)] + multiple + ordered))[:limit]
 
 
 def build_market(rows, conditions: dict[int, JobConditions] | None = None) -> SkillMarket:
@@ -126,17 +144,31 @@ def build_market(rows, conditions: dict[int, JobConditions] | None = None) -> Sk
 
 def _scan() -> SkillMarket:
     from database import CrawledJob, get_session
+    conditions = {}
+    # Reuse short, repeated strings only during this scan. Bound the dictionary
+    # for imports where nominal fields contain distinct free text.
+    pool = {}
+
+    def shared(value):
+        return pool.setdefault(value, value) if len(pool) < 8192 else value
+
+    def projected(rows):
+        for i, tags, exp, edu, low, high, city, area, link, day, title in rows:
+            conditions[i] = JobConditions(
+                shared(exp or ''), shared(edu or ''), shared(pay_label(low, high)),
+                shared(((city or '') + (area or '')).strip()),
+                bool(link), day.toordinal() if day else 0, title or '',
+            )
+            yield i, tags
+
     with get_session() as session:
         rows = session.query(
             CrawledJob.id, CrawledJob.skill_tags, CrawledJob.experience, CrawledJob.education,
             CrawledJob.salary_min, CrawledJob.salary_max, CrawledJob.city, CrawledJob.area,
             CrawledJob.source_url != '', CrawledJob.crawl_time, CrawledJob.title,
-        ).filter(recruitment_filter()).all()
-    # No descriptions, raw URLs, individual profiles or private scores.
-    conditions = {i: JobConditions(exp or '', edu or '', pay_label(low, high), ((city or '') + (area or '')).strip(),
-                                   bool(link), day.toordinal() if day else 0, title or '')
-                  for i, tags, exp, edu, low, high, city, area, link, day, title in rows}
-    return build_market(((r[0], r[1]) for r in rows), conditions)
+        ).filter(recruitment_filter()).yield_per(2048)
+        # Complete the single pass before releasing the streaming cursor.
+        return build_market(projected(rows), conditions)
 
 
 _index = PublicSnapshot[SkillMarket](30)

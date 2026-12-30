@@ -75,6 +75,50 @@ class SkillMarketTests(unittest.TestCase):
         self.assertEqual(index.shortlist(dict(profile, target_city='上海', education='硕士',
                                               experience_years=8, salary_min=18, salary_max=22), 1), [52])
 
+    def test_shortlist_keeps_multi_skill_options_across_ties_and_filters(self):
+        from services.job_market import JobConditions, build_market
+        # Single-tag jobs have full skill coverage. More complete alternatives
+        # must survive the limit, with source, day and then id breaking ties.
+        rows = [(i, ['SQL']) for i in reversed(range(100))]
+        rows += [(i, ['SQL', 'Python', 'Java']) for i in reversed(range(100, 200))]
+        fields = {i: JobConditions('', '', '', '', i != 0, 50 if i in (7, 5, 178) else 1) for i, _ in rows}
+        market = build_market(rows, fields)
+        profile = {'skills': ['SQL', 'Python']}
+        self.assertEqual(market.shortlist(profile, 4), [5, 7, 178, 100])
+        self.assertEqual(market.shortlist(profile, 5), [5, 7, 1, 178, 100])
+        self.assertEqual(market.shortlist(profile, 0), [])
+        self.assertEqual(market.shortlist(profile, 3, allowed={0, 1, 2, 3, 105, 107}), [1, 2, 105])
+        self.assertEqual(market.shortlist(profile, 4, allowed=set(range(100, 200))), [178, 100, 101, 102])
+
+    def test_market_reads_every_batch_and_omits_inferred_roles(self):
+        from sqlalchemy import create_engine, MetaData, Integer, Text
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.dialects.mysql import TINYINT, LONGTEXT
+        from database import CrawledJob
+        from datetime import datetime
+        engine = create_engine('sqlite://')
+        self.addCleanup(engine.dispose)
+        jobs = CrawledJob.__table__.to_metadata(MetaData())
+        for column in jobs.columns:
+            if isinstance(column.type, TINYINT):
+                column.type = Integer()
+            elif isinstance(column.type, LONGTEXT):
+                column.type = Text()
+        jobs.create(engine)
+        sessions = sessionmaker(bind=engine)
+        with sessions.begin() as session:
+            session.execute(CrawledJob.__table__.insert(), [
+                dict(id=i, title=f'岗位{i}', city='重庆', area='渝北区', salary_min=8000,
+                     salary_max=13000, crawl_time=datetime(2026, 12, 28), skill_tags=['K8s'])
+                for i in range(1, 4101)])
+            session.add(CrawledJob(id=4101, title='推演', skill_tags=['K8s'], source='ai_discovered'))
+        with patch('database.get_session', sessions):
+            market = job_market._scan()
+        self.assertEqual((market.total, market.tagged), (4100, 4100))
+        self.assertEqual(set(market.postings['kubernetes']), set(range(1, 4101)))
+        self.assertEqual(market.conditions[4100], job_market.JobConditions(
+            '', '', '8K-13K', '重庆渝北区', False, datetime(2026, 12, 28).toordinal(), '岗位4100'))
+
     def test_recommendation_preserves_leader_and_limits_substitution(self):
         from routers.match_api import _recommendations
         def row(i, score, matched=1, name=None, link=True, date=''):
