@@ -770,7 +770,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         ai = workflow.career_deerflow
         entered, allow, second = threading.Event(), threading.Event(), threading.Event()
 
-        def hold(role, data):
+        def hold(role, data, stop):
             if role == 'hold':
                 entered.set()
                 allow.wait(timeout=3)

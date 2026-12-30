@@ -28,8 +28,8 @@ _WORKER_COUNT = 2
 # disabled. Recycle only between requests, never during a user's turn.
 _WORKER_CALL_LIMIT = 128
 _model_capacity = asyncio.Semaphore(_WORKER_COUNT)
-_workers = queue.Queue(maxsize=_WORKER_COUNT)
-_pool_lock=threading.Lock()
+_workers = []  # Idle or importing. A busy worker is held by exactly one caller.
+_pool_lock = threading.Condition()
 _pool_size=0
 
 
@@ -49,6 +49,7 @@ class _SDKWorker:
         except OSError:
             self.home.cleanup()
             raise
+        self.ready = threading.Event()
         self.results = queue.Queue()
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -57,10 +58,17 @@ class _SDKWorker:
     def _read(self):
         try:
             for line in self.process.stdout:
-                if line.startswith('XINGTU_CAREER_RESULT:'):
+                if line.rstrip() == 'XINGTU_CAREER_READY':
+                    with _pool_lock:
+                        self.ready.set()
+                        _pool_lock.notify_all()
+                elif line.startswith('XINGTU_CAREER_RESULT:'):
                     self.results.put(line.removeprefix('XINGTU_CAREER_RESULT:'))
         finally:
-            self.results.put(None)
+            with _pool_lock:
+                self.ready.clear()
+                self.results.put(None)
+                _pool_lock.notify_all()
 
     def close(self):
         if self.process.poll() is None:
@@ -79,14 +87,54 @@ class _SDKWorker:
         self.home.cleanup()
 
 
-def _borrow_worker(python):
+def _release_worker(worker, *, broken=False):
     global _pool_size
-    try:return _workers.get_nowait()
-    except queue.Empty:
-        with _pool_lock:
-            if _pool_size < _WORKER_COUNT:
-                worker=_SDKWorker(python);_pool_size+=1;return worker
-        return _workers.get(timeout=3)
+    rotate = worker.calls >= _WORKER_CALL_LIMIT
+    if broken or rotate:
+        worker.close()
+        python = worker.python
+        worker = None
+        if rotate and not broken:
+            # Replacing the interpreter must not lose a completed response.
+            try:
+                worker = _SDKWorker(python)
+            except OSError as exc:
+                _log.warning('Career worker restart failed: %s', type(exc).__name__)
+    with _pool_lock:
+        if worker is None:
+            _pool_size -= 1
+        else:
+            _workers.append(worker)
+        _pool_lock.notify_all()
+
+
+def _borrow_worker(python, stop, deadline):
+    """Reserve a ready interpreter before sending any per-user data."""
+    global _pool_size
+    with _pool_lock:
+        if stop.is_set():
+            raise asyncio.CancelledError()
+        if _pool_size < _WORKER_COUNT and not any(w.ready.is_set() for w in _workers):
+            _workers.append(_SDKWorker(python))
+            _pool_size += 1
+
+        while not stop.is_set():
+            # Prefer the first ready worker. While the replacement is importing,
+            # a peer finishing the previous request may be available sooner.
+            for i, worker in enumerate(_workers):
+                if worker.ready.is_set():
+                    return _workers.pop(i)
+            # EOF wakes waiters even when startup failed before the handshake.
+            for i, worker in enumerate(_workers):
+                if not worker.results.empty():
+                    return _workers.pop(i)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if _workers:
+                    return _workers.pop(0)  # caller retires the stuck process
+                raise queue.Empty
+            _pool_lock.wait(remaining)
+        raise asyncio.CancelledError()
 
 
 class CareerAIUnavailable(RuntimeError):
@@ -125,10 +173,13 @@ def prewarm_workers():
             if _pool_size == 0:
                 worker.calls = _WORKER_CALL_LIMIT // 4
             _pool_size += 1
-            _workers.put_nowait(worker)
+            _workers.append(worker)
 
 
-def _run_domain(role,data):
+def _run_domain(role, data, stop=None):
+    stop = stop or threading.Event()
+    if stop.is_set():
+        raise asyncio.CancelledError()
     python = sdk_python()
     if not python:
         return _invoke(role,data)
@@ -139,15 +190,24 @@ def _run_domain(role,data):
     if not settings['api_key']:raise CareerAIUnavailable('小星模型尚未配置')
     # Two resident workers avoid paying SDK imports for every agent turn.
     # Each worker handles only one job at a time; data/credentials are per request.
-    worker=None
+    worker = None
+    broken = False
     try:
-        worker=_borrow_worker(python)
-        if worker.process.poll() is not None or worker.python != python:
-            worker.close();worker=_SDKWorker(python)
+        deadline = time.monotonic() + 60
+        worker = _borrow_worker(python, stop, deadline)
+        if time.monotonic() >= deadline:
+            raise queue.Empty
+        if not worker.ready.is_set() or worker.python != python:
+            broken = True
+            raise CareerAIUnavailable('小星智能体暂时无法启动，请稍后重试')
+        if stop.is_set():
+            raise asyncio.CancelledError()
         worker.process.stdin.write(json.dumps({'role':role,'data':data,'model_settings':settings},ensure_ascii=False)+'\n')
         worker.process.stdin.flush()
-        line=worker.results.get(timeout=60)
-        if not line:raise CareerAIUnavailable('小星智能体运行异常，请检查隔离SDK环境配置')
+        line = worker.results.get(timeout=max(0, deadline - time.monotonic()))
+        if not line:
+            broken = True
+            raise CareerAIUnavailable('小星智能体运行异常，请检查隔离SDK环境配置')
         worker.calls += 1
         packet=json.loads(line)
         if 'error' in packet:
@@ -156,26 +216,18 @@ def _run_domain(role,data):
             raise CareerAIUnavailable(packet['error'])
         return packet['data']
     except queue.Empty as exc:
-        if worker:worker.close()
+        broken = True
         raise asyncio.TimeoutError() from exc
     except asyncio.TimeoutError:
         # A complete timeout packet leaves the protocol in sync. On Python
         # 3.11+ TimeoutError is also an OSError, but is not a broken pipe.
         raise
     except (OSError,ValueError) as exc:
-        if worker:worker.close()
+        broken = True
         raise CareerAIUnavailable('小星智能体启动失败或响应超时，请稍后重试') from exc
     finally:
         if worker:
-            if worker.calls >= _WORKER_CALL_LIMIT:
-                # Start the replacement between requests. A failed warm-up
-                # must not lose the response we have already received.
-                worker.close()
-                try:
-                    worker = _SDKWorker(python)
-                except OSError as exc:
-                    _log.warning('Career worker restart failed: %s', type(exc).__name__)
-            _workers.put_nowait(worker)
+            _release_worker(worker, broken=broken)
 
 
 def _sdk_types():
@@ -234,11 +286,16 @@ async def ask_agent(role, data):
         if not task.cancelled():
             task.exception()
 
-    call = asyncio.create_task(asyncio.to_thread(_run_domain, role, {**data, '_actor':current_actor.get()}))
+    stop = threading.Event()
+    call = asyncio.create_task(asyncio.to_thread(_run_domain, role, {**data, '_actor':current_actor.get()}, stop))
     call.add_done_callback(release)
     try:
         return await asyncio.wait_for(asyncio.shield(call), timeout=65)
     except (Exception, asyncio.CancelledError) as exc:
+        if not call.done():
+            stop.set()
+            with _pool_lock:
+                _pool_lock.notify_all()
         status = type(exc).__name__
         raise
     finally:
@@ -334,8 +391,9 @@ if __name__=='__main__' and any(x in sys.argv for x in ('--worker','--worker-loo
         # Model settings and prompts are only supplied on an actual request.
         try:
             _sdk_types()
+            print('XINGTU_CAREER_READY', flush=True)
         except CareerAIUnavailable:
-            pass  # Report through the regular per-request error channel.
+            sys.exit(1)  # EOF signals failed startup without accepting a prompt.
         for line in sys.stdin:
             try:run_payload(json.loads(line))
             except (ValueError,KeyError):print('XINGTU_CAREER_RESULT:{"error":"无效请求"}',flush=True)

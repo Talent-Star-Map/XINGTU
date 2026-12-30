@@ -26,6 +26,110 @@ def sqlite_longtext(*args,**kwargs):return 'TEXT'
 def sqlite_tinyint(*args,**kwargs):return 'INTEGER'
 
 
+class WorkerDispatchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import queue
+        import threading
+        from unittest.mock import Mock
+        from services import career_deerflow as sdk, llm
+
+        self.sdk = sdk
+        self.cold = Mock(ready=threading.Event(), results=queue.Queue(), calls=0, python='offline')
+        self.warm = Mock(ready=threading.Event(), results=queue.Queue(), calls=0, python='offline')
+        self.warm.ready.set()
+        self.pool = [self.cold, self.warm]
+        self.enterContext(patch.multiple(sdk, _workers=self.pool, _pool_size=2,
+                                        sdk_python=lambda: 'offline', _model_capacity=asyncio.Semaphore(2)))
+        self.enterContext(patch.multiple(llm, is_global_enabled=lambda: True, is_mock_mode=lambda: False,
+                                        _get_api_key=lambda *_: 'offline', _get_base_url=lambda *_: '',
+                                        _get_model=lambda *_: 'offline'))
+        self.worker_type = sdk._SDKWorker
+        self.launch = self.enterContext(patch.object(sdk, '_SDKWorker'))
+
+    def test_rotation_uses_first_available_then_returns_to_fifo(self):
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        stop = threading.Event()
+        deadline = time.monotonic() + 3
+        def borrow():
+            return self.sdk._borrow_worker('offline', stop, deadline)
+
+        self.assertIs(borrow(), self.warm)
+        waiting = threading.Event()
+        with (ThreadPoolExecutor(max_workers=1) as executor,
+              patch.object(self.cold.results, 'empty', side_effect=lambda: waiting.set() or True)):
+            other = executor.submit(borrow)
+            self.assertTrue(waiting.wait(1))
+            self.assertFalse(other.done())
+            self.sdk._release_worker(self.warm)
+            self.assertIs(other.result(timeout=1), self.warm)
+        self.cold.ready.set()
+        self.sdk._release_worker(self.warm)
+        self.assertIs(borrow(), self.cold)
+        self.assertIs(borrow(), self.warm)
+        self.launch.assert_not_called()
+
+    async def test_cancel_during_import_never_writes_to_worker(self):
+        import threading
+
+        self.pool.remove(self.warm)
+        waiting = threading.Event()
+        with patch.object(self.cold.results, 'empty', side_effect=lambda: waiting.set() or True):
+            turn = asyncio.create_task(self.sdk.ask_agent('resume', {'message': 'draft'}))
+            self.assertTrue(await asyncio.to_thread(waiting.wait, 1))
+            turn.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await turn
+            # Both slots are available once the cancelled waiter leaves the pool.
+            for _ in range(2):
+                await asyncio.wait_for(self.sdk._model_capacity.acquire(), 1)
+        self.assertEqual(self.pool, [self.cold])
+        self.cold.process.stdin.write.assert_not_called()
+        self.launch.assert_not_called()
+
+    def test_startup_failure_returns_capacity_without_transmitting_data(self):
+        self.pool.remove(self.warm)
+        self.cold.results.put(None)
+        with self.assertRaises(self.sdk.CareerAIUnavailable):
+            self.sdk._run_domain('resume', {})
+        self.assertEqual(self.sdk._pool_size, 1)
+        self.assertEqual(self.pool, [])
+        self.cold.close.assert_called_once()
+        self.cold.process.stdin.write.assert_not_called()
+
+    def test_failed_replacement_cannot_drop_completed_answer_or_leak_slot(self):
+        self.warm.calls = self.sdk._WORKER_CALL_LIMIT - 1
+        self.warm.results.put('{"data":{"approved":true}}')
+        self.launch.side_effect = OSError('not available')
+        with self.assertLogs(self.sdk._log, 'WARNING'):
+            self.assertEqual(self.sdk._run_domain('review', {}), {'approved': True})
+        self.assertEqual(self.sdk._pool_size, 1)
+        self.assertEqual(self.pool, [self.cold])
+        self.warm.close.assert_called_once()
+
+    def test_readiness_is_not_a_reply_or_a_live_signal_after_exit(self):
+        import queue
+        import threading
+        from types import SimpleNamespace
+        worker = self.worker_type.__new__(self.worker_type)
+        worker.results = queue.Queue()
+        worker.ready = threading.Event()
+
+        def lines():
+            yield 'XINGTU_CAREER_READY\n'
+            self.assertTrue(worker.ready.is_set())
+            self.assertTrue(worker.results.empty())
+            yield 'XINGTU_CAREER_RESULT:{"data":{}}\n'
+
+        worker.process = SimpleNamespace(stdout=lines())
+        worker._read()
+        self.assertFalse(worker.ready.is_set())
+        self.assertEqual(json.loads(worker.results.get_nowait()), {'data': {}})
+        self.assertIsNone(worker.results.get_nowait())
+
+
 class StoreTests(unittest.TestCase):
     def setUp(self):
         self.engine=create_engine('sqlite://')

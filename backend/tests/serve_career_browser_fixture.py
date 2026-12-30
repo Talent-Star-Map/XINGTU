@@ -89,7 +89,8 @@ if __name__=='__main__':
     @app.post('/api/career-assistant/fixture-stop')
     def fixture_stop():
         from services.career_deerflow import _workers
-        while not _workers.empty():_workers.get_nowait().close()
+        while _workers:
+            _workers.pop().close()
         server.should_exit=True
         return {'success':True}
     server.run()
