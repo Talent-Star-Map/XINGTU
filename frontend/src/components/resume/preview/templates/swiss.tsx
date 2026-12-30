@@ -13,7 +13,7 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const RED = '#dc2626';
@@ -32,7 +32,7 @@ export function SwissTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} size={64} avatarStyle={resume.themeConfig?.avatarStyle} className="shrink-0" />
           )}
           <div className="flex-1">
-            <h1 className="text-3xl font-bold uppercase tracking-tight" style={{ color: TEXT }}>{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-3xl font-bold uppercase tracking-tight" style={{ color: TEXT }}>{pi.fullName}</h1>
             {pi.jobTitle && <p className="mt-1 text-sm font-light uppercase tracking-[0.15em]" style={{ color: '#52525b' }}>{pi.jobTitle}</p>}
           </div>
         </div>
@@ -85,7 +85,7 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
         {((content as WorkExperienceContent).items || []).map((item: any) => (
           <div key={item.id} className="grid grid-cols-[140px_1fr] gap-4">
             <div className="text-xs" style={{ color: '#52525b' }}>
-              <span>{item.startDate} &ndash; {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span>{dateRange(item, lang)}</span>
             </div>
             <div>
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.position}</h3>
@@ -116,7 +116,7 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
       <div className="space-y-3">
         {((content as EducationContent).items || []).map((item: any) => (
           <div key={item.id} className="grid grid-cols-[140px_1fr] gap-4">
-            <span className="text-xs" style={{ color: '#52525b' }}>{item.startDate} &ndash; {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+            <span className="text-xs" style={{ color: '#52525b' }}>{dateRange(item)}</span>
             <div>
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{degreeField(item.degree, item.field)}</h3>
               {item.institution && <p className="text-sm" style={{ color: RED }}>{item.institution}</p>}
@@ -156,8 +156,8 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
       <div className="space-y-3">
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="grid grid-cols-[140px_1fr] gap-4">
-            {item.startDate ? (
-              <span className="text-xs" style={{ color: '#52525b' }}>{item.startDate} {'\u2013'} {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+            {(item.startDate || item.endDate) ? (
+              <span className="text-xs" style={{ color: '#52525b' }}>{dateRange(item)}</span>
             ) : <span />}
             <div>
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</h3>

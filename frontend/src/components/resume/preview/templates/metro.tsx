@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e293b';
-const AMBER = '#f59e0b';
+const AMBER = '#955709';
 
 export function MetroTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
@@ -39,7 +39,7 @@ export function MetroTemplate({ resume }: { resume: Resume }) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-extrabold uppercase tracking-tight" style={{ color: PRIMARY }}>{pi.fullName || 'Your Name'}</h1>
+          <h1 className="text-2xl font-extrabold uppercase tracking-tight" style={{ color: PRIMARY }}>{pi.fullName}</h1>
           {pi.jobTitle && (
             <p className="mt-0.5 text-sm font-semibold" style={{ color: AMBER }}>{pi.jobTitle}</p>
           )}
@@ -105,7 +105,7 @@ function MetroSectionContent({ section, resume }: { section: any; resume: Resume
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</h3>
               <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase text-white" style={{ backgroundColor: PRIMARY }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && <p className="text-sm font-semibold" style={{ color: AMBER }}>{item.company}</p>}
@@ -140,7 +140,7 @@ function MetroSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id} className="border-l-3 pl-4" style={{ borderColor: AMBER }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.institution}</h3>
-              <span className="text-xs text-zinc-400">{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
@@ -189,9 +189,9 @@ function MetroSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id} className="border-l-3 pl-4" style={{ borderColor: AMBER }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="text-xs text-zinc-400">
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -239,7 +239,7 @@ function MetroSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id} className="flex items-center gap-2 px-3 py-1" style={{ backgroundColor: '#f8fafc', borderLeft: `3px solid ${AMBER}` }}>
             <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -254,7 +254,7 @@ function MetroSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id} className="border-l-3 pl-4" style={{ borderColor: AMBER }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              <span className="text-xs text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color: AMBER }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -272,7 +272,7 @@ function MetroSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id} className="border-l-3 pl-4" style={{ borderColor: AMBER }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.title}</h3>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

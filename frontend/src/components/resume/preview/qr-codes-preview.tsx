@@ -1,16 +1,24 @@
-import type { QrCodeItem } from '../../../types/resume';
+import { memo } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import type { QrCodeItem } from '../../../types/resume'
+import { portfolioLink } from './utils'
 
-interface QrCodesPreviewProps {
-  items: QrCodeItem[];
-}
-
-/**
- * 简历内嵌二维码区块 — 简化版。
- * XINGTU 的简历二维码在「分享」功能里做（页面层生成），这里保留组件签名兼容模板，
- * 但暂不渲染内嵌二维码（需要时可接 qrcode 库启用）。
- */
-export function QrCodesPreview({ items }: QrCodesPreviewProps) {
-  // 简历模板中的二维码区块：XINGTU 暂不内嵌展示（分享链接的二维码在分享面板里生成）
-  void items
-  return null
-}
+/** SVG remains scannable in PDF and in the offline HTML snapshot. */
+export const QrCodesPreview = memo(function QrCodesPreview({ items }: { items: QrCodeItem[] }) {
+  if (!Array.isArray(items)) return null
+  return <div className="space-y-2">
+    {items.map((item, index) => {
+      const link = portfolioLink(item?.url)
+      if (!link) return null
+      const label = typeof item.label === 'string' && item.label.trim()
+      return <div key={item.id || index} className="portfolio-link">
+        {link.code && <QRCodeSVG value={link.href} size={108} level="M" marginSize={4}
+          title={label ? label + '二维码' : '作品二维码'} />}
+        <div>
+          {label && <strong>{label}</strong>}
+          <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}</a>
+        </div>
+      </div>
+    })}
+  </div>
+})

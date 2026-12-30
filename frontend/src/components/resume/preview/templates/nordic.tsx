@@ -1,11 +1,11 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const SLATE_500 = '#64748b';
-const SLATE_400 = '#94a3b8';
+const SLATE_400 = '#57667c';
 const SLATE_50 = '#f8fafc';
 
 export function NordicTemplate({ resume }: { resume: Resume }) {
@@ -25,7 +25,7 @@ export function NordicTemplate({ resume }: { resume: Resume }) {
             style={{ border: `2px solid ${SLATE_400}` }}
           />
         )}
-        <h1 className="text-2xl font-light tracking-wide" style={{ color: SLATE_500 }}>{pi.fullName || 'Your Name'}</h1>
+        <h1 className="text-2xl font-light tracking-wide" style={{ color: SLATE_500 }}>{pi.fullName}</h1>
         {pi.jobTitle && <p className="mt-1 text-sm font-light tracking-wider" style={{ color: SLATE_400 }}>{pi.jobTitle}</p>}
         <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-xs" style={{ color: SLATE_400 }}>
           {pi.age && <span>{pi.age}</span>}
@@ -80,7 +80,7 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
                 <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{item.position}</span>
                 {item.company && <span className="text-sm font-light" style={{ color: SLATE_400 }}> | {item.company}</span>}
               </div>
-              <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm font-light" style={{ color: SLATE_500 }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -109,7 +109,7 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
                 <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{degreeField(item.degree, item.field)}</span>
                 {item.institution && <span className="text-sm font-light" style={{ color: SLATE_400 }}> - {item.institution}</span>}
               </div>
-              <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-xs font-light" style={{ color: SLATE_400 }}>GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -145,8 +145,8 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="rounded-sm p-3" style={{ backgroundColor: SLATE_50 }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{dateRange(item)}</span>
               )}
             </div>
             {item.description && <p className="mt-1 text-sm font-light" style={{ color: SLATE_500 }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

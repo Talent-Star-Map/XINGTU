@@ -13,7 +13,7 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#78350f';
@@ -34,7 +34,7 @@ export function RetroTemplate({ resume }: { resume: Resume }) {
           <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} className="mx-auto mb-3" style={{ border: `2px solid ${PRIMARY}` }} />
         )}
         <h1 className="text-3xl font-bold" style={{ color: PRIMARY, fontFamily: "'Courier New', monospace" }}>
-          {pi.fullName || 'Your Name'}
+          {pi.fullName}
         </h1>
         {pi.jobTitle && (
           <p className="mt-1 text-sm italic" style={{ color: ACCENT }}>{pi.jobTitle}</p>
@@ -44,13 +44,13 @@ export function RetroTemplate({ resume }: { resume: Resume }) {
             {contacts.map((c, i) => (
               <span key={i} className="flex items-center gap-1.5" style={{ fontFamily: "'Courier New', monospace" }}>
                 {c}
-                {i < contacts.length - 1 && <span style={{ color: `${PRIMARY}40` }}>{'\u2022'}</span>}
+                {i < contacts.length - 1 && <span style={{ color: ACCENT }}>{'\u2022'}</span>}
               </span>
             ))}
           </div>
         )}
         {/* Ornamental divider */}
-        <div className="mx-auto mt-3 flex items-center justify-center gap-2 text-sm" style={{ color: `${PRIMARY}60` }}>
+        <div className="mx-auto mt-3 flex items-center justify-center gap-2 text-sm" style={{ color: ACCENT }}>
           <span>~</span>
           <span>{'\u2666'}</span>
           <span>~</span>
@@ -72,7 +72,7 @@ export function RetroTemplate({ resume }: { resume: Resume }) {
             </div>
             {/* Ornamental divider between sections */}
             {idx < arr.length - 1 && (
-              <div className="mb-4 flex items-center justify-center gap-2 text-xs" style={{ color: `${PRIMARY}40` }}>
+              <div className="mb-4 flex items-center justify-center gap-2 text-xs" style={{ color: ACCENT }}>
                 <div className="h-px w-12" style={{ backgroundColor: `${PRIMARY}20` }} />
                 <span>{'\u2726'}</span>
                 <div className="h-px w-12" style={{ backgroundColor: `${PRIMARY}20` }} />
@@ -105,7 +105,7 @@ function RetroSectionContent({ section, resume }: { section: any; resume: Resume
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</h3>
               <span className="shrink-0 text-xs" style={{ color: ACCENT, fontFamily: "'Courier New', monospace" }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && <p className="text-sm italic" style={{ color: ACCENT }}>{item.company}</p>}
@@ -139,7 +139,7 @@ function RetroSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.institution}</h3>
-              <span className="text-xs" style={{ color: ACCENT, fontFamily: "'Courier New', monospace" }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs" style={{ color: ACCENT, fontFamily: "'Courier New', monospace" }}>{dateRange(item)}</span>
             </div>
             <p className="text-sm" style={{ color: '#57534e' }}>{degreeField(item.degree, item.field)}</p>
             {item.gpa && <p className="text-xs" style={{ color: ACCENT }}>GPA: {item.gpa}</p>}
@@ -181,9 +181,9 @@ function RetroSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="text-xs" style={{ color: ACCENT, fontFamily: "'Courier New', monospace" }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

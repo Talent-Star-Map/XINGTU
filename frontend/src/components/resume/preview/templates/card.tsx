@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#18181b';
-const ACCENT = '#6366f1';
+const ACCENT = '#4f46d7';
 const CARD_BG = '#fafafa';
 
 export function CardTemplate({ resume }: { resume: Resume }) {
@@ -39,7 +39,7 @@ export function CardTemplate({ resume }: { resume: Resume }) {
             style={{ border: `3px solid ${ACCENT}` }}
           />
         )}
-        <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName || 'Your Name'}</h1>
+        <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName}</h1>
         {pi.jobTitle && <p className="mt-1 text-sm font-medium" style={{ color: ACCENT }}>{pi.jobTitle}</p>}
         {(contacts.length > 0 || pi.linkedin || pi.github) && (
           <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-xs text-zinc-500">
@@ -90,9 +90,9 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
               <div>
                 <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.position}</span>
                 {item.company && <span className="text-sm" style={{ color: ACCENT }}> | {item.company}</span>}
-                {item.location && <span className="text-sm text-zinc-400"> , {item.location}</span>}
+                {item.location && <span className="text-sm text-zinc-600"> , {item.location}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -125,7 +125,7 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id} className="rounded-md bg-white p-3" style={{ border: '1px solid #f4f4f5' }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.institution}</span>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}{item.location ? ` , ${item.location}` : ''}</p>
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
@@ -170,9 +170,9 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id} className="rounded-md bg-white p-3" style={{ border: '1px solid #f4f4f5' }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs text-zinc-400">
-                  {item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -209,7 +209,7 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</span>
               {item.issuer && <span className="text-sm text-zinc-600"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+            {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -224,7 +224,7 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id} className="flex items-center gap-2 rounded-full bg-white px-3 py-1" style={{ border: '1px solid #e4e4e7' }}>
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ACCENT }} />
             <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -239,7 +239,7 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id} className="rounded-md bg-white p-3" style={{ border: '1px solid #f4f4f5' }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</span>
-              <span className="text-xs text-zinc-400">&#11088; {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-zinc-600">&#11088; {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -257,7 +257,7 @@ function CardSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id} className="rounded-md bg-white p-3" style={{ border: '1px solid #f4f4f5' }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.title}</span>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

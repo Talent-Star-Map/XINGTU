@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e1b4b';
-const ACCENT = '#f43f5e';
+const ACCENT = '#c52849';
 const HIGHLIGHT = '#fbbf24';
 
 export function ArtisticTemplate({ resume }: { resume: Resume }) {
@@ -40,7 +40,7 @@ export function ArtisticTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} wrapperClassName="shrink-0 p-1" wrapperStyle={{ border: `3px dashed ${HIGHLIGHT}` }} />
           )}
           <div>
-            <h1 className="text-3xl font-extrabold tracking-tight">{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight">{pi.fullName}</h1>
             {pi.jobTitle && (
               <p className="mt-1 text-sm font-medium" style={{ color: HIGHLIGHT }}>{pi.jobTitle}</p>
             )}
@@ -97,7 +97,7 @@ function ArtisticSectionContent({ section, resume }: { section: any; resume: Res
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</h3>
               <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white" style={{ backgroundColor: ACCENT }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && <p className="text-sm font-medium" style={{ color: ACCENT }}>{item.company}{item.location ? `, ${item.location}` : ''}</p>}
@@ -135,7 +135,7 @@ function ArtisticSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px dashed ${ACCENT}30` }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.institution}</h3>
-              <span className="text-xs text-zinc-400">{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}{item.location ? ` — ${item.location}` : ''}</p>
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
@@ -188,9 +188,9 @@ function ArtisticSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px dashed ${ACCENT}30` }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="text-xs text-zinc-400">
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -242,7 +242,7 @@ function ArtisticSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="flex items-center gap-2 rounded-full px-4 py-1.5" style={{ border: `2px dashed ${ACCENT}30` }}>
             <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: ACCENT }} />
             <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -257,7 +257,7 @@ function ArtisticSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px dashed ${ACCENT}30` }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              <span className="text-xs text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color: ACCENT }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -275,7 +275,7 @@ function ArtisticSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px dashed ${ACCENT}30` }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.title}</h3>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm" style={{ color: ACCENT }}>{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

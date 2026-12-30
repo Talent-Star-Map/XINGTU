@@ -13,10 +13,10 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
-const GOLD = '#d4af37';
+const GOLD = '#856316';
 const TEXT = '#000000';
 const BG = '#fafaf9';
 
@@ -32,7 +32,7 @@ export function LuxeTemplate({ resume }: { resume: Resume }) {
           {pi.avatar && (
             <AvatarImage src={pi.avatar} size={80} avatarStyle={resume.themeConfig?.avatarStyle} className="mx-auto mb-3 border-2" style={{ borderColor: GOLD }} />
           )}
-          <h1 className="text-3xl font-bold tracking-wider uppercase" style={{ color: TEXT, letterSpacing: '0.15em' }}>{pi.fullName || 'Your Name'}</h1>
+          <h1 className="text-3xl font-bold tracking-wider uppercase" style={{ color: TEXT, letterSpacing: '0.15em' }}>{pi.fullName}</h1>
           {pi.jobTitle && (
             <p className="mt-2 text-sm tracking-[0.2em] uppercase" style={{ color: GOLD }}>{pi.jobTitle}</p>
           )}
@@ -95,12 +95,12 @@ function LuxeSectionContent({ section, lang }: { section: any; lang?: string }) 
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: GOLD }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.position}</h3>
-              <span className="shrink-0 text-xs italic" style={{ color: '#a8a29e' }}>{item.startDate} &ndash; {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs italic" style={{ color: '#68625f' }}>{dateRange(item, lang)}</span>
             </div>
             {item.company && <p className="text-sm" style={{ color: GOLD }}>{item.company}{item.location ? `, ${item.location}` : ''}</p>}
             {item.description && <p className="mt-1 text-sm" style={{ color: '#44403c' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
-              <p className="mt-0.5 text-xs italic" style={{ color: '#a8a29e' }}>{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
+              <p className="mt-0.5 text-xs italic" style={{ color: '#68625f' }}>{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
             )}
             {item.highlights?.length > 0 && (
               <ul className="mt-1.5 list-none space-y-0.5">
@@ -125,10 +125,10 @@ function LuxeSectionContent({ section, lang }: { section: any; lang?: string }) 
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: GOLD }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{degreeField(item.degree, item.field)}</h3>
-              <span className="shrink-0 text-xs italic" style={{ color: '#a8a29e' }}>{item.startDate} &ndash; {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs italic" style={{ color: '#68625f' }}>{dateRange(item)}</span>
             </div>
             {item.institution && <p className="text-sm" style={{ color: GOLD }}>{item.institution}{item.location ? `, ${item.location}` : ''}</p>}
-            {item.gpa && <p className="text-xs" style={{ color: '#a8a29e' }}>GPA: {item.gpa}</p>}
+            {item.gpa && <p className="text-xs" style={{ color: '#68625f' }}>GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-none space-y-0.5">
                 {item.highlights.map((h: string, i: number) => (
@@ -165,13 +165,13 @@ function LuxeSectionContent({ section, lang }: { section: any; lang?: string }) 
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: GOLD }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="shrink-0 text-xs italic" style={{ color: '#a8a29e' }}>{item.startDate} {'\u2013'} {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs italic" style={{ color: '#68625f' }}>{dateRange(item)}</span>
               )}
             </div>
             {item.description && <p className="mt-0.5 text-sm" style={{ color: '#44403c' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
-              <p className="mt-0.5 text-xs italic" style={{ color: '#a8a29e' }}>{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
+              <p className="mt-0.5 text-xs italic" style={{ color: '#68625f' }}>{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
             )}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-none space-y-0.5">
@@ -196,7 +196,7 @@ function LuxeSectionContent({ section, lang }: { section: any; lang?: string }) 
           <div key={item.id} className="flex items-baseline justify-between">
             <div>
               <span className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</span>
-              {item.issuer && <span className="text-sm" style={{ color: '#a8a29e' }}> &mdash; {item.issuer}</span>}
+              {item.issuer && <span className="text-sm" style={{ color: '#68625f' }}> &mdash; {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs italic" style={{ color: GOLD }}>{item.date}</span>}
           </div>
@@ -212,7 +212,7 @@ function LuxeSectionContent({ section, lang }: { section: any; lang?: string }) 
           <div key={item.id} className="flex items-center gap-2">
             <span className="h-1.5 w-1.5 rotate-45" style={{ backgroundColor: GOLD }} />
             <span className="text-sm font-bold" style={{ color: TEXT }}>{item.language}</span>
-            <span className="text-xs" style={{ color: '#a8a29e' }}>{item.proficiency}</span>
+            <span className="text-xs" style={{ color: '#68625f' }}>{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -227,7 +227,7 @@ function LuxeSectionContent({ section, lang }: { section: any; lang?: string }) 
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: GOLD }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</h3>
-              <span className="shrink-0 text-xs italic" style={{ color: '#a8a29e' }}>&#11088; {item.stars?.toLocaleString()}</span>
+              <span className="shrink-0 text-xs italic" style={{ color: '#68625f' }}>&#11088; {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color: GOLD }}>{item.language}</span>}
             {item.description && <p className="mt-0.5 text-sm" style={{ color: '#44403c' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

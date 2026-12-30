@@ -13,7 +13,7 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1c1917';
@@ -31,7 +31,7 @@ export function JapaneseTemplate({ resume }: { resume: Resume }) {
         {pi.avatar && (
           <AvatarImage src={pi.avatar} size={64} avatarStyle={resume.themeConfig?.avatarStyle} className="mx-auto mb-4" style={{ border: `1px solid ${ACCENT}` }} />
         )}
-        <h1 className="text-2xl font-normal tracking-wide" style={{ color: PRIMARY }}>{pi.fullName || 'Your Name'}</h1>
+        <h1 className="text-2xl font-normal tracking-wide" style={{ color: PRIMARY }}>{pi.fullName}</h1>
         {pi.jobTitle && <p className="mt-2 text-xs font-normal tracking-[0.2em] uppercase" style={{ color: PRIMARY }}>{pi.jobTitle}</p>}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-6 text-xs" style={{ color: PRIMARY }}>
           {pi.age && <span>{pi.age}</span>}
@@ -85,7 +85,7 @@ function JapaneseSectionContent({ section, lang }: { section: any; lang?: string
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-normal" style={{ color: PRIMARY }}>{item.position}</h3>
-              <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{item.startDate} &ndash; {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{dateRange(item, lang)}</span>
             </div>
             {item.company && <p className="mt-0.5 text-xs font-light" style={{ color: ACCENT }}>{item.company}{item.location ? `, ${item.location}` : ''}</p>}
             {item.description && <p className="mt-2 text-sm font-light leading-relaxed" style={{ color: PRIMARY }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -116,7 +116,7 @@ function JapaneseSectionContent({ section, lang }: { section: any; lang?: string
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-normal" style={{ color: PRIMARY }}>{degreeField(item.degree, item.field)}</h3>
-              <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{item.startDate} &ndash; {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{dateRange(item)}</span>
             </div>
             {item.institution && <p className="mt-0.5 text-xs font-light" style={{ color: ACCENT }}>{item.institution}{item.location ? `, ${item.location}` : ''}</p>}
             {item.gpa && <p className="mt-1 text-xs font-light" style={{ color: ACCENT }}>GPA: {item.gpa}</p>}
@@ -156,8 +156,8 @@ function JapaneseSectionContent({ section, lang }: { section: any; lang?: string
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-normal" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{item.startDate} {'\u2013'} {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{dateRange(item)}</span>
               )}
             </div>
             {item.description && <p className="mt-1 text-sm font-light leading-relaxed" style={{ color: PRIMARY }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

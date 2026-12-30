@@ -15,7 +15,7 @@
 import io
 from typing import Any
 
-from services.resume_text_export import date_range as item_dates, heading, public_url
+from services.resume_text_export import date_range as item_dates, heading, portfolio_links, public_url
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -100,9 +100,15 @@ def _render_section(doc: Document, sec_type: str, title: str, content: dict) -> 
         _render_custom(doc, title, content)
     elif sec_type == 'github':
         _render_github(doc, title, content)
-    else:
-        # qr_codes 等类型不进 DOCX(图片处理复杂)
-        pass
+    elif sec_type == 'qr_codes':
+        links = list(portfolio_links(content))
+        if links:
+            _add_section_heading(doc, title or '作品链接')
+            for label, url in links:
+                p = doc.add_paragraph()
+                if label:
+                    p.add_run(label + '  ').bold = True
+                p.add_run(url)
 
 
 def _add_section_heading(doc: Document, title: str) -> None:

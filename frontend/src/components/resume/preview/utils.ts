@@ -31,6 +31,27 @@ export function md(text: unknown): string {
   return html;
 }
 
+/** Only work rows with an explicit current flag may supply an otherwise missing end date. */
+export function dateRange(item: { startDate?: string; endDate?: string | null; current?: boolean | number }, employmentLanguage?: string) {
+  const current = employmentLanguage && (item.current === true || item.current === 1);
+  const end = item.endDate || (current ? (employmentLanguage === 'en' ? 'Present' : '至今') : '');
+  return [item.startDate, end].filter(Boolean).join(' – ');
+}
+
+/** Use the same address for display, navigation, and the code. Never fetch it here. */
+export function portfolioLink(input: unknown) {
+  if (typeof input !== 'string') return null;
+  const value = input.trim();
+  if (!/^https?:\/\/[^/?#]/i.test(value) || /[\s\\\u0000-\u001f\u007f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!url.hostname || /^https?:\/\/[^/?#]*@/i.test(value)) return null;
+    return { href: value, code: url.href.length <= 512 && new TextEncoder().encode(value).length <= 512 };
+  } catch {
+    return null;
+  }
+}
+
 /** Join degree and field with separator */
 export function degreeField(degree: string, field: string | undefined): string {
   if (!field) return degree;
@@ -45,6 +66,10 @@ export function isSectionEmpty(section: ResumeSection): boolean {
 
   if (section.type === 'summary') {
     return !(content as SummaryContent).text;
+  }
+
+  if (section.type === 'qr_codes') {
+    return !Array.isArray(content.items) || !content.items.some((item: any) => portfolioLink(item?.url));
   }
 
   if (section.type === 'skills') {

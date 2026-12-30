@@ -1,10 +1,10 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
 
-const GOLD = '#d4af37';
+const GOLD = '#866615';
 
 export function ElegantTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
@@ -17,7 +17,7 @@ export function ElegantTemplate({ resume }: { resume: Resume }) {
         {pi.avatar && (
           <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} className="mx-auto mb-3" style={{ border: `2px solid ${GOLD}` }} />
         )}
-        <h1 className="text-3xl font-bold tracking-wide" style={{ color: '#2c2c2c' }}>{pi.fullName || 'Your Name'}</h1>
+        <h1 className="text-3xl font-bold tracking-wide" style={{ color: '#2c2c2c' }}>{pi.fullName}</h1>
         {pi.jobTitle && <p className="mt-1 text-base tracking-widest text-zinc-500 uppercase">{pi.jobTitle}</p>}
         <div className="mx-auto mt-3 flex items-center justify-center gap-1">
           <div className="h-px flex-1 max-w-16" style={{ background: GOLD }} />
@@ -76,10 +76,10 @@ function ElegantSectionContent({ section, lang }: { section: any; lang?: string 
                 <span className="text-sm font-bold" style={{ color: '#2c2c2c' }}>{item.position}</span>
                 {item.company && <span className="text-sm text-zinc-500"> — {item.company}</span>}
               </div>
-              <span className="shrink-0 text-xs italic text-zinc-400">{item.startDate} – {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs italic text-zinc-600">{dateRange(item, lang)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
-            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-400 italic">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
+            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-600 italic">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-5">
                 {item.highlights.map((h: string, i: number) => <li key={i} className="text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(h) }} />)}
@@ -101,7 +101,7 @@ function ElegantSectionContent({ section, lang }: { section: any; lang?: string 
                 <span className="text-sm font-bold" style={{ color: '#2c2c2c' }}>{degreeField(item.degree, item.field)}</span>
                 {item.institution && <span className="text-sm text-zinc-500"> — {item.institution}</span>}
               </div>
-              <span className="shrink-0 text-xs italic text-zinc-400">{item.startDate} – {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs italic text-zinc-600">{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-sm text-zinc-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -136,10 +136,10 @@ function ElegantSectionContent({ section, lang }: { section: any; lang?: string 
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: '#2c2c2c' }}>{item.name}</span>
-              {item.startDate && <span className="shrink-0 text-xs italic text-zinc-400">{item.startDate} – {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>}
+              {(item.startDate || item.endDate) && <span className="shrink-0 text-xs italic text-zinc-600">{dateRange(item)}</span>}
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
-            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-400 italic">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
+            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-600 italic">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-5">
                 {item.highlights.map((h: string, i: number) => <li key={i} className="text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(h) }} />)}
@@ -161,7 +161,7 @@ function ElegantSectionContent({ section, lang }: { section: any; lang?: string 
               <span className="font-semibold" style={{ color: '#2c2c2c' }}>{item.name}</span>
               {item.issuer && <span className="text-zinc-500"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="shrink-0 text-xs italic text-zinc-400">{item.date}</span>}
+            {item.date && <span className="shrink-0 text-xs italic text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -190,9 +190,9 @@ function ElegantSectionContent({ section, lang }: { section: any; lang?: string 
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: '#2c2c2c' }}>{item.name}</span>
-              <span className="text-xs italic text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs italic text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
-            {item.language && <span className="text-xs text-zinc-400 italic">{item.language}</span>}
+            {item.language && <span className="text-xs text-zinc-600 italic">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
@@ -211,7 +211,7 @@ function ElegantSectionContent({ section, lang }: { section: any; lang?: string 
                 <span className="text-sm font-semibold" style={{ color: '#2c2c2c' }}>{item.title}</span>
                 {item.subtitle && <span className="text-sm text-zinc-500"> — {item.subtitle}</span>}
               </div>
-              {item.date && <span className="shrink-0 text-xs italic text-zinc-400">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs italic text-zinc-600">{item.date}</span>}
             </div>
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>

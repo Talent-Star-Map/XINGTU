@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const BLUE = '#2563eb';
-const YELLOW = '#eab308';
+const YELLOW = '#87620a';
 const RED_B = '#dc2626';
 const TEXT = '#18181b';
 
@@ -41,8 +41,8 @@ export function BerlinTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} size={80} avatarStyle={resume.themeConfig?.avatarStyle} wrapperClassName="shrink-0 border-4 p-0.5" wrapperStyle={{ borderColor: YELLOW }} />
           )}
           <div>
-            <h1 className="text-3xl font-extrabold uppercase tracking-tight">{pi.fullName || 'Your Name'}</h1>
-            {pi.jobTitle && <p className="mt-1 text-sm font-light tracking-wider" style={{ color: YELLOW }}>{pi.jobTitle}</p>}
+            <h1 className="text-3xl font-extrabold uppercase tracking-tight">{pi.fullName}</h1>
+            {pi.jobTitle && <p className="mt-1 text-sm font-light tracking-wider" style={{ color: '#eab308' }}>{pi.jobTitle}</p>}
             {contacts.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/70">
                 {contacts.map((c, i) => (
@@ -93,7 +93,7 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
           <div key={item.id} className="border-l-4 pl-4" style={{ borderColor: YELLOW }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.position}</h3>
-              <span className="shrink-0 text-xs font-bold" style={{ color: BLUE }}>{item.startDate} &ndash; {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs font-bold" style={{ color: BLUE }}>{dateRange(item, lang)}</span>
             </div>
             {item.company && <p className="text-sm font-semibold" style={{ color: BLUE }}>{item.company}{item.location ? `, ${item.location}` : ''}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -127,7 +127,7 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
           <div key={item.id} className="border-l-4 pl-4" style={{ borderColor: BLUE }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{degreeField(item.degree, item.field)}</h3>
-              <span className="shrink-0 text-xs" style={{ color: BLUE }}>{item.startDate} &ndash; {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs" style={{ color: BLUE }}>{dateRange(item)}</span>
             </div>
             {item.institution && <p className="text-sm font-semibold" style={{ color: YELLOW }}>{item.institution}{item.location ? `, ${item.location}` : ''}</p>}
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
@@ -177,8 +177,8 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
           <div key={item.id} className="border-l-4 pl-4" style={{ borderColor: YELLOW }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: BLUE }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="shrink-0 text-xs" style={{ color: BLUE }}>{item.startDate} {'\u2013'} {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs" style={{ color: BLUE }}>{dateRange(item)}</span>
               )}
             </div>
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -228,7 +228,7 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
           <div key={item.id} className="flex items-center gap-2 border px-3 py-1" style={{ borderColor: BLUE }}>
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: YELLOW }} />
             <span className="text-sm font-medium" style={{ color: TEXT }}>{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>

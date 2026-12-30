@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from services.resume_text_export import date_range as item_dates, heading, public_url
+from services.resume_text_export import date_range as item_dates, heading, portfolio_links, public_url
 
 
 def build_txt(resume: dict[str, Any]) -> bytes:
@@ -96,7 +96,12 @@ def _render_section(lines: list[str], sec_type: str, title: str, content: dict) 
         _render_custom(lines, title, content)
     elif sec_type == 'github':
         _render_github(lines, title, content)
-    # qr_codes 不渲染(纯文本不适合二维码)
+    elif sec_type == 'qr_codes':
+        links = list(portfolio_links(content))
+        if links:
+            _section_header(lines, title or '作品链接')
+            for label, url in links:
+                lines.append('  '.join(filter(None, (label, url))))
 
 
 def _render_summary(lines: list[str], title: str, content: dict) -> None:

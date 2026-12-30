@@ -1,11 +1,11 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#0f172a';
-const ACCENT = '#0891b2';
+const ACCENT = '#036f85';
 const GRID_LINE = '#e2e8f0';
 const BODY_TEXT = '#334155';
 const MUTED = '#64748b';
@@ -26,7 +26,7 @@ export function ScientistTemplate({ resume }: { resume: Resume }) {
           <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={56} className="mx-auto mb-3" style={{ border: `2px solid ${ACCENT}` }} />
         )}
         <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>
-          {pi.fullName || 'Your Name'}
+          {pi.fullName}
         </h1>
         {pi.jobTitle && (
           <p className="mt-1 text-sm italic" style={{ color: ACCENT }}>{pi.jobTitle}</p>
@@ -97,7 +97,7 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
                 {item.company && <span className="text-sm" style={{ color: MUTED }}>, {item.company}</span>}
               </div>
               <span className="shrink-0 text-xs" style={{ color: MUTED }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.description && <p className="mt-1 pl-6 text-sm" style={{ color: BODY_TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -134,7 +134,7 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
                 {item.institution && <span className="text-sm" style={{ color: MUTED }}>, {item.institution}</span>}
               </div>
               <span className="shrink-0 text-xs" style={{ color: MUTED }}>
-                {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                {dateRange(item)}
               </span>
             </div>
             {item.gpa && <p className="pl-6 text-xs" style={{ color: MUTED }}>GPA: {item.gpa}</p>}
@@ -177,9 +177,9 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
                 <span className="text-xs font-bold" style={{ color: ACCENT }}>[{idx + 1}]</span>
                 <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
               </div>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ color: MUTED }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

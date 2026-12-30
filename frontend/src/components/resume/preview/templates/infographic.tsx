@@ -1,11 +1,11 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
-// intentional: infographic template visual identity — rotating rainbow palette; #ec4899 (pink) is one of 6 intentional accent colors
-const COLORS = ['#3b82f6', '#ef4444', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899'];
+// intentional: infographic template visual identity — rotating rainbow palette; #b5246b (pink) is one of 6 intentional accent colors
+const COLORS = ['#255fc7', '#c52d38', '#91560a', '#05765c', '#6d3ac6', '#b5246b'];
 
 export function InfographicTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
@@ -20,9 +20,9 @@ export function InfographicTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} className="shrink-0" style={{ border: '3px solid rgba(255,255,255,0.3)' }} />
           )}
           <div>
-            <h1 className="text-3xl font-bold text-white">{pi.fullName || 'Your Name'}</h1>
-            {pi.jobTitle && <p className="mt-1 text-base text-white/70">{pi.jobTitle}</p>}
-            <div className="mt-2 flex flex-wrap gap-3 text-sm text-white/60">
+            <h1 className="text-3xl font-bold text-white">{pi.fullName}</h1>
+            {pi.jobTitle && <p className="mt-1 text-base text-white">{pi.jobTitle}</p>}
+            <div className="mt-2 flex flex-wrap gap-3 text-sm text-white">
               {pi.age && <span>{pi.age}</span>}
               {pi.politicalStatus && <span>{pi.politicalStatus}</span>}
               {pi.gender && <span>{pi.gender}</span>}
@@ -79,7 +79,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold text-zinc-800">{item.position}</h3>
               <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium text-white" style={{ background: color }}>
-                {item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && <p className="text-sm" style={{ color }}>{item.company}</p>}
@@ -87,7 +87,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
             {item.technologies?.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {item.technologies.map((t: string, i: number) => (
-                  <span key={i} className="rounded-full px-2 py-0.5 text-[10px] font-medium text-white" style={{ background: color, opacity: 0.8 }}>
+                  <span key={i} className="rounded-full px-2 py-0.5 text-[10px] font-medium text-white" style={{ background: color }}>
                     {t}
                   </span>
                 ))}
@@ -114,7 +114,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
                 <span className="text-sm font-bold text-zinc-800">{degreeField(item.degree, item.field)}</span>
                 {item.institution && <span className="text-sm text-zinc-500"> — {item.institution}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-sm text-zinc-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -155,9 +155,9 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
           <div key={item.id} className="rounded-lg border border-zinc-100 p-4">
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color }}>{item.name}</h3>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium text-white" style={{ background: color }}>
-                  {item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -165,7 +165,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
             {item.technologies?.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {item.technologies.map((t: string, i: number) => (
-                  <span key={i} className="rounded-full px-2 py-0.5 text-[10px] font-medium text-white" style={{ background: color, opacity: 0.8 }}>
+                  <span key={i} className="rounded-full px-2 py-0.5 text-[10px] font-medium text-white" style={{ background: color }}>
                     {t}
                   </span>
                 ))}
@@ -192,7 +192,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
               <span className="text-sm font-bold" style={{ color }}>{item.name}</span>
               {item.issuer && <span className="text-sm text-zinc-500"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="shrink-0 text-xs text-zinc-400">{item.date}</span>}
+            {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -220,7 +220,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
           <div key={item.id} className="rounded-lg border border-zinc-100 p-4">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color }}>{item.name}</span>
-              <span className="shrink-0 text-xs text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -241,7 +241,7 @@ function InfographicSectionContent({ section, colorIndex, resume }: { section: a
                 <span className="text-sm font-bold" style={{ color }}>{item.title}</span>
                 {item.subtitle && <span className="text-sm text-zinc-500"> — {item.subtitle}</span>}
               </div>
-              {item.date && <span className="shrink-0 text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>

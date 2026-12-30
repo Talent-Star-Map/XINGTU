@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e293b';
-const TILE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
+const TILE_COLORS = ['#215bc2', '#056d54', '#8e540b', '#6935bf'];
 
 function getTileColor(idx: number): string {
   return TILE_COLORS[idx % TILE_COLORS.length];
@@ -53,10 +53,10 @@ export function MosaicTemplate({ resume }: { resume: Resume }) {
             />
           )}
           <div>
-            <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName}</h1>
             {pi.jobTitle && <p className="mt-1 text-sm font-medium" style={{ color: TILE_COLORS[3] }}>{pi.jobTitle}</p>}
             {contacts.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-600">
                 {contacts.map((c, i) => (
                   <span key={i} className="rounded-full px-2 py-0.5" style={{ backgroundColor: getTileBg(i), color: getTileColor(i) }}>
                     {c}
@@ -109,7 +109,7 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
                 <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.position}</span>
                 {item.company && <span className="text-sm" style={{ color }}> | {item.company}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -142,10 +142,10 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
           <div key={item.id} className="rounded-md bg-white p-3 shadow-sm">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.institution}</span>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
-            {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
+            {item.gpa && <p className="text-xs text-zinc-600">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => (
@@ -165,7 +165,7 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
       <div className="space-y-2">
         {categories.map((cat: any) => (
           <div key={cat.id}>
-            <p className="mb-1 text-xs font-semibold text-zinc-500">{cat.name}</p>
+            <p className="mb-1 text-xs font-semibold text-zinc-600">{cat.name}</p>
             <div className="flex flex-wrap gap-1.5">
               {(cat.skills || []).map((skill: string, i: number) => (
                 <span key={i} className="rounded-full px-2.5 py-0.5 text-xs font-medium text-white" style={{ backgroundColor: color }}>
@@ -187,9 +187,9 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
           <div key={item.id} className="rounded-md bg-white p-3 shadow-sm">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs text-zinc-400">
-                  {item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -224,9 +224,9 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
           <div key={item.id} className="rounded-md bg-white p-3 shadow-sm">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color }}>{item.name}</span>
-              <span className="shrink-0 text-xs text-zinc-400">⭐ {item.stars?.toLocaleString()}</span>
+              <span className="shrink-0 text-xs text-zinc-600">⭐ {item.stars?.toLocaleString()}</span>
             </div>
-            {item.language && <span className="text-xs text-zinc-400">{item.language}</span>}
+            {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
@@ -244,7 +244,7 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</span>
               {item.issuer && <span className="text-sm text-zinc-600"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+            {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -259,7 +259,7 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
           <div key={item.id} className="flex items-center gap-2 rounded-full bg-white px-3 py-1 shadow-sm">
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
             <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -274,9 +274,9 @@ function MosaicSectionContent({ section, color, resume }: { section: any; color:
           <div key={item.id} className="rounded-md bg-white p-3 shadow-sm">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.title}</span>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
-            {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
+            {item.subtitle && <p className="text-sm text-zinc-600">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}

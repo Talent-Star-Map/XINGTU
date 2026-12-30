@@ -13,13 +13,13 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#4c1d95';
-const ACCENT = '#c084fc';
+const ACCENT = '#8444b4';
 const WASH = '#f5f3ff';
-const TEXT = '#6b7280';
+const TEXT = '#525862';
 const TEXT_DARK = '#374151';
 
 export function WatercolorTemplate({ resume }: { resume: Resume }) {
@@ -45,7 +45,7 @@ export function WatercolorTemplate({ resume }: { resume: Resume }) {
           )}
           <div>
             <h1 className="text-3xl font-bold" style={{ color: PRIMARY }}>
-              {pi.fullName || 'Your Name'}
+              {pi.fullName}
             </h1>
             {pi.jobTitle && (
               <p className="mt-1 text-sm font-medium" style={{ color: ACCENT }}>{pi.jobTitle}</p>
@@ -103,7 +103,7 @@ function WatercolorSectionContent({ section, lang }: { section: any; lang?: stri
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</h3>
               <span className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold text-white" style={{ background: `linear-gradient(135deg, ${ACCENT}, ${PRIMARY})` }}>
-                {item.startDate} - {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, lang)}
               </span>
             </div>
             {item.company && <p className="text-sm font-medium" style={{ color: ACCENT }}>{item.company}</p>}
@@ -141,7 +141,7 @@ function WatercolorSectionContent({ section, lang }: { section: any; lang?: stri
           <div key={item.id} className="rounded-xl p-4" style={{ backgroundColor: WASH }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.institution}</h3>
-              <span className="text-xs" style={{ color: TEXT }}>{item.startDate} - {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs" style={{ color: TEXT }}>{dateRange(item)}</span>
             </div>
             <p className="text-sm" style={{ color: TEXT_DARK }}>{degreeField(item.degree, item.field)}</p>
             {item.gpa && <p className="text-xs" style={{ color: ACCENT }}>GPA: {item.gpa}</p>}
@@ -193,9 +193,9 @@ function WatercolorSectionContent({ section, lang }: { section: any; lang?: stri
           <div key={item.id} className="rounded-xl p-4" style={{ backgroundColor: WASH }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="text-xs" style={{ color: TEXT }}>
-                  {item.startDate} - {item.endDate || (lang === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

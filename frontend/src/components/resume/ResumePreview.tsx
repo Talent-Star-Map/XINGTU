@@ -1,6 +1,7 @@
 import { Component, memo, useMemo, type ReactNode } from 'react'
 import type { Resume } from '../../types/resume'
 import * as Templates from './preview/templates'
+import './preview/paper.css'
 
 interface ResumePreviewProps {
   /** 后端返回的简历数据（含 sections 数组）或已适配好的 Resume */
@@ -78,7 +79,7 @@ function sectionsEqual(a: any[], b: any[]): boolean {
   for (let i = 0; i < a.length; i++) {
     const sa = a[i], sb = b[i]
     if (sa === sb) continue
-    if (sa.id !== sb.id || sa.type !== sb.type || sa.title !== sb.title
+    if (sa.id !== sb.id || sa.type !== sb.type || sa.section_type !== sb.section_type || sa.title !== sb.title
         || sa.visible !== sb.visible || sa.sort_order !== sb.sort_order) return false
     if (!shallowEqualContent(sa.content, sb.content)) return false
   }
@@ -145,7 +146,7 @@ function ResumePreviewImpl({ resume, scale = 1, className = '' }: ResumePreviewP
   return (
     <PreviewErrorBoundary key={adapted.template}>
       <div
-        className={`mx-auto bg-white shadow-lg ${className}`}
+        className={`resume-paper mx-auto bg-white shadow-lg ${className}`}
         style={{
           width: '210mm',
           minHeight: '297mm',

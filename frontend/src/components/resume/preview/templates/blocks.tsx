@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#37352f';
-const ACCENT = '#2383e2';
+const ACCENT = '#1665b5';
 const SUBTLE_BG = '#f7f6f3';
 
 export function BlocksTemplate({ resume }: { resume: Resume }) {
@@ -40,14 +40,14 @@ export function BlocksTemplate({ resume }: { resume: Resume }) {
             />
           )}
           <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName}</h1>
             {pi.jobTitle && (
-              <p className="mt-0.5 text-sm" style={{ color: '#787774' }}>{pi.jobTitle}</p>
+              <p className="mt-0.5 text-sm" style={{ color: '#5b5b57' }}>{pi.jobTitle}</p>
             )}
           </div>
         </div>
         {contacts.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2 text-xs" style={{ color: '#787774' }}>
+          <div className="mt-3 flex flex-wrap gap-2 text-xs" style={{ color: '#5b5b57' }}>
             {contacts.map((c, i) => (
               <span key={i} className="rounded-sm px-2 py-0.5" style={{ backgroundColor: SUBTLE_BG }}>
                 {c}
@@ -64,7 +64,7 @@ export function BlocksTemplate({ resume }: { resume: Resume }) {
         .map((section) => (
           <div key={section.id} className="mb-5" data-section>
             <div className="mb-2 flex items-center gap-2">
-              <span className="text-sm" style={{ color: '#9b9a97' }}>&#9654;</span>
+              <span className="text-sm" style={{ color: '#686662' }}>&#9654;</span>
               <h2 className="text-sm font-semibold" style={{ color: PRIMARY }}>
                 {section.title}
               </h2>
@@ -98,16 +98,16 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="rounded-md border p-3" style={{ borderColor: '#e3e2de' }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.position}</h3>
-              <span className="shrink-0 text-xs" style={{ color: '#9b9a97' }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+              <span className="shrink-0 text-xs" style={{ color: '#686662' }}>
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && <p className="text-sm" style={{ color: ACCENT }}>{item.company}{item.location ? ` , ${item.location}` : ''}</p>}
-            {item.description && <p className="mt-1 text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
+            {item.description && <p className="mt-1 text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {item.technologies.map((t: string, i: number) => (
-                  <span key={i} className="rounded-sm px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: SUBTLE_BG, color: '#787774' }}>
+                  <span key={i} className="rounded-sm px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: SUBTLE_BG, color: '#5b5b57' }}>
                     {t}
                   </span>
                 ))}
@@ -116,7 +116,7 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => (
-                  <li key={i} className="text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(h) }} />
+                  <li key={i} className="text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(h) }} />
                 ))}
               </ul>
             )}
@@ -134,14 +134,14 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="rounded-md border p-3" style={{ borderColor: '#e3e2de' }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.institution}</h3>
-              <span className="text-xs" style={{ color: '#9b9a97' }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs" style={{ color: '#686662' }}>{dateRange(item)}</span>
             </div>
-            <p className="text-sm" style={{ color: '#787774' }}>{degreeField(item.degree, item.field)}{item.location ? ` , ${item.location}` : ''}</p>
-            {item.gpa && <p className="text-xs" style={{ color: '#9b9a97' }}>GPA: {item.gpa}</p>}
+            <p className="text-sm" style={{ color: '#5b5b57' }}>{degreeField(item.degree, item.field)}{item.location ? ` , ${item.location}` : ''}</p>
+            {item.gpa && <p className="text-xs" style={{ color: '#686662' }}>GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => (
-                  <li key={i} className="text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(h) }} />
+                  <li key={i} className="text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(h) }} />
                 ))}
               </ul>
             )}
@@ -187,17 +187,17 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="rounded-md border p-3" style={{ borderColor: '#e3e2de' }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="text-xs" style={{ color: '#9b9a97' }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="text-xs" style={{ color: '#686662' }}>
+                  {dateRange(item)}
                 </span>
               )}
             </div>
-            {item.description && <p className="mt-1 text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
+            {item.description && <p className="mt-1 text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {item.technologies.map((t: string, i: number) => (
-                  <span key={i} className="rounded-sm px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: SUBTLE_BG, color: '#787774' }}>
+                  <span key={i} className="rounded-sm px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: SUBTLE_BG, color: '#5b5b57' }}>
                     {t}
                   </span>
                 ))}
@@ -206,7 +206,7 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => (
-                  <li key={i} className="text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(h) }} />
+                  <li key={i} className="text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(h) }} />
                 ))}
               </ul>
             )}
@@ -224,10 +224,10 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="rounded-md border p-3" style={{ borderColor: '#e3e2de' }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</span>
-              <span className="text-xs" style={{ color: '#9b9a97' }}>⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-xs" style={{ color: '#686662' }}>⭐ {item.stars?.toLocaleString()}</span>
             </div>
-            {item.language && <span className="text-xs" style={{ color: '#9b9a97' }}>{item.language}</span>}
-            {item.description && <p className="mt-1 text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
+            {item.language && <span className="text-xs" style={{ color: '#686662' }}>{item.language}</span>}
+            {item.description && <p className="mt-1 text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
       </div>
@@ -241,7 +241,7 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
         {items.map((item: any, idx: number) => (
           <div key={item.id} className="flex items-baseline justify-between px-3 py-2" style={{ borderBottom: idx < items.length - 1 ? '1px solid #e3e2de' : 'none' }}>
             <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.name}</span>
-            {(item.issuer || item.date) && <span className="text-xs" style={{ color: '#9b9a97' }}>{item.issuer}{item.issuer && item.date ? ' | ' : ''}{item.date}</span>}
+            {(item.issuer || item.date) && <span className="text-xs" style={{ color: '#686662' }}>{item.issuer}{item.issuer && item.date ? ' | ' : ''}{item.date}</span>}
           </div>
         ))}
       </div>
@@ -257,7 +257,7 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
             {items.map((item: any) => (
               <tr key={item.id} style={{ borderBottom: '1px solid #e3e2de' }}>
                 <td className="px-3 py-2 font-medium" style={{ color: PRIMARY }}>{item.language}</td>
-                <td className="px-3 py-2 text-right" style={{ color: '#9b9a97' }}>{item.proficiency}</td>
+                <td className="px-3 py-2 text-right" style={{ color: '#686662' }}>{item.proficiency}</td>
               </tr>
             ))}
           </tbody>
@@ -274,10 +274,10 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="rounded-md border p-3" style={{ borderColor: '#e3e2de' }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.title}</h3>
-              {item.date && <span className="text-xs" style={{ color: '#9b9a97' }}>{item.date}</span>}
+              {item.date && <span className="text-xs" style={{ color: '#686662' }}>{item.date}</span>}
             </div>
-            {item.subtitle && <p className="text-sm" style={{ color: '#9b9a97' }}>{item.subtitle}</p>}
-            {item.description && <p className="mt-1 text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
+            {item.subtitle && <p className="text-sm" style={{ color: '#686662' }}>{item.subtitle}</p>}
+            {item.description && <p className="mt-1 text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
       </div>
@@ -295,7 +295,7 @@ function BlocksSectionContent({ section, resume }: { section: any; resume: Resum
         {content.items.map((item: any) => (
           <div key={item.id} className="rounded-md border px-3 py-2" style={{ borderColor: '#e3e2de' }}>
             <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.name || item.title || item.language}</span>
-            {item.description && <p className="text-sm" style={{ color: '#787774' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
+            {item.description && <p className="text-sm" style={{ color: '#5b5b57' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
       </div>

@@ -13,7 +13,7 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 export function BoldTemplate({ resume }: { resume: Resume }) {
@@ -29,7 +29,7 @@ export function BoldTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} className="shrink-0" style={{ border: '3px solid white' }} />
           )}
           <div>
-            <h1 className="text-4xl font-black tracking-tight">{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-4xl font-black tracking-tight">{pi.fullName}</h1>
             {pi.jobTitle && <p className="mt-1 text-lg font-light text-zinc-400">{pi.jobTitle}</p>}
           </div>
         </div>
@@ -83,10 +83,10 @@ function BoldSectionContent({ section, resume }: { section: any; resume: Resume 
               <div>
                 <span className="text-base font-bold text-black">{item.position}</span>
                 {item.company && <span className="text-sm text-zinc-500"> | {item.company}</span>}
-                {item.location && <span className="text-sm text-zinc-400"> , {item.location}</span>}
+                {item.location && <span className="text-sm text-zinc-600"> , {item.location}</span>}
               </div>
               <span className="shrink-0 bg-black px-2 py-0.5 text-xs font-medium text-white">
-                {item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -119,9 +119,9 @@ function BoldSectionContent({ section, resume }: { section: any; resume: Resume 
               <div>
                 <span className="text-base font-bold text-black">{degreeField(item.degree, item.field)}</span>
                 {item.institution && <span className="text-sm text-zinc-500"> — {item.institution}</span>}
-                {item.location && <span className="text-sm text-zinc-400"> , {item.location}</span>}
+                {item.location && <span className="text-sm text-zinc-600"> , {item.location}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-sm text-zinc-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -157,9 +157,9 @@ function BoldSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-base font-bold text-black">{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs text-zinc-400">
-                  {item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -224,7 +224,7 @@ function BoldSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-base font-bold text-black">{item.name}</span>
-              <span className="text-xs text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -245,7 +245,7 @@ function BoldSectionContent({ section, resume }: { section: any; resume: Resume 
                 <span className="text-base font-bold text-black">{item.title}</span>
                 {item.subtitle && <span className="text-sm text-zinc-500"> — {item.subtitle}</span>}
               </div>
-              {item.date && <span className="shrink-0 text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>

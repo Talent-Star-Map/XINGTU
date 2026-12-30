@@ -13,7 +13,7 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e293b';
@@ -39,10 +39,10 @@ export function RibbonTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} wrapperClassName="shrink-0 border-3 border-white/40 p-0.5" />
           )}
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{pi.fullName || 'Your Name'}</h1>
-            {pi.jobTitle && <p className="mt-1 text-sm font-light text-red-100">{pi.jobTitle}</p>}
+            <h1 className="text-2xl font-bold tracking-tight text-white">{pi.fullName}</h1>
+            {pi.jobTitle && <p className="mt-1 text-sm font-light text-white">{pi.jobTitle}</p>}
             {contacts.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-red-100/80">
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white">
                 {contacts.map((c, i) => (
                   <span key={i}>{c}</span>
                 ))}
@@ -94,7 +94,7 @@ function RibbonSectionContent({ section, resume }: { section: any; resume: Resum
                 <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.position}</span>
                 {item.company && <span className="text-sm" style={{ color: ACCENT }}> | {item.company}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -127,7 +127,7 @@ function RibbonSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="border-l-2 pl-3" style={{ borderColor: RIBBON }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.institution}</span>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
@@ -172,9 +172,9 @@ function RibbonSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="border-l-2 pl-3" style={{ borderColor: RIBBON }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs text-zinc-400">
-                  {item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -209,9 +209,9 @@ function RibbonSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="border-l-2 pl-3" style={{ borderColor: RIBBON }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</span>
-              <span className="shrink-0 text-xs text-zinc-400">⭐ {item.stars?.toLocaleString()}</span>
+              <span className="shrink-0 text-xs text-zinc-600">⭐ {item.stars?.toLocaleString()}</span>
             </div>
-            {item.language && <span className="text-xs text-zinc-400">{item.language}</span>}
+            {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
@@ -229,7 +229,7 @@ function RibbonSectionContent({ section, resume }: { section: any; resume: Resum
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</span>
               {item.issuer && <span className="text-sm text-zinc-600"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+            {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -258,7 +258,7 @@ function RibbonSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id} className="border-l-2 pl-3" style={{ borderColor: RIBBON }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.title}</span>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

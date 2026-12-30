@@ -13,11 +13,11 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e293b';
-const ACCENT = '#8b5cf6';
+const ACCENT = '#6d35c8';
 const ALT_BG = '#f5f3ff';
 
 export function ZigzagTemplate({ resume }: { resume: Resume }) {
@@ -37,10 +37,10 @@ export function ZigzagTemplate({ resume }: { resume: Resume }) {
         {pi.avatar && (
           <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={80} className="mx-auto mb-3" style={{ border: `3px solid ${ACCENT}` }} />
         )}
-        <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName || 'Your Name'}</h1>
+        <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>{pi.fullName}</h1>
         {pi.jobTitle && <p className="mt-1 text-sm font-medium" style={{ color: ACCENT }}>{pi.jobTitle}</p>}
         {(contacts.length > 0 || pi.linkedin || pi.github) && (
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-xs text-zinc-500">
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-xs text-zinc-600">
             {contacts.map((c, i) => (
               <span key={i}>{c}</span>
             ))}
@@ -107,7 +107,7 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
                 <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.position}</span>
                 {item.company && <span className="text-sm" style={{ color: ACCENT }}> | {item.company}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -140,10 +140,10 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.institution}</span>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
-            {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
+            {item.gpa && <p className="text-xs text-zinc-600">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => (
@@ -163,7 +163,7 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
       <div className="space-y-2 text-left">
         {categories.map((cat: any) => (
           <div key={cat.id}>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-zinc-500">{cat.name}</p>
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-zinc-600">{cat.name}</p>
             <div className="flex flex-wrap gap-1.5">
               {(cat.skills || []).map((skill: string, i: number) => (
                 <span key={i} className="rounded-full border px-2 py-0.5 text-xs font-medium" style={{ borderColor: `${ACCENT}50`, color: ACCENT, backgroundColor: `${ACCENT}08` }}>
@@ -185,9 +185,9 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: ACCENT }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs text-zinc-400">
-                  {item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -224,7 +224,7 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</span>
               {item.issuer && <span className="text-sm text-zinc-600"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+            {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -238,7 +238,7 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
         {items.map((item: any) => (
           <div key={item.id} className="flex items-center gap-2 rounded-full px-3 py-1" style={{ backgroundColor: `${ACCENT}10`, border: `1px solid ${ACCENT}30` }}>
             <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -253,9 +253,9 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.title}</span>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
-            {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
+            {item.subtitle && <p className="text-sm text-zinc-600">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}
@@ -273,7 +273,7 @@ function ZigzagSectionContent({ section, resume }: { section: any; resume: Resum
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
               <span className="shrink-0 text-xs" style={{ color: ACCENT }}>{item.stars?.toLocaleString()}</span>
             </div>
-            {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
+            {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}

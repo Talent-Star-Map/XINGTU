@@ -1,11 +1,11 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#9a3412';
-const ACCENT = '#ea580c';
+const ACCENT = '#b13e09';
 const WARM_BG = '#fff7ed';
 const BODY_TEXT = '#374151';
 const MUTED = '#78716c';
@@ -23,7 +23,7 @@ export function TeacherTemplate({ resume }: { resume: Resume }) {
         )}
         <div className="flex-1">
           <h1 className="text-2xl font-bold" style={{ color: PRIMARY }}>
-            {pi.fullName || 'Your Name'}
+            {pi.fullName}
           </h1>
           {pi.jobTitle && (
             <p className="mt-1 inline-block rounded-full px-3 py-0.5 text-sm font-medium text-white" style={{ backgroundColor: ACCENT }}>
@@ -92,7 +92,7 @@ function TeacherSectionContent({ section, resume }: { section: any; resume: Resu
                 {item.company && <span className="text-sm" style={{ color: ACCENT }}> at {item.company}</span>}
               </div>
               <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium" style={{ backgroundColor: '#fed7aa', color: PRIMARY }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.description && <p className="mt-1 text-sm" style={{ color: BODY_TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -134,7 +134,7 @@ function TeacherSectionContent({ section, resume }: { section: any; resume: Resu
                 {item.institution && <span className="text-sm" style={{ color: MUTED }}> — {item.institution}</span>}
               </div>
               <span className="shrink-0 text-xs" style={{ color: MUTED }}>
-                {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                {dateRange(item)}
               </span>
             </div>
             {item.gpa && <p className="text-xs" style={{ color: MUTED }}>GPA: {item.gpa}</p>}
@@ -180,9 +180,9 @@ function TeacherSectionContent({ section, resume }: { section: any; resume: Resu
           <div key={item.id} className="rounded-lg border-l-3 p-3" style={{ borderColor: ACCENT, backgroundColor: WARM_BG }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ color: MUTED }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

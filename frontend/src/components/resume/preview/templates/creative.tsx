@@ -13,10 +13,10 @@ import type {
   CustomContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { isSectionEmpty, md, degreeField } from '../utils';
+import { dateRange, isSectionEmpty, md, degreeField } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
-const GRADIENT = 'linear-gradient(135deg, #7c3aed 0%, #f97316 100%)';
+const GRADIENT = 'linear-gradient(135deg, #7c3aed 0%, #bc4015 100%)';
 const PRIMARY = '#7c3aed';
 
 export function CreativeTemplate({ resume }: { resume: Resume }) {
@@ -39,16 +39,16 @@ export function CreativeTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={96} className="shrink-0" wrapperClassName="shrink-0 p-0.5" wrapperStyle={{ border: '4px solid rgba(255,255,255,0.3)' }} />
           )}
           <div>
-            <h1 className="text-3xl font-extrabold tracking-tight">{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight">{pi.fullName}</h1>
             {pi.jobTitle && (
-              <p className="mt-1 text-lg font-light text-white/80">{pi.jobTitle}</p>
+              <p className="mt-1 text-lg font-light text-white">{pi.jobTitle}</p>
             )}
             {contacts.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-white/70">
+              <div className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-white">
                 {contacts.map((c, i) => (
                   <span key={i} className="flex items-center gap-1.5">
                     {c}
-                    {i < contacts.length - 1 && <span className="text-white/30">|</span>}
+                    {i < contacts.length - 1 && <span className="text-white">|</span>}
                   </span>
                 ))}
               </div>
@@ -97,13 +97,13 @@ function CreativeSectionContent({ section, resume }: { section: any; resume: Res
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold text-zinc-800">{item.position}</h3>
               <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white" style={{ background: PRIMARY }}>
-                {item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && (
               <p className="text-sm font-medium" style={{ color: PRIMARY }}>
                 {item.company}
-                {item.location && <span className="text-xs font-normal text-zinc-400">, {item.location}</span>}
+                {item.location && <span className="text-xs font-normal text-zinc-600">, {item.location}</span>}
               </p>
             )}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -140,11 +140,11 @@ function CreativeSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg border border-zinc-100 p-4">
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold text-zinc-800">{item.institution}</h3>
-              <span className="text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">
               {degreeField(item.degree, item.field)}
-              {item.location && <span className="text-zinc-400">, {item.location}</span>}
+              {item.location && <span className="text-zinc-600">, {item.location}</span>}
             </p>
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -195,9 +195,9 @@ function CreativeSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg border border-zinc-100 p-4">
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
-                <span className="text-xs text-zinc-400">
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="text-xs text-zinc-600">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
@@ -249,7 +249,7 @@ function CreativeSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="flex items-center gap-2 rounded-full border border-zinc-100 px-4 py-1.5">
             <span className="h-2 w-2 rounded-full" style={{ background: GRADIENT }} />
             <span className="text-sm font-medium text-zinc-700">{item.language}</span>
-            <span className="text-xs text-zinc-400">{item.proficiency}</span>
+            <span className="text-xs text-zinc-600">{item.proficiency}</span>
           </div>
         ))}
       </div>
@@ -264,7 +264,7 @@ function CreativeSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg border border-zinc-100 p-4">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              <span className="text-xs text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -282,7 +282,7 @@ function CreativeSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="rounded-lg border border-zinc-100 p-4">
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.title}</h3>
-              {item.date && <span className="text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

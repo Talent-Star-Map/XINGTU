@@ -1,6 +1,9 @@
 """Exercise the resume editor's actual HTTP contract with isolated SQLite."""
 from copy import deepcopy
+from io import BytesIO
 import unittest
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 from test_all_api_auth import client, database as db, header
 from services.resume_profile import ORIGIN_KEY
@@ -81,6 +84,41 @@ class WorkspaceTest(unittest.TestCase):
             self.assertNotIn('revision', public)
             self.assertNotIn('hidden', str(public))
             self.assertNotIn(ORIGIN_KEY, str(public))
+
+    def test_only_displayable_portfolio_items_leave_the_workspace(self):
+        valid = 'https://example.org/project?a=1&b=2'
+        rows = [
+            dict(id='one', label='作品主页', url=valid),
+            dict(id='two', label='未填完', url='draft'),
+            dict(id='three', label='不公开', url='https://test:example@example.org'),
+            dict(id='four', label='端口错误', url='https://example.org:80000'),
+        ]
+        sections = [dict(section_type='qr_codes', sort_order=0, title='作品集',
+                         visible=1, content={'items': rows}),
+                    dict(section_type='qr_codes', sort_order=1, title='个人链接',
+                         visible=0, content={'items': [dict(id='private', label='私有', url='https://private.example.org')]})]
+        saved = self.put(sections=sections).json()['data']
+        latest = {'expected_revision': saved['revision']}
+        token = client.post(self.base + '/share/' + str(saved['id']), headers=self.headers, json=latest).json()['data']['token']
+        shared = client.get(self.base + '/share/' + token).json()['data']
+        self.assertEqual(len(shared['sections']), 1)
+        self.assertEqual(shared['sections'][0]['content']['items'], [rows[0]])
+        for fmt in ('json', 'txt', 'docx'):
+            with self.subTest(fmt=fmt):
+                export = client.post(self.url + '/export?format=' + fmt, headers=self.headers, json=latest)
+                self.assertEqual(export.status_code, 200)
+                if fmt == 'docx':
+                    with ZipFile(BytesIO(export.content)) as doc:
+                        text = ''.join(ElementTree.fromstring(doc.read('word/document.xml')).itertext())
+                else:
+                    text = export.content.decode('utf-8-sig')
+                self.assertIn('作品主页', text)
+                self.assertIn(valid, text)
+                for hidden in ('private.example.org', 'test:example', '未填完', '端口错误'):
+                    self.assertNotIn(hidden, text)
+        draft = self.read()
+        self.assertEqual(draft['revision'], saved['revision'])
+        self.assertEqual(draft['sections'][0]['content']['items'], rows)
 
     def test_export_and_share_confirm_what_the_editor_has_seen(self):
         saved = self.put(title='下一版').json()['data']

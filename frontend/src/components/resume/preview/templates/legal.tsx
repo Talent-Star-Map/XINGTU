@@ -1,7 +1,7 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1a472a';
@@ -22,7 +22,7 @@ export function LegalTemplate({ resume }: { resume: Resume }) {
           <AvatarImage src={pi.avatar} size={64} avatarStyle={resume.themeConfig?.avatarStyle} className="mx-auto mb-3" style={{ border: `2px solid ${PRIMARY}` }} />
         )}
         <h1 className="text-2xl font-bold tracking-wide" style={{ color: PRIMARY }}>
-          {pi.fullName || 'Your Name'}
+          {pi.fullName}
         </h1>
         {pi.jobTitle && (
           <p className="mt-1 text-sm italic" style={{ color: ACCENT }}>{pi.jobTitle}</p>
@@ -94,7 +94,7 @@ function LegalSectionContent({ section, resume }: { section: any; resume: Resume
                 {item.location && <span className="text-sm" style={{ color: MUTED }}> ({item.location})</span>}
               </div>
               <span className="shrink-0 text-xs italic" style={{ color: MUTED }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.description && <p className="mt-1 text-sm" style={{ color: BODY_TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -128,7 +128,7 @@ function LegalSectionContent({ section, resume }: { section: any; resume: Resume
                 {item.location && <span className="text-sm" style={{ color: MUTED }}> ({item.location})</span>}
               </div>
               <span className="shrink-0 text-xs italic" style={{ color: MUTED }}>
-                {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                {dateRange(item)}
               </span>
             </div>
             {item.gpa && <p className="text-xs" style={{ color: MUTED }}>GPA: {item.gpa}</p>}
@@ -165,9 +165,9 @@ function LegalSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs italic" style={{ color: MUTED }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

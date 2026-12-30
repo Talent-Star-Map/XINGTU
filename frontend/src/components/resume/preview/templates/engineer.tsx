@@ -1,12 +1,12 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e293b';
-const ACCENT = '#0284c7';
-const SECONDARY = '#64748b';
+const ACCENT = '#0368a3';
+const SECONDARY = '#475569';
 const BODY_TEXT = '#334155';
 const RULE_COLOR = '#cbd5e1';
 const LIGHT_BG = '#f1f5f9';
@@ -24,13 +24,13 @@ export function EngineerTemplate({ resume }: { resume: Resume }) {
             <AvatarImage src={pi.avatar} avatarStyle={resume.themeConfig?.avatarStyle} size={64} className="shrink-0" style={{ border: `2px solid ${ACCENT}` }} />
           )}
           <div className="flex-1">
-            <h1 className="text-2xl font-bold text-white">{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-2xl font-bold text-white">{pi.fullName}</h1>
             {pi.jobTitle && (
-              <p className="mt-0.5 text-sm font-medium" style={{ color: ACCENT }}>{pi.jobTitle}</p>
+              <p className="mt-0.5 text-sm font-medium" style={{ color: '#73d1ff' }}>{pi.jobTitle}</p>
             )}
           </div>
-          <div className="shrink-0 text-right">
-            <div className="space-y-0.5 text-xs" style={{ color: '#94a3b8' }}>
+          <div className="max-w-[52%] text-right">
+            <div className="space-y-0.5 text-xs" style={{ color: '#cbd5e1' }}>
               {pi.age && <p>{pi.age}</p>}
               {pi.politicalStatus && <p>{pi.politicalStatus}</p>}
               {pi.gender && <p>{pi.gender}</p>}
@@ -104,7 +104,7 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
                 className="shrink-0 px-2 py-0.5 text-[10px] font-medium uppercase"
                 style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: SECONDARY, backgroundColor: LIGHT_BG }}
               >
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.description && <p className="mt-1 text-sm" style={{ color: BODY_TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -154,7 +154,7 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
                 className="shrink-0 text-xs"
                 style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: SECONDARY }}
               >
-                {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                {dateRange(item)}
               </span>
             </div>
             {item.gpa && <p className="text-xs" style={{ color: SECONDARY }}>GPA: {item.gpa}</p>}
@@ -209,12 +209,12 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span
                   className="shrink-0 text-xs"
                   style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: SECONDARY }}
                 >
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

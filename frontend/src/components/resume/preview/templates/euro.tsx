@@ -1,7 +1,7 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const BLUE = '#1e40af';
@@ -15,24 +15,24 @@ export function EuroTemplate({ resume }: { resume: Resume }) {
       {/* Header - EU CV style with photo on right */}
       <div className="mb-6 flex items-start gap-6">
         <div className="flex-1">
-          <h1 className="text-3xl font-bold" style={{ color: BLUE }}>{pi.fullName || 'Your Name'}</h1>
+          <h1 className="text-3xl font-bold" style={{ color: BLUE }}>{pi.fullName}</h1>
           {pi.jobTitle && <p className="mt-1 text-base text-zinc-500">{pi.jobTitle}</p>}
           <div className="mt-3 space-y-0.5 text-sm text-zinc-600">
-            {pi.age && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Age</span>{pi.age}</div>}
-            {pi.politicalStatus && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Political</span>{pi.politicalStatus}</div>}
-            {pi.gender && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Gender</span>{pi.gender}</div>}
-            {pi.ethnicity && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Ethnicity</span>{pi.ethnicity}</div>}
-            {pi.hometown && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Hometown</span>{pi.hometown}</div>}
-            {pi.maritalStatus && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Marital</span>{pi.maritalStatus}</div>}
-            {pi.yearsOfExperience && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Experience</span>{pi.yearsOfExperience}</div>}
-            {pi.educationLevel && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Education</span>{pi.educationLevel}</div>}
-            {pi.email && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Email</span>{pi.email}</div>}
-            {pi.phone && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Phone</span>{pi.phone}</div>}
-            {pi.wechat && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">WeChat</span>{pi.wechat}</div>}
-            {pi.location && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Address</span>{pi.location}</div>}
-            {pi.website && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">Website</span>{pi.website}</div>}
-            {pi.linkedin && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">LinkedIn</span>{pi.linkedin}</div>}
-            {pi.github && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-400">GitHub</span>{pi.github}</div>}
+            {pi.age && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Age</span>{pi.age}</div>}
+            {pi.politicalStatus && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Political</span>{pi.politicalStatus}</div>}
+            {pi.gender && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Gender</span>{pi.gender}</div>}
+            {pi.ethnicity && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Ethnicity</span>{pi.ethnicity}</div>}
+            {pi.hometown && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Hometown</span>{pi.hometown}</div>}
+            {pi.maritalStatus && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Marital</span>{pi.maritalStatus}</div>}
+            {pi.yearsOfExperience && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Experience</span>{pi.yearsOfExperience}</div>}
+            {pi.educationLevel && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Education</span>{pi.educationLevel}</div>}
+            {pi.email && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Email</span>{pi.email}</div>}
+            {pi.phone && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Phone</span>{pi.phone}</div>}
+            {pi.wechat && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">WeChat</span>{pi.wechat}</div>}
+            {pi.location && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Address</span>{pi.location}</div>}
+            {pi.website && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">Website</span>{pi.website}</div>}
+            {pi.linkedin && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">LinkedIn</span>{pi.linkedin}</div>}
+            {pi.github && <div><span className="inline-block w-20 text-xs font-semibold uppercase text-zinc-600">GitHub</span>{pi.github}</div>}
           </div>
         </div>
         {pi.avatar && (
@@ -79,10 +79,10 @@ function EuroSectionContent({ section, resume }: { section: any; resume: Resume 
                 <span className="text-sm font-bold text-zinc-800">{item.position}</span>
                 {item.company && <span className="text-sm text-zinc-500"> — {item.company}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
-            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-400">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
+            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-600">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => <li key={i} className="text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(h) }} />)}
@@ -104,7 +104,7 @@ function EuroSectionContent({ section, resume }: { section: any; resume: Resume 
                 <span className="text-sm font-bold text-zinc-800">{degreeField(item.degree, item.field)}</span>
                 {item.institution && <span className="text-sm text-zinc-500"> — {item.institution}</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-sm text-zinc-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -139,10 +139,10 @@ function EuroSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold text-zinc-800">{item.name}</span>
-              {item.startDate && <span className="shrink-0 text-xs text-zinc-400">{item.startDate} – {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>}
+              {(item.startDate || item.endDate) && <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>}
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
-            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-400">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
+            {item.technologies?.length > 0 && <p className="mt-0.5 text-xs text-zinc-600">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-4">
                 {item.highlights.map((h: string, i: number) => <li key={i} className="text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(h) }} />)}
@@ -164,7 +164,7 @@ function EuroSectionContent({ section, resume }: { section: any; resume: Resume 
               <span className="font-semibold text-zinc-800">{item.name}</span>
               {item.issuer && <span className="text-zinc-500"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="shrink-0 text-xs text-zinc-400">{item.date}</span>}
+            {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -193,7 +193,7 @@ function EuroSectionContent({ section, resume }: { section: any; resume: Resume 
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold text-zinc-800">{item.name}</span>
-              <span className="text-xs text-zinc-400">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -214,7 +214,7 @@ function EuroSectionContent({ section, resume }: { section: any; resume: Resume 
                 <span className="text-sm font-semibold text-zinc-800">{item.title}</span>
                 {item.subtitle && <span className="text-sm text-zinc-500"> — {item.subtitle}</span>}
               </div>
-              {item.date && <span className="shrink-0 text-xs text-zinc-400">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>

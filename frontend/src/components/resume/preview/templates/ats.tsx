@@ -13,7 +13,7 @@ import type {
   CustomContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 export function AtsTemplate({ resume }: { resume: Resume }) {
@@ -35,7 +35,7 @@ export function AtsTemplate({ resume }: { resume: Resume }) {
           />
         )}
         <div className={pi.avatar ? '' : ''}>
-          <h1 className="text-2xl font-bold text-black">{pi.fullName || 'Your Name'}</h1>
+          <h1 className="text-2xl font-bold text-black">{pi.fullName}</h1>
           {pi.jobTitle && <p className="mt-0.5 text-base text-zinc-800">{pi.jobTitle}</p>}
           {contacts.length > 0 && (
             <p className="mt-1 text-sm text-zinc-700">
@@ -87,7 +87,7 @@ function AtsSectionContent({ section, resume }: { section: any; resume: Resume }
                 {item.company && <span className="text-sm text-zinc-700">, {item.company}</span>}
                 {item.location && <span className="text-sm text-zinc-500">, {item.location}</span>}
               </div>
-              <span className="shrink-0 text-sm text-zinc-600">{item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-sm text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-0.5 text-sm text-zinc-700" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -118,7 +118,7 @@ function AtsSectionContent({ section, resume }: { section: any; resume: Resume }
                 {item.institution && <span className="text-sm text-zinc-700">, {item.institution}</span>}
                 {item.location && <span className="text-sm text-zinc-500">, {item.location}</span>}
               </div>
-              <span className="shrink-0 text-sm text-zinc-600">{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-sm text-zinc-600">{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-sm text-zinc-600">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -156,9 +156,9 @@ function AtsSectionContent({ section, resume }: { section: any; resume: Resume }
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold text-black">{item.name}</span>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-sm text-zinc-600">
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

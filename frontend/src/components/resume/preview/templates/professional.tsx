@@ -12,7 +12,7 @@ import type {
   CustomContent,
   GitHubContent,
 } from '../../../../types/resume';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
 
@@ -32,7 +32,7 @@ export function ProfessionalTemplate({ resume }: { resume: Resume }) {
           )}
           <div>
             <h1 className="text-3xl font-bold tracking-wide" style={{ color: '#1e3a5f' }}>
-              {pi.fullName || 'Your Name'}
+              {pi.fullName}
             </h1>
             {pi.jobTitle && (
               <p className="mt-1 text-base font-light tracking-wider text-zinc-500 uppercase">
@@ -46,7 +46,7 @@ export function ProfessionalTemplate({ resume }: { resume: Resume }) {
             {contacts.map((c, i) => (
               <span key={i} className="flex items-center gap-1.5">
                 {c}
-                {i < contacts.length - 1 && <span className="text-zinc-300">|</span>}
+                {i < contacts.length - 1 && <span className="text-zinc-500">|</span>}
               </span>
             ))}
           </div>
@@ -90,13 +90,13 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
               <div>
                 <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}>{item.position}</span>
                 {item.company && <span className="text-sm text-zinc-600"> — {item.company}</span>}
-                {item.location && <span className="text-sm text-zinc-400"> ({item.location})</span>}
+                {item.location && <span className="text-sm text-zinc-600"> ({item.location})</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400 italic">{item.startDate} – {item.endDate || (item.current ? (lang === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs text-zinc-600 italic">{dateRange(item, lang)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
-              <p className="mt-0.5 text-xs text-zinc-400">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
+              <p className="mt-0.5 text-xs text-zinc-600">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
             )}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-5">
@@ -120,9 +120,9 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}>{item.institution}</span>
-                {item.location && <span className="text-sm text-zinc-400"> ({item.location})</span>}
+                {item.location && <span className="text-sm text-zinc-600"> ({item.location})</span>}
               </div>
-              <span className="shrink-0 text-xs text-zinc-400 italic">{item.startDate} – {item.endDate || (lang === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs text-zinc-600 italic">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
             {item.gpa && <p className="text-xs text-zinc-500">GPA: {item.gpa}</p>}
@@ -161,15 +161,15 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs text-zinc-400 italic">
-                  {item.startDate} – {item.endDate || (lang === 'zh' ? '至今' : 'Present')}
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs text-zinc-600 italic">
+                  {dateRange(item)}
                 </span>
               )}
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
-              <p className="mt-0.5 text-xs text-zinc-400">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
+              <p className="mt-0.5 text-xs text-zinc-600">{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
             )}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 list-disc pl-5">
@@ -192,7 +192,7 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}>{item.name}</span>
-              <span className="shrink-0 text-xs text-zinc-400 italic">{item.stars?.toLocaleString()}</span>
+              <span className="shrink-0 text-xs text-zinc-600 italic">{item.stars?.toLocaleString()}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -212,7 +212,7 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
               <span className="font-semibold" style={{ color: '#1e3a5f' }}>{item.name}</span>
               {item.issuer && <span className="text-zinc-600"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="shrink-0 text-xs text-zinc-400 italic">{item.date}</span>}
+            {item.date && <span className="shrink-0 text-xs text-zinc-600 italic">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -244,7 +244,7 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
                 <span className="text-sm font-semibold" style={{ color: '#1e3a5f' }}>{item.title}</span>
                 {item.subtitle && <span className="text-sm text-zinc-500"> — {item.subtitle}</span>}
               </div>
-              {item.date && <span className="shrink-0 text-xs text-zinc-400 italic">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600 italic">{item.date}</span>}
             </div>
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>

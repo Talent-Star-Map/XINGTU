@@ -1,14 +1,14 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1e3a5f';
 const ACCENT = '#1d4ed8';
 const GRID = '#dbeafe';
 const BODY_TEXT = '#374151';
-const MUTED = '#6b7280';
+const MUTED = '#4b5563';
 
 export function ArchitectTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
@@ -35,7 +35,7 @@ export function ArchitectTemplate({ resume }: { resume: Resume }) {
                 className="text-2xl font-bold uppercase tracking-wider"
                 style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: PRIMARY }}
               >
-                {pi.fullName || 'Your Name'}
+                {pi.fullName}
               </h1>
               {pi.jobTitle && (
                 <p className="mt-1 text-sm font-medium uppercase tracking-widest" style={{ color: ACCENT }}>
@@ -44,7 +44,7 @@ export function ArchitectTemplate({ resume }: { resume: Resume }) {
               )}
             </div>
           </div>
-          <div className="shrink-0 border-l-2 pl-4 text-right" style={{ borderColor: ACCENT }}>
+          <div className="max-w-[52%] border-l-2 pl-4 text-right" style={{ borderColor: ACCENT }}>
             <div className="space-y-0.5 text-xs" style={{ color: MUTED }}>
               {pi.age && <p>{pi.age}</p>}
               {pi.politicalStatus && <p>{pi.politicalStatus}</p>}
@@ -113,7 +113,7 @@ function ArchitectSectionContent({ section, resume }: { section: any; resume: Re
                 className="shrink-0 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider"
                 style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: MUTED, backgroundColor: GRID }}
               >
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.description && <p className="mt-1 text-sm" style={{ color: BODY_TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -160,7 +160,7 @@ function ArchitectSectionContent({ section, resume }: { section: any; resume: Re
                 {item.location && <span className="text-sm" style={{ color: MUTED }}>, {item.location}</span>}
               </div>
               <span className="shrink-0 text-xs" style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: MUTED }}>
-                {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                {dateRange(item)}
               </span>
             </div>
             {item.gpa && <p className="text-xs" style={{ color: MUTED }}>GPA: {item.gpa}</p>}
@@ -205,9 +205,9 @@ function ArchitectSectionContent({ section, resume }: { section: any; resume: Re
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: MUTED }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>

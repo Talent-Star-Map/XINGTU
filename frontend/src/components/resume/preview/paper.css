@@ -1,0 +1,24 @@
+.resume-paper {
+  color-scheme: light;
+  color: #191c1e;
+  overflow-wrap: anywhere;
+}
+.resume-paper .break-words {overflow-wrap:anywhere;}
+.resume-paper :is(.flex, .grid) > :not(.shrink-0) {min-width:0;}
+
+.resume-paper .portfolio-link {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  break-inside:avoid;
+  font-size:13px;
+  line-height:1.45;
+  color:#17233a;
+  background:white;
+  text-transform:none;
+  letter-spacing:normal;
+}
+.portfolio-link svg {flex:none;max-width:100%;height:auto;}
+.portfolio-link > div {flex:1 1 130px;min-width:0;}
+.portfolio-link a {display:block;color:#134d99;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;}

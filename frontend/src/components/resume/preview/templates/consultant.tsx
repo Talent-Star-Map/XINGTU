@@ -1,7 +1,7 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const GRAY_700 = '#374151';
@@ -29,7 +29,7 @@ export function ConsultantTemplate({ resume }: { resume: Resume }) {
             />
           )}
           <div>
-            <h1 className="text-2xl font-bold" style={{ color: GRAY_700 }}>{pi.fullName || 'Your Name'}</h1>
+            <h1 className="text-2xl font-bold" style={{ color: GRAY_700 }}>{pi.fullName}</h1>
             {pi.jobTitle && <p className="mt-0.5 text-sm font-medium" style={{ color: BLUE_600 }}>{pi.jobTitle}</p>}
           </div>
         </div>
@@ -84,13 +84,13 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
               <div>
                 <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{item.position}</span>
                 {item.company && <span className="text-sm text-gray-500"> | {item.company}</span>}
-                {item.location && <span className="text-sm text-gray-400">, {item.location}</span>}
+                {item.location && <span className="text-sm text-gray-600">, {item.location}</span>}
               </div>
-              <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}</span>
+              <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{dateRange(item, resume.language)}</span>
             </div>
             {item.description && <p className="mt-1 text-sm text-gray-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
-              <p className="mt-0.5 text-xs text-gray-400">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
+              <p className="mt-0.5 text-xs text-gray-600">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
             )}
             {item.highlights?.length > 0 && (
               <ul className="mt-1.5 space-y-0.5">
@@ -117,9 +117,9 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
               <div>
                 <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{degreeField(item.degree, item.field)}</span>
                 {item.institution && <span className="text-sm text-gray-500"> - {item.institution}</span>}
-                {item.location && <span className="text-sm text-gray-400">, {item.location}</span>}
+                {item.location && <span className="text-sm text-gray-600">, {item.location}</span>}
               </div>
-              <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{dateRange(item)}</span>
             </div>
             {item.gpa && <p className="text-sm text-gray-500">GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
@@ -158,13 +158,13 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{item.name}</span>
-              {item.startDate && (
-                <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              {(item.startDate || item.endDate) && (
+                <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{dateRange(item)}</span>
               )}
             </div>
             {item.description && <p className="mt-1 text-sm text-gray-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
-              <p className="mt-0.5 text-xs text-gray-400">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
+              <p className="mt-0.5 text-xs text-gray-600">{resume.language === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
             )}
             {item.highlights?.length > 0 && (
               <ul className="mt-1.5 space-y-0.5">
@@ -216,9 +216,9 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{item.name}</span>
-              <span className="text-xs text-gray-400">⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-xs text-gray-600">⭐ {item.stars?.toLocaleString()}</span>
             </div>
-            {item.language && <span className="text-xs text-gray-400">{item.language}</span>}
+            {item.language && <span className="text-xs text-gray-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-gray-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
         ))}

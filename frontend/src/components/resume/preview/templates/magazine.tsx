@@ -13,7 +13,7 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
 
 const PRIMARY = '#1a1a1a';
@@ -36,7 +36,7 @@ export function MagazineTemplate({ resume }: { resume: Resume }) {
           )}
           <div>
             <h1 className="text-4xl font-black uppercase tracking-tight" style={{ color: PRIMARY, letterSpacing: '-0.02em' }}>
-              {pi.fullName || 'Your Name'}
+              {pi.fullName}
             </h1>
             {pi.jobTitle && (
               <p className="mt-1 text-sm font-medium uppercase tracking-widest" style={{ color: ACCENT }}>
@@ -83,13 +83,8 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
   if (section.type === 'summary') {
     const text = (content as SummaryContent).text || '';
     return (
-      <p className="text-sm leading-relaxed" style={{ color: SECONDARY }}>
-        {text.length > 0 && (
-          <span className="float-left mr-1 text-3xl font-black leading-none" style={{ color: ACCENT }}>
-            {text[0]}
-          </span>
-        )}
-        <span dangerouslySetInnerHTML={{ __html: md(text.slice(1)) }} />
+      <p className="text-sm leading-relaxed first-letter:float-left first-letter:mr-1 first-letter:text-3xl first-letter:font-black first-letter:leading-none first-letter:text-[#dc2626]" style={{ color: SECONDARY }}>
+        <span dangerouslySetInnerHTML={{ __html: md(text) }} />
       </p>
     );
   }
@@ -103,7 +98,7 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</h3>
               <span className="shrink-0 text-xs font-medium" style={{ color: ACCENT }}>
-                {item.startDate} - {item.endDate || (item.current ? (resume.language === 'zh' ? '至今' : 'Present') : '')}
+                {dateRange(item, resume.language)}
               </span>
             </div>
             {item.company && <p className="text-sm font-medium italic" style={{ color: SECONDARY }}>{item.company}{item.location ? `, ${item.location}` : ''}</p>}
@@ -137,7 +132,7 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.institution}</h3>
-              <span className="text-xs" style={{ color: SECONDARY }}>{item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}</span>
+              <span className="text-xs" style={{ color: SECONDARY }}>{dateRange(item)}</span>
             </div>
             <p className="text-sm" style={{ color: SECONDARY }}>{degreeField(item.degree, item.field)}{item.location ? ` — ${item.location}` : ''}</p>
             {item.gpa && <p className="text-xs" style={{ color: SECONDARY }}>GPA: {item.gpa}</p>}
@@ -179,9 +174,9 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
-              {item.startDate && (
+              {(item.startDate || item.endDate) && (
                 <span className="text-xs" style={{ color: SECONDARY }}>
-                  {item.startDate} - {item.endDate || (resume.language === 'zh' ? '至今' : 'Present')}
+                  {dateRange(item)}
                 </span>
               )}
             </div>
