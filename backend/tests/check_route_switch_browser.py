@@ -5,6 +5,47 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
+def exercise_landing(browser, width):
+    origin = os.getenv('ROUTE_TEST_ORIGIN', 'http://127.0.0.1:4173').rstrip('/')
+    assert urlsplit(origin).hostname in ('localhost', '127.0.0.1')
+    p = browser.new_page(viewport={'width': width, 'height': 610}, has_touch=True,
+                         reduced_motion='reduce' if width == 320 else 'no-preference')
+
+    def local_only(route):
+        url = urlsplit(route.request.url)
+        if url.netloc == urlsplit(origin).netloc and not url.path.startswith('/api/'):
+            route.continue_()
+        else:
+            route.abort()
+
+    p.route('**/*', local_only)
+    p.goto(origin + '/login/enterprise')
+    back = p.locator('.auth-back')
+    account = p.locator('#auth-account')
+    back.press('Enter')
+    expect(p.locator('a[href="/login/enterprise"]')).to_be_focused()
+    for role in ('jobseeker', 'admin', 'enterprise'):
+        entry = p.locator(f'a[href="/login/{role}"]')
+        entry.press('Enter')
+        expect(account).to_be_focused()
+        p.keyboard.type('typed')
+        expect(account).to_have_value('typed')
+        if role == 'admin':
+            p.go_back()
+        else:
+            back.press('Enter')
+        expect(entry).to_be_focused()
+    choice = p.locator('a[href="/login/jobseeker"]')
+    p.locator('.scroll-area').evaluate("e=>e.scrollTo({top:e.scrollHeight,behavior:'instant'})")
+    p.locator('.entry-return').press('Enter')
+    expect(choice).to_be_focused()
+    expect(choice).to_be_in_viewport()
+    choice.tap()
+    expect(account).to_be_visible()
+    expect(account).not_to_be_focused()
+    p.close()
+
+
 def exercise_inbox(page, width):
     bell = page.get_by_role('button', name='消息', exact=True)
     panel = page.get_by_role('region', name='会话列表')
@@ -170,5 +211,6 @@ if __name__ == '__main__':
     with sync_playwright() as playwright:
         chrome = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         for viewport in (320, 1440):
+            exercise_landing(chrome, viewport)
             exercise(chrome, viewport)
         chrome.close()

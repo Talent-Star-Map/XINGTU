@@ -225,11 +225,16 @@ export function mountRoleSelectGalaxy(
   }));
 
   function resize(){
-    DPR = Math.min(devicePixelRatio || 1, 2);
-    W = viewport.clientWidth; H = viewport.clientHeight;
+    const scale = Math.min(devicePixelRatio || 1, 2)
+    const width = viewport.clientWidth, height = viewport.clientHeight
+    if (scale === DPR && width === W && height === H) return
+    DPR = scale
+    W = width
+    H = height
     cv.width = Math.round(W * DPR);
     cv.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    return true
   }
 
   /* ── 指针：视差 + 悬停判定 + 拖拽旋转 ── */
@@ -751,8 +756,7 @@ export function mountRoleSelectGalaxy(
   }, options)
 
   const observer = new ResizeObserver(() => {
-    resize()
-    refresh()
+    if (resize()) refresh()
   })
   observer.observe(viewport)
   const themeObserver = new MutationObserver(changes => {

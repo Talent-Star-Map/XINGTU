@@ -34,13 +34,13 @@ html[data-auth-layout="true"]{zoom:1}
 
   .role-select{
     color:var(--ink);
-    font-family:"Inter","Manrope","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
     font-size:14px;line-height:1.65;
     -webkit-font-smoothing:antialiased;
     position:relative;isolation:isolate;width:100%;height:100%;overflow:hidden;
     background:#05070E;
-    transition:color .5s ease;
   }
+  .role-select :is(.statement h2, .feat h3, .auth-heading h2) { font-family: inherit; }
   /* 银河底色：整页一张，紫蓝在上、青在下 */
   .role-select::before{
     content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;
@@ -89,7 +89,7 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select .icon-btn{
     width:36px;height:36px;display:grid;place-items:center;border-radius:10px;
     background:transparent;border:1px solid transparent;color:var(--ink2);
-    cursor:pointer;transition:color .2s,border-color .2s,background .2s;
+    cursor:pointer;
   }
   .role-select .icon-btn:hover{color:var(--ink);border-color:var(--line);background:var(--card)}
   .role-select .icon-btn svg{width:17px;height:17px}
@@ -102,7 +102,7 @@ html[data-auth-layout="true"]{zoom:1}
     box-sizing:border-box;
   }
   .role-select .hero h1{
-    font-family:"Xingtu Display","Noto Serif SC","Songti SC",serif;
+    font-family:"Xingtu Display","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
     font-size:clamp(28px,3.4vw,64px);font-weight:900;
     letter-spacing:.025em;line-height:1.5;max-width:100%;
   }
@@ -117,17 +117,13 @@ html[data-auth-layout="true"]{zoom:1}
     color:#C6B5FF;
     background-image:linear-gradient(110deg,#8FBEFF 0%,#BC9DFF 43%,#F1A4DB 69%,#7DE4E8 100%);
   }
-  .role-select .hero .lede{margin-top:16px;font-size:14.5px;color:var(--ink2);letter-spacing:.02em}
+  .role-select .hero .lede{margin-top:16px;font-size:14px;color:var(--ink2);letter-spacing:.02em}
   /* 留给星系的空间，卡片固定在下方 */
   .role-select .hero .gap{flex:1 1 auto;min-height:170px;width:100%}
 
   .role-select .cards{
     display:flex;gap:14px;justify-content:center;flex-wrap:wrap;
   }
-  .role-select :is(.cards,.admin){
-    opacity:var(--entry-opacity,1);filter:blur(var(--entry-blur,0px));
-  }
-  .role-select :is(.cards,.admin)[data-hidden="true"]{visibility:hidden;pointer-events:none}
   .role-select .card{
     --entry-rgb:190,185,231;
     width:clamp(308px,21.4vw,440px);padding:24px 24px 23px;border-radius:18px;text-align:left;
@@ -173,11 +169,11 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select .card-title svg{width:18px;height:18px}
   .role-select .card-arrow{width:16px;height:16px;color:var(--ink3);transition:transform var(--xt-brief) var(--xt-ease),color var(--xt-brief)}
   .role-select .card:hover .card-arrow{transform:translateX(4px);color:var(--accent)}
-  .role-select .card-desc{margin-top:11px;font-size:13.5px;color:var(--ink2);line-height:1.7;position:relative;z-index:1}
+  .role-select .card-desc{margin-top:11px;font-size:14px;color:var(--ink2);line-height:1.7;position:relative;z-index:1}
 
   .role-select .admin{
     margin-top:34px;display:inline-flex;align-items:center;gap:6px;
-    min-height:32px;font-size:13px;color:var(--ink2);transition:color .2s;
+    min-height:32px;font-size:14px;color:var(--ink2);transition:color var(--xt-brief) var(--xt-ease);
   }
   .role-select .admin:hover{color:var(--accent)}
   .role-select .admin svg{width:13px;height:13px}
@@ -243,7 +239,7 @@ html[data-auth-layout="true"]{zoom:1}
   }
   .role-select .feat:first-child{border-left:0;padding-left:0}
   .role-select .feat h3{font-size:20px;font-weight:500;letter-spacing:-.01em}
-  .role-select .feat p{margin-top:10px;font-size:13.5px;color:var(--ink2);line-height:1.85;max-width:26em}
+  .role-select .feat p{margin-top:10px;font-size:14px;color:var(--ink2);line-height:1.85;max-width:26em}
 
   .role-select .foot{
     position:relative;z-index:2;
@@ -262,7 +258,6 @@ html[data-auth-layout="true"]{zoom:1}
   .role-select .d5{animation-delay:85ms}
 
   @media (prefers-reduced-motion:reduce){
-    .role-select :is(.cards,.admin){filter:none}
     .role-select .rise{animation:none;opacity:1;transform:none}
   }
 
@@ -279,6 +274,12 @@ html[data-auth-layout="true"]{zoom:1}
     .role-select .foot{padding:80px 20px 40px;flex-direction:column;align-items:flex-start;gap:6px}
   }
 
+/* Keep the role links ready for Back. The sections below them only need
+   their layout after returning to the landing page. */
+.role-select[data-auth-route="login"] :is(.statement .block,.feat,.foot) {
+  content-visibility: hidden;
+  contain-intrinsic-block-size: auto 110px;
+}
 .role-select .scroll-area {
   height: 100%;
   overflow: hidden auto;

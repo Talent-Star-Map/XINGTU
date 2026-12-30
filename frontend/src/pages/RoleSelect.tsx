@@ -21,6 +21,8 @@ export default function RoleSelect() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const statement = useRef<HTMLDivElement>(null)
   const entranceGroup = useRef<HTMLDivElement>(null)
+  const keyboard = useRef(false)
+  const previous = useRef(pathname)
   const [scrolled, setScrolled] = useState(false)
   const [awayFromEntries, setAwayFromEntries] = useState(false)
 
@@ -30,55 +32,56 @@ export default function RoleSelect() {
     return () => { delete html.dataset.authLayout }
   }, [])
 
+  useLayoutEffect(() => {
+    const from = previous.current
+    previous.current = pathname
+    if (!keyboard.current || from === pathname) return
+    if (isLogin) {
+      viewport.current?.querySelector<HTMLInputElement>('#auth-account')?.focus()
+    } else {
+      const links = scrollArea.current?.querySelectorAll<HTMLAnchorElement>('a[href]')
+      if (links) Array.from(links).find(link => link.pathname === from.replace(/\/$/, ''))?.focus()
+    }
+  }, [pathname, isLogin])
+
   useEffect(() => {
     if (!canvas.current || !viewport.current || !scrollArea.current || !statement.current) return
     return mountRoleSelectGalaxy(canvas.current, viewport.current, scrollArea.current, statement.current)
   }, [])
 
   useEffect(() => {
+    if (isLogin) return
     const area = scrollArea.current
     const entries = entranceGroup.current
     if (!area || !entries) return
-    const admin = area.querySelector<HTMLAnchorElement>('.admin')
-    const links = admin ? [entries, admin] : [entries]
-
-    function updateEntrances() {
-      if (!area || !entries) return
-      const height = area.clientHeight
-      const bottom = Math.max(...links.map(link => link.getBoundingClientRect().bottom)) - area.getBoundingClientRect().top + area.scrollTop
-      // 矮屏先让入口完整进入视野，再开始退场。
-      const start = Math.max(height * .06, bottom - height + 64)
-      const progress = Math.max(0, Math.min(1, (area.scrollTop - start) / Math.max(1, height * .28)))
-      const eased = progress * progress * (3 - 2 * progress)
-      setAwayFromEntries(progress === 1)
-      links.forEach(link => {
-        link.style.setProperty('--entry-opacity', String(1 - eased))
-        link.style.setProperty('--entry-blur', `${eased * 7}px`)
-        link.inert = progress === 1
-        link.dataset.hidden = String(progress === 1)
-      })
-    }
-
-    const observer = new ResizeObserver(updateEntrances)
-    observer.observe(area)
+    // A browser can scroll a focused role into the middle of a short
+    // viewport. Keep visible roles interactive, even after a rapid Back.
+    const observer = new IntersectionObserver(([change]) => {
+      if (change) setAwayFromEntries(change.boundingClientRect.bottom <= (change.rootBounds?.top ?? 0))
+    }, { root: area, rootMargin: '-66px 0px 0px' })
     observer.observe(entries)
-    area.addEventListener('scroll', updateEntrances, { passive: true })
-    updateEntrances()
-    return () => {
-      observer.disconnect()
-      area.removeEventListener('scroll', updateEntrances)
-    }
-  }, [])
+    return () => observer.disconnect()
+  }, [isLogin])
 
   function backToTop(event: React.MouseEvent<HTMLAnchorElement>) {
     if (isLogin) return
     event.preventDefault()
+    if (event.currentTarget.classList.contains('entry-return') && event.detail === 0) {
+      const firstRole = entranceGroup.current?.querySelector<HTMLAnchorElement>('.card')
+      if (firstRole) {
+        firstRole.focus({ preventScroll: true })
+        firstRole.scrollIntoView({ block: 'center' })
+        return
+      }
+    }
     viewport.current?.querySelector<HTMLElement>('.nav .brand')?.focus({ preventScroll:true })
     scrollArea.current?.scrollTo({ top: 0 })
   }
 
   return (
-    <div className="role-select" data-role-theme={theme} data-auth-route={isLogin ? 'login' : 'home'} ref={viewport}>
+    <div className="role-select" data-role-theme={theme} data-auth-route={isLogin ? 'login' : 'home'} ref={viewport}
+      onKeyDownCapture={event => { if (event.key === 'Enter') keyboard.current = true }}
+      onPointerDownCapture={() => { keyboard.current = false }}>
       <canvas className="scene" ref={canvas} aria-hidden="true" />
       <header className={scrolled && !isLogin ? 'nav scrolled' : 'nav'}>
         <Link className="brand" to="/" onClick={backToTop}><BrandLogo /></Link>
