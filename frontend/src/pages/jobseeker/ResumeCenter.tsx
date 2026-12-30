@@ -10,7 +10,7 @@ import ResumeEditor from '../../components/resume/editor/ResumeEditor'
 import ImportResumeDialog from '../../components/resume/ImportResumeDialog'
 import ShareResumeDialog from '../../components/resume/ShareResumeDialog'
 import GenerateResumeDialog from '../../components/resume/GenerateResumeDialog'
-import { JSNav } from '../../lib/NavContext'
+import { JSNav, type ResumeTarget } from '../../lib/NavContext'
 import { resumeUrl } from '../../lib/resumeLinks'
 import { templateName as tplName } from '../../lib/resumeTemplateNames'
 import type { EditorResume } from '../../components/resume/editor/types'
@@ -108,7 +108,9 @@ function TemplateThumb({ template }: { template: string }) {
 }
 
 export default function ResumeCenter() {
-  const { setPage, beforeLeave } = JSNav.use()
+  const { setPage, beforeLeave, params } = JSNav.use()
+  // Keep the selected posting in this visit only. A copied link cannot carry it across accounts.
+  const [launchTarget] = useState(() => params.resumeTarget)
   const [actor] = useState(() => localStorage.getItem('xingtu_token'))
   const live = useRef(true)
   const active = useCallback(() => live.current && actor === localStorage.getItem('xingtu_token'), [actor])
@@ -132,7 +134,7 @@ export default function ResumeCenter() {
   const revision = useRef<string | undefined>(undefined)
   const mutating = useRef(false)
   const [notice, setNotice] = useState('')
-  const [sourceJob, setSourceJob] = useState<string | undefined>(undefined)
+  const [sourceJob, setSourceJob] = useState<ResumeTarget>()
 
   // 搜索/排序/视图
   const [searchQuery, setSearchQuery] = useState('')
@@ -325,8 +327,16 @@ export default function ResumeCenter() {
         void readResume(Number(id), true)
         return
       }
-      if (query.get('compose') === 'profile') {
-        setSourceJob((query.get('job') || '').slice(0, 120))
+      if (query.get('compose') === 'selected') {
+        if (launchTarget) {
+          setSourceJob(launchTarget)
+          setGenOpen(true)
+        } else {
+          clearLink()
+          showToast('没有保留上次的岗位。请从岗位详情重新选择，或在这里起草。')
+        }
+      } else if (query.get('compose') === 'profile') {
+        setSourceJob({ title: (query.get('job') || '').slice(0, 120), company: '', skills: [] })
         setGenOpen(true)
       } else if (query.get('import') === '1') setImportOpen(true)
       void loadAll()
@@ -340,7 +350,7 @@ export default function ResumeCenter() {
       clearTimeout(toastTimer.current)
       window.removeEventListener('hashchange', openLinked)
     }
-  }, [active, beforeLeave, cancelOpen, loadAll, readResume])
+  }, [active, beforeLeave, cancelOpen, loadAll, readResume, launchTarget, showToast])
 
   const handleViewChange = (mode: ViewMode) => { setViewMode(mode); localStorage.setItem(VIEW_PREF_KEY, mode) }
 
@@ -666,8 +676,12 @@ export default function ResumeCenter() {
           templates={templates}
           templateName={templateName}
           profileOnly={sourceJob !== undefined}
-          initialJob={sourceJob}
-          onClose={closeGenerator}
+          initialJob={sourceJob?.title}
+          target={sourceJob === launchTarget ? launchTarget : undefined}
+          onClose={() => {
+            closeGenerator()
+            if (sourceJob && sourceJob === launchTarget) history.back()
+          }}
           onImport={() => { closeGenerator(); setImportOpen(true) }}
           onProfile={() => { closeGenerator(); void setPage('profile-home') }}
           onGenerated={(r, message, background) => {

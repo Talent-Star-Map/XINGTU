@@ -84,6 +84,8 @@ export default function JobseekerShell({ onLogout }: Props) {
   // 页面状态与 URL hash 同步：刷新不回到首页，浏览器前进/后退可用
   const [page, setPageState] = useState<JSPage>(readHash)
   const [params, setParams] = useState<JSNavParams>({})
+  // The shell remounts on sign-in, including when another tab renews the same account.
+  const [workspaceId] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join('-'))
   const beforeLeave = useRef<(() => Promise<boolean>) | null>(null)
   const navigation = useRef(0)
   const {mobileMenu, setMobileMenu, profileOpen, setProfileOpen} = useHeaderMenus()
@@ -104,7 +106,7 @@ export default function JobseekerShell({ onLogout }: Props) {
     setMobileMenu(false)
     const from = readHash()
     if (from !== p) {
-      window.location.hash = `#/${p}`
+      window.location.hash = p === 'resume-center' && next?.resumeTarget ? '#/resume-center?compose=selected' : `#/${p}`
       if (from === 'diagnosis' && p === 'job-detail') {
         history.replaceState({ ...history.state, xtReturnToDiagnosis: true }, '')
       }
@@ -115,27 +117,54 @@ export default function JobseekerShell({ onLogout }: Props) {
     setParams(prev => {
       const clearMatch = page !== 'match' && prev.matchMode
       const clearInterview = page !== 'interview' && (prev.interviewRole || prev.interviewContext)
-      if (!clearMatch && !clearInterview) return prev
-      return { ...prev, ...(clearMatch && {matchMode:undefined}),
+      const clearTarget = page !== 'resume-center' && prev.resumeTarget
+      if (!clearMatch && !clearInterview && !clearTarget) return prev
+      return { ...prev, ...(clearMatch && {matchMode:undefined}), ...(clearTarget && {resumeTarget:undefined}),
         ...(clearInterview && {interviewRole:undefined, interviewContext:undefined}) }
     })
   }, [page])
 
   useEffect(() => {
+    // On a cancelled Back, keep the original job entry and its opaque visit handle intact.
+    const entries = (window as Window & {navigation?: {currentEntry?: {index: number; key: string}}}).navigation
+    const here = () => {
+      const entry = entries?.currentEntry
+      return entry && { key: entry.key, index: entry.index }
+    }
+    let accepted = here()
+    let restoring = ''
+    let leaving = ''
     const onHashChange = async (event: HashChangeEvent) => {
+      if (restoring && restoring === entries?.currentEntry?.key) {
+        restoring = ''
+        event.stopImmediatePropagation() // ResumeCenter must not reopen the link over an unsaved edit.
+        return
+      }
+      restoring = ''
       const attempt = ++navigation.current
+      leaving ||= event.oldURL
       if (beforeLeave.current && !(await beforeLeave.current())) {
-        if (attempt === navigation.current) history.replaceState(history.state, '', event.oldURL)
+        if (attempt !== navigation.current) return
+        const current = entries?.currentEntry
+        if (accepted && current && accepted.index >= 0 && current.index >= 0 && accepted.index !== current.index) {
+          restoring = accepted.key
+          history.go(accepted.index - current.index)
+        } else if (history.state?.xtMatchVisit) {
+          history.pushState(null, '', leaving)
+        } else history.replaceState(null, '', leaving)
+        leaving = ''
         return
       }
       if (attempt === navigation.current) {
+        accepted = here()
+        leaving = ''
         setMobileMenu(false)
         setProfileOpen(false)
         setPageState(readHash())
       }
     }
-    window.addEventListener('hashchange', onHashChange)
-    return () => window.removeEventListener('hashchange', onHashChange)
+    window.addEventListener('hashchange', onHashChange, true)
+    return () => window.removeEventListener('hashchange', onHashChange, true)
   }, [])
 
   // 兜底：未知 key 不再白屏，退回工作台
@@ -238,7 +267,7 @@ export default function JobseekerShell({ onLogout }: Props) {
       <main className="flex-1 overflow-y-auto min-h-0">
         <div className="max-w-[1440px] mx-auto h-full">
           <LearningProvider refreshKey={page}>
-            <JSNav.Provider value={{ setPage, page, params, updateParams, beforeLeave }}>
+            <JSNav.Provider value={{ setPage, page, params, updateParams, beforeLeave, workspaceId }}>
               <PageBoundary workspace key={page}>
                 <div className="xt-screen h-full"><PageComp /></div>
               </PageBoundary>

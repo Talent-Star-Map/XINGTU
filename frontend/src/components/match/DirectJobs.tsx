@@ -20,12 +20,16 @@ type Opening = {
 
 export type DirectResults = {items: Opening[]; has_more: boolean}
 
-function OpeningRow({ job, reload }: {job: Opening; reload: () => void}) {
-  const [open, setOpen] = useState(false)
+export type DirectVisit = { initial: string; remember: (reference: string) => void }
+
+function OpeningRow({ job, visit, reload }: {job: Opening; visit: DirectVisit; reload: () => void}) {
+  const restore = visit.initial === job.reference
+  const [open, setOpen] = useState(restore)
   const id = useId()
   return <article className="xt-direct">
     <h3>
-      <button aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+      <button data-restored-opening={restore || undefined} aria-expanded={open} aria-controls={open ? id : undefined}
+        onClick={() => { visit.remember(open ? '' : job.reference); setOpen(!open) }}>
         <span className="min-w-0 space-y-1">
           <span className="flex items-baseline flex-wrap gap-x-3 font-semibold">
             {job.title}
@@ -44,7 +48,7 @@ function OpeningRow({ job, reload }: {job: Opening; reload: () => void}) {
         {job.skills.map(s => <span key={s} className="xt-tag">{s}</span>)}
       </div>}
       <p className="whitespace-pre-wrap text-sm leading-relaxed">{job.description}</p>
-      <div className="xt-inquiry">
+      <div className="xt-inquiry" onClickCapture={() => visit.remember(job.reference)}>
         <Suspense fallback={<p className="xt-muted text-sm" role="status">正在确认联系渠道…</p>}>
           <ApplyJobCard job={job} onRefresh={reload} />
         </Suspense>
@@ -53,7 +57,8 @@ function OpeningRow({ job, reload }: {job: Opening; reload: () => void}) {
   </article>
 }
 
-export default function DirectJobs({ result, page, onPage, reload }: {
+export default function DirectJobs({ result, page, visit, onPage, reload }: {
+  visit: DirectVisit
   result: DirectResults; page: number; onPage: (page: number) => void; reload: () => void
 }) {
   return <section className="xt-card px-4 sm:px-5" aria-label="认证企业直招">
@@ -66,6 +71,6 @@ export default function DirectJobs({ result, page, onPage, reload }: {
       </div>}
     </header>
     {!result.items.length && <p className="text-sm xt-muted pb-3">这组岗位已更新，可继续翻页。</p>}
-    {result.items.map(job => <OpeningRow key={job.reference} job={job} reload={reload} />)}
+    {result.items.map(job => <OpeningRow key={job.reference} job={job} visit={visit} reload={reload} />)}
   </section>
 }

@@ -187,7 +187,9 @@ def _local_sections(profile: dict, params: dict) -> dict:
         })
 
     if params.get('prioritize_projects'):
-        prioritize_projects(projects, job_title)
+        # Only confirmed skills may affect ordering. Never merge a posting's labels into personal facts.
+        highlighted = {s.strip().casefold() for s in params.get('priority_skills', ()) if len(s) <= 48}
+        prioritize_projects(projects, job_title, [skill for skill in skills if skill.casefold() in highlighted])
 
     return {
         'personal_info': {
@@ -220,7 +222,7 @@ def build_resume_from_profile(profile: dict, params: dict, polish: bool = True) 
     source = 'profile'
 
     warnings: list[str] = []
-    if not profile.get('has_any'):
+    if not (profile.get('has_any') or sections['skills']['categories'] or (profile.get('basic') or {}).get('bio')):
         warnings.append('你的账号还没有填写任何资料，已生成空白框架，请先补个人信息')
     elif profile.get('missing'):
         personal = sections['personal_info']

@@ -1,4 +1,4 @@
-import DirectJobs, { type DirectResults } from './DirectJobs'
+import DirectJobs, { type DirectResults, type DirectVisit } from './DirectJobs'
 import LiveSearchInput from '../LiveSearchInput'
 import { useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown, Check } from 'lucide-react'
@@ -42,6 +42,7 @@ interface Props {
   jobs: JobSummary[]
   total: number | null
   direct?: DirectResults
+  directVisit: DirectVisit
   directError?: boolean
   directPage: number
   onDirectPage: (page: number) => void
@@ -78,7 +79,7 @@ export function sortJobs(jobs: JobSummary[], sort: SortKey, recs: Recommendation
 
 export default function JobSelector({
   jobs, total, recommendations, recommended, coverage, hasSkills,
-  direct, directPage, directError, onDirectPage, loading, error, onRetry, onExit,
+  direct, directVisit, directPage, directError, onDirectPage, loading, error, onRetry, onExit,
   filters, onFiltersChange, sort, onSortChange, onSelectJob, onDiagnose,
 }: Props) {
   const [showFilters, setShowFilters] = useState(false)
@@ -177,7 +178,7 @@ export default function JobSelector({
           企业直招暂时无法加载。<button className="xt-link" onClick={onRetry}>重试</button>
         </p>}
         {direct && hasDirect && <>
-          <DirectJobs result={direct} page={directPage} onPage={onDirectPage} reload={onRetry}/>
+          <DirectJobs result={direct} visit={directVisit} page={directPage} onPage={onDirectPage} reload={onRetry}/>
           {!!jobs.length && <h2 className="text-sm font-semibold pt-2">市场岗位</h2>}
         </>}
         {loading && !jobs.length && !direct?.items.length && [0, 1, 2].map(i => (

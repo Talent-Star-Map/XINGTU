@@ -24,11 +24,12 @@ type Results = {
   coverage?: { total: number; tagged: number }
 }
 
-function restore(session: MatchSession, saved: string | null | undefined, mode?: JSNavParams['matchMode']) {
+function restore(session: MatchSession, saved: string | null | undefined, workspaceId: string | undefined, mode?: JSNavParams['matchMode']) {
   const fallback: Search = { filters: emptyFilters, page: 1, sort: 'match' }
   const selected = selectedMatchSkills(session)
   let search = fallback
   let anchor = 0
+  let opening = ''
   let recommended = mode === 'recommend'
   let recSort: SortKey = 'match'
   try {
@@ -42,11 +43,12 @@ function restore(session: MatchSession, saved: string | null | undefined, mode?:
         && typeof previous.recommended === 'boolean' && Number.isSafeInteger(previous.anchor)) {
       search = previous.search
       anchor = previous.anchor
+      if (workspaceId && previous.workspaceId === workspaceId && typeof previous.opening === 'string' && /^[0-9a-f]{32}$/.test(previous.opening)) opening = previous.opening
       recommended = previous.recommended
       recSort = validSort(previous.recSort) ? previous.recSort : 'match'
     }
   } catch { /* A malformed draft should never prevent browsing. */ }
-  return { selected, search, anchor, recommended, recSort }
+  return { selected, search, anchor, opening, recommended, recSort }
 }
 
 class FilterUnavailable extends Error {}
@@ -100,10 +102,10 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
 }
 
 export default function JobMatch() {
-  const { setPage, params } = JSNav.use()
+  const { setPage, params, workspaceId } = JSNav.use()
   const session = useMatchSession()
-  const { initial: visit, remember } = useMatchVisit(session, 'match')
-  const [initial] = useState(() => restore(session, visit?.jt_search, params.matchMode))
+  const { initial: visit, remember, restored } = useMatchVisit(session, 'match')
+  const [initial] = useState(() => restore(session, visit?.jt_search, workspaceId, params.matchMode))
   const { masteredSkills, skillsLoading, skillsError, refreshSkills } = useLearning()
   const profile = useMemo(() => Array.from(masteredSkills), [masteredSkills])
   const [selected, setSelected] = useState(initial.selected)
@@ -119,6 +121,8 @@ export default function JobMatch() {
   const { filters, page, sort } = search
   const { jobs, total, recommendations, coverage } = result
   const anchor = useRef(initial.anchor)
+  const returnOpening = useRef(restored ? initial.opening : '')
+  const [changedOpening, setChangedOpening] = useState(false)
   const jump = useRef(false)
   const list = useRef<HTMLDivElement>(null)
   const debounce = useRef(false)
@@ -127,8 +131,8 @@ export default function JobMatch() {
   const requestSkills = recommended ? JSON.stringify(skills) : null
 
   useLayoutEffect(() => {
-    remember('jt_search', JSON.stringify({ search, recommended, recSort, anchor: anchor.current }))
-  }, [search, recommended, recSort, remember])
+    remember('jt_search', JSON.stringify({ search, recommended, recSort, anchor: anchor.current, workspaceId, opening: returnOpening.current }))
+  }, [search, recommended, recSort, remember, workspaceId])
 
   useEffect(() => {
     if (waiting) return
@@ -168,7 +172,13 @@ export default function JobMatch() {
 
   useLayoutEffect(() => {
     if (error || loading || !list.current) return
-    const target = anchor.current ? list.current.querySelector<HTMLElement>(`[data-job-id="${anchor.current}"]`) : null
+    const opening = returnOpening.current
+    const target = opening ? list.current.querySelector<HTMLElement>('[data-restored-opening]')
+      : anchor.current ? list.current.querySelector<HTMLElement>(`[data-job-id="${anchor.current}"]`) : null
+    if (opening && !result.directError) {
+      returnOpening.current = ''
+      if (!target) setChangedOpening(true)
+    }
     if (target || jump.current) {
       const node = target || list.current
       node.focus({ preventScroll: true })
@@ -179,12 +189,16 @@ export default function JobMatch() {
   }, [result, loading, error])
 
   function changeSearch(next: Search) {
+    returnOpening.current = ''
+    setChangedOpening(false)
     anchor.current = 0
     debounce.current = next.filters.keyword !== filters.keyword && !!next.filters.keyword
     setSearch({ ...next, directPage: 1 })
   }
 
   function choose(next: string[] | null, match: boolean) {
+    returnOpening.current = ''
+    setChangedOpening(false)
     if (next) session.setItem('jt_selected_skills', JSON.stringify(next))
     else session.removeItem('jt_selected_skills')
     setSelected(next)
@@ -217,9 +231,12 @@ export default function JobMatch() {
         recommended={recommended} analyzing={recommended && loading} />
       {storageError && <p role="alert">无法保存当前选择，请允许此站点使用浏览器存储后重试。</p>}
       <div ref={list} tabIndex={-1} className="scroll-mt-4 outline-none">
+        {changedOpening && <p role="status" className="text-sm mb-3">上次查看的直招岗位已不在本页，请确认企业最新发布的信息。</p>}
         <JobSelector jobs={displayJobs} total={total} recommendations={recommendations}
           direct={result.direct} directError={result.directError} directPage={search.directPage || 1}
-          onDirectPage={next => { jump.current = true; setSearch({ ...search, directPage: next }) }}
+          directVisit={{ initial: returnOpening.current,
+            remember: opening => remember('jt_search', JSON.stringify({ search, recommended, recSort, anchor: 0, workspaceId, opening })) }}
+          onDirectPage={next => { returnOpening.current = ''; setChangedOpening(false); jump.current = true; setSearch({ ...search, directPage: next }) }}
           recommended={recommended} coverage={coverage} hasSkills={skills.length > 0}
           loading={loading} error={error} onRetry={() => setRetry(n => n + 1)}
           onExit={() => setRecommended(false)}

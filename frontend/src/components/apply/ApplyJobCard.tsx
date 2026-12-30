@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Send, ExternalLink, CheckCircle2, Building, X } from 'lucide-react'
+import { Send, ExternalLink, CheckCircle2, Building, FilePenLine, X } from 'lucide-react'
 import { JSNav } from '../../lib/NavContext'
 import { useMessageDrafts } from '../../lib/MessageDrafts'
 import ChatDialog from '../ChatDialog'
@@ -9,6 +9,7 @@ type ApplyJob = ({id: number; reference?: never} | {reference: string; id?: neve
   title: string
   company: string
   location: string
+  skills: string[]
 }
 
 interface ChannelData {
@@ -182,6 +183,14 @@ function Contact({ job, onRefresh }: Props) {
           {channel.source_url ? '查看招聘原文' : '搜索该岗位'} <ExternalLink className="size-4" />
         </a>
       </> : <p className="text-sm">暂时没有可用的应聘渠道。</p>}
+
+      {channel && !unavailable && !delivery && <button type="button"
+        className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-fixed)]"
+        onClick={() => setPage('resume-center', { resumeTarget: {
+          title: job.title, company: job.company, skills: job.skills || [],
+        } })}>
+        <FilePenLine aria-hidden size={17}/>按此岗位起草简历
+      </button>}
 
       {(delivery === 'unsent' || (delivery === 'unknown' && (unavailable || channel?.applied))) && <label className="block text-sm">
         {delivery === 'unsent' ? '这条消息未发送，可先复制保留。' : '已保留原文，请先核对聊天记录，避免重复发送。'}

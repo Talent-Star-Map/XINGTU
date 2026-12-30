@@ -220,6 +220,17 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(locked, set())
             self.assertEqual(pending, [question])
 
+    def test_posting_only_reorders_owned_projects(self):
+        info = dict(PROFILE, projects=[{'name': 'Web', 'description': 'React'},
+                                       {'name': 'Data', 'description': 'SQL'}])
+        options = dict(job_title='校园工具开发', prioritize_projects=True, priority_skills=['sql', '匿名岗位独有词'])
+        result = resume_gen.build_resume_from_profile(info, options, polish=False)['data']['resume']
+        self.assertEqual([p['name'] for p in result['projects']['items']], ['Data', 'Web'])
+        self.assertNotIn('匿名岗位独有词', str(result))
+        self.assertEqual(info['projects'][0]['name'], 'Web')
+        result = resume_gen.build_resume_from_profile(dict(info, skills=['React']), options, polish=False)
+        self.assertEqual(result['data']['resume']['projects']['items'][0]['name'], 'Web')
+
     def test_own_bio_and_projects_do_not_generate_duplicate_prompts(self):
         basic = {**PROFILE['basic'], 'bio': '我在找后端开发实习。', 'email': 'student@example.org'}
         info = dict(PROFILE, basic=basic, missing=['手机号', '工作经历', '所在城市'])
@@ -499,6 +510,13 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('SQL', sections['summary']['text'])
         self.assertNotIn('应届', sections['summary']['text'])
         self.assertNotIn('_xingtu_generated', str(r))
+
+    def test_manual_material_on_first_draft(self):
+        for payload in [{'selected_skills': ['CSS']}, {'introduction': '实现课程项目检索'}]:
+            result = center.resume_generate(center.GenerateReq(job_title='实习生', priority_skills=['Python'], **payload), '2')
+            self.assertTrue(result['success'])
+            self.assertNotIn('空白框架', str(result))
+            self.assertNotIn('Python', str(result['data']['sections']))
 
     def test_preflight_blocks_changes_inside_same_source_before_generation(self):
         def save(text):

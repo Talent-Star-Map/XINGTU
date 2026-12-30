@@ -4,7 +4,10 @@ export type JSPage =
   | 'dashboard' | 'skill-graph' | 'resume' | 'resume-center' | 'match' | 'job-detail' | 'diagnosis' | 'learning'
   | 'trend' | 'profile-home' | 'my-skill-graph' | 'quality' | 'messages' | 'ai-chat' | 'interview'
 
+export type ResumeTarget = { title: string; company: string; skills: string[] }
+
 export interface JSNavParams {
+  resumeTarget?: ResumeTarget
   matchMode?: 'recommend' | 'browse'
   selectedNodeId?: string
   selectedJobId?: number
@@ -16,6 +19,7 @@ export interface JSNavParams {
 const NavContext = createContext<{
   setPage: (p: JSPage, params?: JSNavParams) => void
   page: JSPage
+  workspaceId?: string
   beforeLeave?: { current: (() => Promise<boolean>) | null }
   params: JSNavParams
   updateParams: (params: JSNavParams) => void

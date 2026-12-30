@@ -2,7 +2,7 @@ import { isCompositionKey } from '../../lib/textInput'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, ChevronDown, FileText, Loader2, Plus, Sparkles, X } from 'lucide-react'
 import type { EditorResume } from './editor/types'
-import { JSNav } from '../../lib/NavContext'
+import { JSNav, type ResumeTarget } from '../../lib/NavContext'
 import { skillKey, splitSkillLabels } from '../../lib/userSkills'
 import ActionDialog from '../ActionDialog'
 import './compose.css'
@@ -21,6 +21,7 @@ interface Props {
   templates: Template[]
   templateName: (key: string) => string
   initialJob?: string
+  target?: ResumeTarget
   profileOnly?: boolean
   onClose: () => void
   onImport: () => void
@@ -32,7 +33,7 @@ interface Props {
 const distinct = (skills:string[]) => Array.from(new Map(skills.map(s=>[skillKey(s),s])).values())
 
 export default function GenerateResumeDialog({
-  templates, templateName, initialJob = '', profileOnly, onClose, onImport, onProfile, onGenerated,
+  templates, templateName, initialJob = '', target, profileOnly, onClose, onImport, onProfile, onGenerated,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [ctx, setCtx] = useState<GenerateContext | null>(null)
@@ -43,7 +44,11 @@ export default function GenerateResumeDialog({
   const [intro, setIntro] = useState('')
   const [template, setTemplate] = useState('classic')
   const [extra, setExtra] = useState<string[]>([])
+  const linked = target && target.title.trim() === job.trim() ? target : undefined
+  const required = new Set(splitSkillLabels(linked?.skills).map(skillKey))
   const skills = distinct([...(ctx?.skills || []), ...extra])
+  const relevant = (name: string) => required.has(skillKey(name))
+  if (required.size) skills.sort((a, b) => Number(relevant(b)) - Number(relevant(a)))
   const editedYears = useRef(false)
   const editedJob = useRef(false)
   const [unselected, exclude] = useState<string[]>([])
@@ -60,7 +65,7 @@ export default function GenerateResumeDialog({
   const [confirmExit, setConfirmExit] = useState(false)
   const decision = useRef<{ result: Promise<boolean>; finish: (ok: boolean) => void } | null>(null)
   const changed = !!(job !== (initialJob || ctx?.targetPosition || '') || intro.trim() || newSkill.trim()
-    || extra.length || unselected.length || industry.trim() || (editedYears.current && years !== String(ctx?.years ?? '')))
+    || template !== 'classic' || polish || extra.length || unselected.length || industry.trim() || (editedYears.current && years !== String(ctx?.years ?? '')))
   // The shell and the editor can both see the same hash change. Ask just once.
   const askToLeave = useCallback(() => {
     if (!decision.current) {
@@ -109,7 +114,7 @@ export default function GenerateResumeDialog({
         const r = await fetch('/api/resume-center/generate-context', { signal: controller.signal })
         const d = await r.json()
         if (!active) return
-        if (!r.ok || !d.success) throw Error()
+        if (!r.ok || !d.success || !d.data?.sourceResume || !Array.isArray(d.data.skills)) throw Error()
         const c: GenerateContext = d.data
         if (!editedJob.current) setJob(initialJob || c.targetPosition || '')
         if (!editedYears.current) setYears(c.years == null ? '' : String(c.years))
@@ -145,7 +150,9 @@ export default function GenerateResumeDialog({
 
   const chosen = distinct([...skills.filter(s => !unselected.includes(skillKey(s))), ...splitSkillLabels(newSkill)])
   const material = chosen.length || ctx?.workCount || ctx?.projectCount || ctx?.educationCount || ctx?.hasBio || intro.trim()
-  const ready = !!ctx && !stale && !!job.trim() && !!material
+  const tooLong = job.trim().length > 120
+  const ready = !!ctx && !stale && !tooLong && !!job.trim() && !!material
+  const priority = chosen.filter(s => relevant(s) && s.length <= 48).slice(0, 40)
   const source = ctx && [
     ctx.fullName, [ctx.school, ctx.degree].filter(Boolean).join(' · '),
     ctx.workCount ? ctx.workCount + ' 段工作经历' : '',
@@ -168,6 +175,7 @@ export default function GenerateResumeDialog({
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           source_revision: ctx.sourceRevision, source_resume_id: ctx.sourceResume?.id || 0, job_title: job.trim(), selected_skills: chosen, introduction: intro.trim(),
+          ...(priority.length ? { priority_skills: priority } : {}),
           years_of_experience: years === '' ? null : Number(years), include_years: years !== '',
           industry: polish ? industry.trim() : '', language: 'zh', template_key: template, polish,
         }),
@@ -212,7 +220,8 @@ export default function GenerateResumeDialog({
           : <fieldset disabled={busy}>
             <label className="compose-label" htmlFor="compose-job">目标岗位</label>
             <input autoComplete="off" id="compose-job" value={job} onChange={e => {editedJob.current=true; setJob(e.target.value)}}
-              placeholder="例如 Python 后端开发实习生" maxLength={120} required/>
+              placeholder="例如 Python 后端开发实习生" maxLength={tooLong ? undefined : 120} required/>
+            <small className="block [overflow-wrap:anywhere]">{linked?.company && linked.company + ' · '}新稿将用于后续岗位匹配，不会自动投递。</small>
             <label className="compose-polish">
               <input type="checkbox" aria-labelledby="compose-polish-title" aria-describedby="compose-polish-detail"
                 checked={polish} onChange={e => setPolish(e.target.checked)}/>
@@ -235,6 +244,10 @@ export default function GenerateResumeDialog({
               </div>
             </div>
             <div className="compose-label">技能栏 <span>已选 {chosen.length} 项</span></div>
+            {!!required.size && <p className="text-sm mb-2 text-[var(--color-on-surface-variant)] [overflow-wrap:anywhere]">
+              {priority.length ? `优先展示涉及 ${priority.slice(0, 3).join('、')}${priority.length > 3 ? ' 等技能' : ''} 的已有项目。` : '还没选中与岗位同名的技能。'}
+              岗位要求不会自动写入简历。
+            </p>}
             <div className="compose-skills">
               {skills.map(s => <button key={s} type="button" aria-pressed={!unselected.includes(skillKey(s))}
                 onClick={() => exclude(prev => prev.includes(skillKey(s)) ? prev.filter(v => v !== skillKey(s)) : [...prev,skillKey(s)])}>
@@ -272,7 +285,7 @@ export default function GenerateResumeDialog({
           {error && <p role="alert">{error} {stale && <button type="button" className="compose-link" onClick={() => { setCtx(null); reload(v => v + 1) }}>刷新资料</button>}</p>}
           <div>
             <p role="status">{busy ? slow ? '还在整理，可以先收起。' : polish ? '正在润色并核对原文…' : '正在整理资料…'
-              : !job.trim() ? '请填写目标岗位' : !material ? '请补充经历或技能' : polish ? 'AI 润色 · 另存新版' : '直接起草 · 另存新版'}</p>
+              : tooLong ? '请把岗位名精简到 120 字以内' : !job.trim() ? '请填写目标岗位' : !material ? '请补充经历或技能' : polish ? 'AI 润色 · 另存新版' : '直接起草 · 另存新版'}</p>
             <button type="submit" disabled={!ready || busy}>
               {busy ? <Loader2 size={17} className="animate-spin"/> : polish ? <Sparkles size={17}/> : <FileText size={17}/>}
               {busy ? '制作中' : polish ? '生成简历' : '生成草稿'}

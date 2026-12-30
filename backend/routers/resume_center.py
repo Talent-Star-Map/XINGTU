@@ -125,6 +125,7 @@ class GenerateReq(BaseModel):
     source_revision: str | None = Field(None, description='起草前预览的资料版本')
     source_resume_id: int | None = Field(None, ge=0, description='预览时的简历来源，0 代表仅使用账号资料')
     selected_skills: list[str] | None = Field(None, description='本次技能栏的完整选择，空列表表示清空')
+    priority_skills: list[str] = Field(default_factory=list, max_length=40, description='只影响已有项目排序，不能补充技能')
     skills: list[str] = Field([], description='补充技能（会与账号资料里的技能合并）')
     industry: str = Field('', description='行业')
     experience: str = Field('', description='已废弃：内容一律取自账号资料与已有简历')
@@ -190,6 +191,7 @@ def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
         'years_of_experience': req.years_of_experience,
         'skills': [] if req.selected_skills is not None else req.skills,
         'prioritize_projects': True,
+        'priority_skills': req.priority_skills,
         'industry': req.industry,
         'language': req.language,
     }, polish=req.polish)

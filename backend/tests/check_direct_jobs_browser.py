@@ -34,6 +34,15 @@ def exercise(browser, width):
                 return call.abort()
             if not url.path.startswith('/api/'):
                 return call.continue_()
+            if url.path == '/api/resume-center/generate-context':
+                return call.fulfill(json={'success': True, 'data': {
+                    'fullName': '小林', 'targetPosition': '旧方向', 'skills': ['CSS', 'SQL'],
+                    'sourceResume': {'id': None, 'title': ''}, 'years': None,
+                    'projectCount': 1, 'projectNames': ['数据库练习'], 'hasMaterial': True,
+                }})
+            if url.path == '/api/resume-center/generate':
+                attempts.append(url.path)
+                return call.abort()
             if not url.path.startswith(('/api/enterprise/jobs', '/api/jobs', '/api/apply/direct/',
                                         '/api/enterprise/messages', '/api/jobseeker/messages',
                                         '/api/match/recommend', '/api/learning/skills')):
@@ -75,6 +84,7 @@ def exercise(browser, width):
     publish.check()
     expect(button(form, '发布岗位')).to_be_disabled()
     form.get_by_label('工作城市').fill('郑州')
+    form.get_by_label('岗位技能').fill('SQL，岗位专属技能')
     form.get_by_label('岗位描述').fill(fixture.role['description'])
     button(form, '发布岗位').evaluate('b => { b.click(); b.click() }')
     row = main.locator('article').filter(has_text=title)
@@ -95,6 +105,29 @@ def exercise(browser, width):
     button(dialog, '取消').click()
     heading.click()
     heading.click()
+    button(opening, '联系企业').click()
+    expect(text).to_have_value(greeting)
+    button(dialog, '取消').click()
+    # Preparing a resume neither sends a message nor copies job requirements.
+    prepare = button(opening, '按此岗位起草简历')
+    prepare.click()
+    target = candidate.locator('#compose-job')
+    expect(target).to_have_value(title)
+    assert candidate.url.endswith('#/resume-center?compose=selected')
+    skills = candidate.locator('.compose-skills button')
+    expect(skills).to_have_text(['SQL', 'CSS'])
+    expect(candidate.locator('.compose-polish input')).not_to_be_checked()
+    target.fill('新方向')
+    expect(skills).to_have_text(['CSS', 'SQL'])
+    candidate.go_back()
+    button(candidate, '继续填写').click()
+    candidate.wait_for_url('**/#/resume-center?compose=selected')
+    expect(target).to_have_value('新方向')
+    candidate.keyboard.press('Escape')
+    button(candidate, '放弃填写').click()
+    expect(prepare).to_be_visible()
+    expect(heading).to_be_focused()
+    assert attempts == [fixture.path]
     button(opening, '联系企业').click()
     expect(text).to_have_value(greeting)
     button(dialog, '取消').click()
