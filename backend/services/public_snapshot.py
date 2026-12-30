@@ -20,6 +20,11 @@ class PublicSnapshot(Generic[T]):
         self._result: T | None = None
         self._deadline = 0.0
 
+    def peek(self) -> T | None:
+        """A narrower query may reuse an existing snapshot without starting a full scan."""
+        with self._lock:
+            return self._result if monotonic() < self._deadline else None
+
     def get(self, load: Callable[[], T]) -> T:
         with self._lock:
             if self._result is not None and monotonic() < self._deadline:

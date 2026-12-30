@@ -170,6 +170,47 @@ class AllAPIAccessTests(unittest.TestCase):
             self.assertNotIn(21205, remaining)
             self.assertIn(21202, remaining)
 
+    def test_technology_page_rechecks_cards_and_never_truncates_totals(self):
+        from routers import jobs
+        company = 'Word Window'
+        prefix = 22300
+        with database.get_session() as s:
+            for i in range(6):
+                s.add(database.CrawledJob(id=prefix+i, title='示例GraphQL', city='成都' if i%2 else '西安',
+                                          company_name=company, salary_min=5000+i, salary_max=7000+i))
+            s.commit()
+
+        def listed(word='graphql', **opts):
+            resp = client.get('/api/jobs', params=dict(keyword=word, smart=True, size=2, **opts), headers=header())
+            self.assertEqual(resp.status_code, 200)
+            result = resp.json()
+            return result['total'], [row['id'] for row in result['data']]
+
+        jobs._word_window.cache_clear()
+        self.addCleanup(jobs._word_window.cache_clear)
+        with patch.object(jobs, '_WORD_LIMIT', 4):
+            self.assertEqual(listed(exact_city='成都'), (3, [22301, 22303]))
+            self.assertIsNone(jobs._word_window(('graphql',)).peek())
+            self.assertEqual(listed(), (6, [22300, 22301]))
+            self.assertEqual(listed(page=2), (6, [22302, 22303]))
+            self.assertEqual(listed(page=3), (6, [22304, 22305]))
+            self.assertEqual(listed(sort='salary-desc'), (6, [22305, 22304]))
+            self.assertEqual(listed(exact_city='成都'), (3, [22301, 22303]))
+            with database.get_session() as s:
+                s.get(database.CrawledJob, 22300).source = 'ai_discovered'
+                s.get(database.CrawledJob, 22301).title = 'GraphQLService'
+                s.commit()
+            self.assertEqual(listed(), (4, [22302, 22303]))
+            self.assertEqual(listed(page=2), (4, [22304, 22305]))
+            self.assertEqual(listed('Flink'), (0, []))
+            with database.get_session() as s:
+                s.add(database.CrawledJob(id=22306, title='Flink平台', skill_tags=['GraphQL']))
+                s.commit()
+            self.assertEqual(listed('Flink'), (1, [22306]))
+            self.assertEqual(listed(page=3), (5, [22306]))
+            self.assertEqual(listed('稀有词组'), (0, []))
+            self.assertEqual(jobs._word_window.cache_info().currsize, 2)
+
     def test_learning_projection_marks_and_job_scope(self):
         with database.get_session() as session:
             for uid in (941, 942):

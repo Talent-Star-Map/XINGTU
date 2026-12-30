@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 from fastapi import APIRouter, Query, HTTPException, Request, Response
-from typing import Literal
+from typing import Literal, NamedTuple
 from sqlalchemy import case, exists, func, literal, or_
 from sqlalchemy.orm import load_only
 from sqlalchemy.exc import SQLAlchemyError
@@ -131,11 +131,39 @@ def job_window(period: JobPeriod | None) -> TimeWindow | None:
     return start.astimezone(timezone.utc).replace(tzinfo=None), now.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+_WORD_LIMIT = 4000
+
+
+class WordPage(NamedTuple):
+    latest: int
+    total: int
+    ids: tuple[int, ...]
+
+
 @lru_cache(maxsize=24)
-def _word_window(words: tuple[str, ...]) -> PublicSnapshot:
-    # Only predefined aliases share a short list of public ids. No raw searches,
-    # private profiles or personalized filters enter these snapshots.
+def _word_window(words: tuple[str, ...]) -> PublicSnapshot[WordPage]:
+    # Keys are predefined alias sets, never raw search text or personal filters.
     return PublicSnapshot(5)
+
+
+def _latest_id(session):
+    return session.query(func.max(CrawledJob.id)).scalar() or 0
+
+
+def _word_page(words: tuple[str, ...]) -> WordPage | None:
+    def read():
+        with get_session() as session:
+            latest = _latest_id(session)
+            query = _scope_query(session, words=words, narrow=False)
+            hits = query.with_entities(CrawledJob.id, func.count().over()).order_by(
+                CrawledJob.crawl_time.desc(), CrawledJob.id
+            ).limit(_WORD_LIMIT).all()
+            return WordPage(latest, hits[0][1] if hits else 0, tuple(row[0] for row in hits))
+
+    page = _word_window(words).get(read)
+    # An append may change any page, including a query with no previous hits.
+    with get_session() as session:
+        return page if _latest_id(session) == page.latest else None
 
 
 def _scope_query(session, *, keyword='', province='', exact_city='', district='', window=None, words=(), narrow=True):
@@ -144,16 +172,9 @@ def _scope_query(session, *, keyword='', province='', exact_city='', district=''
     if words:
         matches = technology_filter(session, words, CrawledJob.title, CrawledJob.company_name,
                                     CrawledJob.skill_tags, json_tags=True)
-        if narrow:
-            def read():
-                latest = session.query(func.max(CrawledJob.id)).scalar() or 0
-                candidates = query.filter(matches).with_entities(CrawledJob.id).limit(4001)
-                return latest, tuple(i for i, in candidates)
-
-            latest, ids = _word_window(words).get(read)
-            if len(ids) <= 4000:
-                # Include newly collected rows even when the previous search was empty.
-                query = query.filter(or_(CrawledJob.id > latest, CrawledJob.id.in_(ids)))
+        page = _word_window(words).peek() if narrow else None
+        if page is not None and page.total <= len(page.ids):
+            query = query.filter(or_(CrawledJob.id > page.latest, CrawledJob.id.in_(page.ids)))
         # Check edits and withdrawals even within the five-second window.
         query = query.filter(matches)
     elif keyword:
@@ -318,11 +339,22 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
 
     keyword, skill, city = keyword.strip(), skill.strip(), city.strip()
     offset = (page - 1) * size
-    plain = not window and not any((keyword, skill, city, company, province, exact_city, district)) and sort == 'match'
-    if plain and offset + size <= MAX_PAGE_SIZE:
-        total, recent = _landing_jobs()
+    simple = not window and not any((skill, city, company, province, exact_city, district)) and sort == 'match'
+    cached = None
+    if simple and not keyword and offset + size <= MAX_PAGE_SIZE:
+        cached = _landing_jobs()
+    # A withdrawal before the offset shifts every subsequent page.
+    # Only the first technology page can be checked without scanning earlier results.
+    elif simple and words and page == 1 and size <= _WORD_LIMIT:
+        hits = _word_page(words)
+        if hits is not None:
+            cached = hits.total, hits.ids
+    if cached is not None:
+        total, recent = cached
         requested = recent[offset:offset + size]
-        cards = load_jobs_by_ids(list(requested), include_description=False)
+        # Only ids/counts are shared. Re-evaluate both membership and public
+        # visibility on current rows, refilling a short page through live SQL.
+        cards = load_jobs_by_ids(list(requested), include_description=False, scope={'words': words})
         if len(cards) == len(requested):
             return {'success': True, 'data': cards, 'total': total, 'page': page, 'size': size}
 
