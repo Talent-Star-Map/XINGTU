@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, useLayoutEffect } from 'react'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import { JSNav, type JSNavParams } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
+import { useMatchVisit } from '../../lib/useMatchVisit'
 import { selectedMatchSkills, useMatchSession, type MatchSession } from '../../lib/matchSession'
 import JobSelector, { type JobSummary, type JobFilters, type SortKey, type Recommendation, sortJobs } from '../../components/match/JobSelector'
 import type { DirectResults } from '../../components/match/DirectJobs'
@@ -22,7 +23,7 @@ type Results = {
   coverage?: { total: number; tagged: number }
 }
 
-function restore(session: MatchSession, mode?: JSNavParams['matchMode']) {
+function restore(session: MatchSession, saved: string | null | undefined, mode?: JSNavParams['matchMode']) {
   const fallback: Search = { filters: emptyFilters, page: 1, sort: 'match' }
   const selected = selectedMatchSkills(session)
   let search = fallback
@@ -30,12 +31,17 @@ function restore(session: MatchSession, mode?: JSNavParams['matchMode']) {
   let recommended = mode === 'recommend'
   let recSort: SortKey = 'match'
   try {
-    const previous = JSON.parse(session.getItem('jt_search') || 'null')
-    if (!mode && previous?.search?.filters && Number.isSafeInteger(previous.anchor)) {
+    const previous = JSON.parse(saved || 'null')
+    const q = previous?.search
+    const validSort = (value: unknown) => value === 'match' || value === 'salary-asc' || value === 'salary-desc'
+    if (!mode && q?.filters && Object.keys(emptyFilters).every(k => typeof q.filters[k] === 'string')
+        && Number.isSafeInteger(q.page) && q.page > 0 && validSort(q.sort)
+        && (q.directPage == null || (Number.isSafeInteger(q.directPage) && q.directPage >= 1 && q.directPage <= 100000))
+        && typeof previous.recommended === 'boolean' && Number.isSafeInteger(previous.anchor)) {
       search = previous.search
       anchor = previous.anchor
       recommended = previous.recommended
-      recSort = previous.recSort || 'match'
+      recSort = validSort(previous.recSort) ? previous.recSort : 'match'
     }
   } catch { /* A malformed draft should never prevent browsing. */ }
   return { selected, search, anchor, recommended, recSort }
@@ -79,7 +85,8 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
 export default function JobMatch() {
   const { setPage, params } = JSNav.use()
   const session = useMatchSession()
-  const [initial] = useState(() => restore(session, params.matchMode))
+  const { initial: visit, remember } = useMatchVisit(session, 'match')
+  const [initial] = useState(() => restore(session, visit?.jt_search, params.matchMode))
   const { masteredSkills, skillsLoading, skillsError, refreshSkills } = useLearning()
   const profile = useMemo(() => Array.from(masteredSkills), [masteredSkills])
   const [selected, setSelected] = useState(initial.selected)
@@ -103,7 +110,9 @@ export default function JobMatch() {
   // A profile refresh that resolves to the same skills must not restart a search.
   const requestSkills = recommended ? JSON.stringify(skills) : null
 
-  useEffect(() => { session.removeItem('jt_search') }, [session])
+  useLayoutEffect(() => {
+    remember('jt_search', JSON.stringify({ search, recommended, recSort, anchor: anchor.current }))
+  }, [search, recommended, recSort, remember])
 
   useEffect(() => {
     if (waiting) return
@@ -174,7 +183,9 @@ export default function JobMatch() {
     const saved = session.setItem(diagnose ? 'jt_diagnosis_job' : 'jt_job_detail', JSON.stringify(job))
       && session.setItem('jt_diagnosis_skills', JSON.stringify(skills))
     if (!saved) { setStorageError(true); return }
-    session.setItem('jt_search', JSON.stringify({ search, recommended, recSort, anchor: job.id }))
+    const back = JSON.stringify({ search, recommended, recSort, anchor: job.id })
+    remember('jt_search', back)
+    session.setItem('jt_search', back)
     if (diagnose) session.removeItem('jt_diagnosis_result')
     setPage(diagnose ? 'diagnosis' : 'job-detail')
   }

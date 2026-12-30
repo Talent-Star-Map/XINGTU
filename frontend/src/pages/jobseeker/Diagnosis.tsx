@@ -1,3 +1,4 @@
+import { useMatchVisit } from '../../lib/useMatchVisit'
 import { useMatchSession } from '../../lib/matchSession'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { ArrowLeft, Target, AlertCircle, BookOpen, Sparkles, LogIn, RefreshCw } from 'lucide-react'
@@ -28,6 +29,7 @@ function formatTime(ts?: number) {
 
 export default function Diagnosis() {
   const session = useMatchSession()
+  const { initial, remember, restored } = useMatchVisit(session, 'diagnosis')
   const { setPage } = JSNav.use()
   const { refreshHistory } = useLearning()
   const resume = useRef<{ id: number; salary_min: number; salary_max: number } | null>(null)
@@ -52,7 +54,9 @@ export default function Diagnosis() {
     }))
     const timestamp = Date.now()
     const fullResult = { job: jobData, result: matchResult, phases, timestamp, resume: resume.current, inputSkills: inputSkills.current }
-    session.setItem('jt_diagnosis_result', JSON.stringify(fullResult))
+    const snapshot = JSON.stringify(fullResult)
+    session.setItem('jt_diagnosis_result', snapshot)
+    remember('jt_diagnosis_result', snapshot)
 
     const report = {
       id: timestamp,
@@ -82,7 +86,7 @@ export default function Diagnosis() {
       void refreshHistory()
     }
     setResultAt(timestamp)
-  }, [refreshHistory, session])
+  }, [refreshHistory, session, remember])
 
   const runAnalyze = useCallback(async (jobData: any, skills: string[]) => {
     const token = localStorage.getItem('xingtu_token')
@@ -158,11 +162,11 @@ export default function Diagnosis() {
 
   useEffect(() => {
     try {
-      const data = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
+      const data = JSON.parse(initial?.jt_diagnosis_result || 'null')
       // A legacy history projection contains no input or score dimensions.
       // Never submit a fresh analysis using another job's selected skills.
-      const target = data?.openedAt && !data?.result?.dims ? null : data?.job || JSON.parse(session.getItem('jt_diagnosis_job') || 'null')
-      const skills = data?.inputSkills ?? JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
+      const target = data?.openedAt && !data?.result?.dims ? null : data?.job || JSON.parse(initial?.jt_diagnosis_job || 'null')
+      const skills = data?.inputSkills ?? JSON.parse(initial?.jt_diagnosis_skills || '[]')
       inputSkills.current = Array.isArray(skills) ? skills.filter(s => typeof s === 'string') : []
       if (target?.id) {
         setJob(target)
@@ -173,6 +177,8 @@ export default function Diagnosis() {
           setResult(data.result)
           setResultAt(data.timestamp)
           if (data.fromPreview && data.result.unavailable_job_information) persistResult(target, data.result)
+        } else if (restored) {
+          setError({ code: 'NETWORK', message: '没有可恢复的诊断结果。可以重试本次岗位诊断。' })
         } else {
           void runAnalyze(target, inputSkills.current)
         }
@@ -183,11 +189,10 @@ export default function Diagnosis() {
       inFlight.current?.abort()
       inFlight.current = null
     }
-  }, [persistResult, runAnalyze, session])
+  }, [persistResult, runAnalyze, initial, restored])
 
   function reviewJob() {
-    const snapshot = session.getItem('jt_diagnosis_result')
-    if (!job || !snapshot || !resultAt ||
+    if (!job || !result || !resultAt ||
         !session.setItem('jt_job_detail', JSON.stringify({...job, reviewAt: resultAt}))) {
       setReviewError('无法保留本次诊断，请检查浏览器存储权限。')
       return
@@ -218,7 +223,7 @@ export default function Diagnosis() {
     <div className="max-w-5xl mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
         <AlertCircle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--color-outline)' }} />
-        <p className="text-sm font-medium mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>未选择岗位</p>
+        <p className="text-sm font-medium mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>{initial ? '未选择岗位' : '上次的诊断记录已过期，请重新选择岗位。'}</p>
         <button onClick={() => setPage('match')} className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)]" style={{ background: 'var(--color-primary)' }}>返回匹配</button>
       </div>
     </div>

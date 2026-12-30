@@ -74,6 +74,60 @@ def exercise(browser, width):
     with page.expect_response(lambda r: r.url.endswith("/api/match/analyze")):
         main.get_by_role("button", name="重新诊断", exact=True).click()
     assert [(d["job_id"], d["skills"]) for d in analyses] == [(11, ["Java"])] * 2
+    # A second explicit analysis must not replace the first one in browser history.
+    page.evaluate("location.hash='/match'")
+    expect(page.get_by_label('搜索职位、技能或公司')).to_be_visible()
+    page.evaluate("""() => {
+        sessionStorage['xt:jobseeker:1:jt_diagnosis_job'] = JSON.stringify({
+            id:33,title:'Web 前端开发',company:'测试丙',skills:['Vue']
+        })
+        sessionStorage['xt:jobseeker:1:jt_diagnosis_skills'] = JSON.stringify(['Vue'])
+        sessionStorage.removeItem('xt:jobseeker:1:jt_diagnosis_result')
+        location.hash = '/diagnosis'
+    }""")
+    expect(main.locator('h1')).to_contain_text('Web 前端开发')
+    expect(score).to_be_visible()
+    assert len(analyses) == 3
+    page.go_back()
+    expect(page.get_by_label('搜索职位、技能或公司')).to_be_visible()
+    page.go_back()
+    expect(score).to_be_visible()
+    expect(main.locator('h1')).to_contain_text(job["title"])
+    page.reload()
+    expect(score).to_be_visible()
+    expect(main.locator('h1')).to_contain_text(job["title"])
+    page.go_forward()
+    expect(page.get_by_label('搜索职位、技能或公司')).to_be_visible()
+    page.go_forward()
+    expect(main.locator('h1')).to_contain_text('Web 前端开发')
+    expect(score).to_be_visible()
+    assert len(analyses) == 3
+    saved = page.evaluate("""() => JSON.parse(sessionStorage['xt:jobseeker:1:jt_visits'])
+        .filter(v => v.page === 'diagnosis').map(v => v.values)""")
+    assert len(saved) == 2
+    assert all('jt_diagnosis_job' not in v and 'jt_diagnosis_skills' not in v for v in saved)
+    # A failed POST can have reached the server. Returning is not a retry.
+    attempts = []
+
+    def lose_response(route):
+        attempts.append(route.request.url)
+        route.abort()
+
+    page.route(origin + '/api/match/analyze', lose_response)
+    page.evaluate("location.hash='/match'")
+    expect(page.get_by_label('搜索职位、技能或公司')).to_be_visible()
+    page.evaluate("""() => {
+        sessionStorage.removeItem('xt:jobseeker:1:jt_diagnosis_result')
+        location.hash='/diagnosis'
+    }""")
+    retry = main.get_by_role('button', name='重试', exact=True)
+    expect(retry).to_be_visible()
+    page.reload()
+    expect(main.get_by_text('没有可恢复的诊断结果。', exact=False)).to_be_visible()
+    assert len(attempts) == 1
+    retry.click()
+    expect(main.get_by_text('连接失败', exact=False)).to_be_visible()
+    assert len(attempts) == 2
     assert not errors, errors
     page.close()
 

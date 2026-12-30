@@ -1,6 +1,6 @@
 """Run against a local Vite preview build. No real accounts or API requests."""
 import os
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -70,6 +70,11 @@ def exercise(browser, width):
     errors, parked, jobs = [], [], []
     p.on('pageerror', lambda e: errors.append(str(e)))
 
+    listings = {
+        29: {'id': 29, 'title': '数据平台开发', 'company': '测试单位', 'skills': ['SQL']},
+        30: {'id': 30, 'title': '项目工程师', 'company': '测试单位乙', 'skills': ['Java']},
+    }
+
     def respond(route):
         url = urlsplit(route.request.url)
         if url.netloc != urlsplit(origin).netloc:
@@ -81,7 +86,10 @@ def exercise(browser, width):
             data = {'conversations': [], 'page': 1, 'size': 30, 'total': 0, 'unread_total': 0}
         if url.path == '/api/jobs':
             jobs.append(url.path)
-            data = [{'id': 29, 'title': '数据平台开发', 'company': '测试单位', 'skills': ['SQL']}]
+            term = parse_qs(url.query).get('keyword', [''])[0]
+            data = [job for job in listings.values() if term in job['title']]
+        if url.path in ('/api/jobs/29', '/api/jobs/30'):
+            data = listings[int(url.path.split('/')[-1])]
         route.fulfill(json={'success': True, 'data': data, 'total': len(data), 'profile': {'skills': ['SQL']}})
 
     p.route('**/*', respond)
@@ -116,6 +124,44 @@ def exercise(browser, width):
     p.go_back()
     expect(row).to_be_visible()
     expect(main.get_by_role('alert')).to_have_count(0)
+    p.unroute(origin + '/assets/JobMatch-*.js')
+    search = p.get_by_label('搜索职位、技能或公司')
+    order = p.get_by_label('排序方式')
+    order.select_option('salary-desc')
+    for term in ('数据平台', '项目工程'):
+        search.fill(term)
+        listing = main.locator('.xt-vacancy').filter(has_text=term)
+        expect(listing).to_be_visible()
+        listing.get_by_role('heading').get_by_role('button').click()
+        expect(main.locator('h1')).to_contain_text(term)
+        if term == '数据平台':
+            main.get_by_role('button', name='返回岗位列表').click()
+            expect(search).to_have_value(term)
+
+    p.go_back()
+    expect(search).to_have_value('项目工程')
+    p.go_back()
+    expect(main.locator('h1')).to_have_text('数据平台开发')
+    p.reload()
+    expect(main.locator('h1')).to_have_text('数据平台开发')
+    p.go_back()
+    expect(search).to_have_value('数据平台')
+    expect(order).to_have_value('salary-desc')
+    expect(row.locator('[data-job-id]')).to_be_focused()
+    assert p.evaluate("""() => !/数据平台|项目工程|salary-desc/.test(JSON.stringify(history.state) + location.href)""")
+    p.go_forward()
+    expect(main.locator('h1')).to_have_text('数据平台开发')
+    p.go_forward()
+    expect(search).to_have_value('项目工程')
+    p.go_forward()
+    expect(main.locator('h1')).to_have_text('项目工程师')
+    # A missing entry must never fall back to the last job.
+    p.go_back()
+    expect(search).to_have_value('项目工程')
+    p.evaluate("sessionStorage.removeItem('xt:jobseeker:1:jt_visits')")
+    p.go_forward()
+    expect(main).to_contain_text('记录已过期')
+    expect(main).not_to_contain_text('项目工程师')
     assert not errors, errors
     p.close()
 

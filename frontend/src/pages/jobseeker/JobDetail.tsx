@@ -1,3 +1,4 @@
+import { useMatchVisit } from '../../lib/useMatchVisit'
 import { useMatchSession } from '../../lib/matchSession'
 import { useState, useEffect } from 'react'
 import { ArrowLeft, MapPin, Building, Clock, Target, BookOpen, AlertCircle, Loader2, Database } from 'lucide-react'
@@ -26,6 +27,7 @@ const NOT_PROVIDED = '未标注'
 
 export default function JobDetail() {
   const session = useMatchSession()
+  const { initial } = useMatchVisit(session, 'job-detail')
   const { setPage } = JSNav.use()
   const [job, setJob] = useState<JobDetailData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -43,15 +45,15 @@ export default function JobDetail() {
     setNotice('')
     void (async () => {
       try {
-        const summary = JSON.parse(session.getItem('jt_job_detail') || 'null')
+        const summary = JSON.parse(initial?.jt_job_detail || 'null')
         if (!summary?.id) return
         setJob(summary)
         if (summary.reviewAt) {
           const previous = JSON.parse(session.getItem('jt_diagnosis_result') || 'null')
-          setReview(previous?.timestamp === summary.reviewAt && previous?.job?.id === summary.id)
+          setReview(!!history.state?.xtReturnToDiagnosis || (previous?.timestamp === summary.reviewAt && previous?.job?.id === summary.id))
         }
         setPreview(summary.resumePreview?.job?.id === summary.id ? JSON.stringify(summary.resumePreview) : '')
-        const selected = JSON.parse(session.getItem('jt_diagnosis_skills') || '[]')
+        const selected = JSON.parse(initial?.jt_diagnosis_skills || '[]')
         setSkills(Array.isArray(selected) ? selected : [])
         const r = await fetch(`/api/jobs/${summary.id}`, { signal: controller.signal })
         if (!active) return
@@ -67,7 +69,7 @@ export default function JobDetail() {
       }
     })()
     return () => { active = false; controller.abort(); window.clearTimeout(timeout) }
-  }, [session, refresh])
+  }, [session, refresh, initial])
 
   const handleDiagnose = () => {
     if (!job || skills.length === 0) return
@@ -85,7 +87,7 @@ export default function JobDetail() {
     <div className="max-w-[1400px] mx-auto px-6 py-12">
       <div className="rounded-2xl border p-8 text-center max-w-md mx-auto" style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface-container-lowest)' }}>
         <AlertCircle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--color-outline)' }} />
-        <p className="text-sm font-medium mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>未选择岗位</p>
+        <p className="text-sm font-medium mb-4" style={{ color: 'var(--color-on-surface-variant)' }}>{initial ? '未选择岗位' : '上次查看的岗位记录已过期，请重新选择。'}</p>
         <button onClick={() => setPage('match')} className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--color-on-primary)]" style={{ background: 'var(--color-primary)' }}>返回岗位列表</button>
       </div>
     </div>
