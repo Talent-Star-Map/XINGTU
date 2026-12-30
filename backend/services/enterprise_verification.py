@@ -4,7 +4,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from database import Enterprise, EnterpriseVerification
+from database import Enterprise, EnterpriseVerification, Job, MatchRecord, Message
 
 
 CREDIT_ALPHABET = '0123456789ABCDEFGHJKLMNPQRTUWXY'
@@ -100,6 +100,15 @@ def submit(session, enterprise_id, raw_code):
         if record.credit_code == code:
             return verification_data(record)
         raise HTTPException(409, '当前已有待审核或已认证的申请，请联系管理员处理')
+    if record and record.credit_code != code:
+        # A change of name can be rechecked. Do not transfer historic exchanges
+        # to another business through the self-service resubmission form.
+        previous = (session.query(Message.id)
+                    .join(MatchRecord, MatchRecord.id == Message.match_record_id)
+                    .join(Job, Job.id == MatchRecord.job_id)
+                    .filter(Job.enterprise_id == enterprise_id).first())
+        if previous:
+            raise HTTPException(409, '已有沟通记录，请核对原企业的统一社会信用代码。如需纠错请联系管理员，其他企业请另行注册。')
     if record is None:
         record = EnterpriseVerification(enterprise_id=enterprise.id)
         session.add(record)

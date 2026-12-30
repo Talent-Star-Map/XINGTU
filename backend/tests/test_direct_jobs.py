@@ -291,6 +291,55 @@ class DirectJobs(unittest.TestCase):
             self.assertFalse(self.details(job)['listed'])
             self.assertIn(self.post().status_code, [403,409])
 
+    def test_chat_identity_survives_reverification_and_checks_the_draft_recipient(self):
+        self.post()
+        url = '/api/apply/direct/' + self.listed()['items'][0]['reference']
+        record = client.post(url, headers=self.seeker, json=self.greeting()).json()['data']['match_record_id']
+        thread = '/api/jobseeker/messages/' + str(record)
+
+        def inbox():
+            data = client.get('/api/jobseeker/conversations', headers=self.seeker).json()['data']
+            return data['conversations'][0]
+
+        def history():
+            return client.get(thread + '?latest=true', headers=self.seeker).json()['data']
+
+        def send(name):
+            return client.post('/api/jobseeker/messages', headers=self.seeker,
+                               json={'content': '准备后续面试', 'match_record_id': record, 'expected_company': name})
+
+        self.assertEqual(inbox()['company'], self.company)
+        renamed = self.company + '新名称'
+        saved = client.put('/api/auth/profile', headers=self.hr, json={'company_name': renamed})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertNotIn(renamed, str(inbox()))
+        self.assertFalse(inbox()['can_send'])
+        self.assertFalse(history()['can_send'])
+        self.assertNotIn(renamed, str(history()))
+        self.assertFalse(client.get('/api/enterprise/messages/' + str(record),
+                                    headers=self.hr).json()['data']['can_send'])
+        self.assertEqual(send(self.company).status_code, 403)
+        self.assertEqual(history()['messages'][0]['content'], self.greeting()['message'])
+
+        verify = '/api/enterprise/verification'
+        other = client.post(verify, json={'credit_code': '91110108551385082Q'}, headers=self.hr)
+        self.assertEqual(other.status_code, 409, other.text)
+        same = client.post(verify, json={'credit_code': '000000000000000000'}, headers=self.hr)
+        self.assertEqual(same.status_code, 200, same.text)
+        self.assertFalse(history()['can_send'])
+        self.assertNotIn(renamed, str(inbox()))
+        review = client.post(f'/api/admin/enterprises/{self.org}/verification', headers=header('admin', 1), json={
+            'submission_id': same.json()['data']['submission_id'], 'approved': True, 'note': 'fixture',
+            'registration_checked': True, 'authorization_checked': True})
+        self.assertEqual(review.status_code, 200, review.text)
+        self.assertEqual(history()['company'], renamed)
+        self.assertTrue(inbox()['can_send'])
+        self.assertEqual(send(self.company).status_code, 409)
+        self.assertEqual(len(history()['messages']), 1)
+        self.assertEqual(send(renamed).status_code, 200)
+        self.assertEqual(len(history()['messages']), 2)
+        self.assertNotIn('credit_code', str(history()))
+
     def test_recovery_uses_sender_conversation_and_last_observed_message(self):
         self.post()
         url = '/api/apply/direct/' + self.listed()['items'][0]['reference']

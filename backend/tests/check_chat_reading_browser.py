@@ -10,6 +10,7 @@ def exercise(browser, origin, role, width, reduced):
                             reduced_motion='reduce' if reduced else 'no-preference')
     page.set_default_timeout(5500)
     sent, reads, errors = [], [], []
+    company = '测试企业'
     page.on('pageerror', lambda exc: errors.append(str(exc)))
     other = 'enterprise' if role == 'jobseeker' else 'jobseeker'
 
@@ -30,16 +31,18 @@ def exercise(browser, origin, role, width, reduced):
         result = []
         if url.path.endswith('/conversations'):
             result = dict(total=1, page=1, size=20, unread_total=0, conversations=[
-                dict(match_record_id=8, job_title='复核岗', candidate_name='小溪', company='测试企业',
+                dict(match_record_id=8, job_title='复核岗', candidate_name='小溪', company=company, can_send=bool(company),
                      last_message='你好', match_score=None, last_time='2026-12-30 11:22:00', unread_count=0)])
         elif url.path.endswith('/messages/8'):
             after = int(params.get('after', [0])[0])
             before = int(params.get('before', [len(rows) + 1])[0])
             page_rows = [item for item in rows if after < item['id'] < before]
-            result = dict(messages=page_rows[-50:], has_older=len(page_rows) > 50, has_newer=False)
+            result = dict(can_send=bool(company), company=company, messages=page_rows[-50:], has_older=len(page_rows) > 50, has_newer=False)
         elif url.path.endswith('/messages/read'):
             reads.extend(req.post_data_json['ids'])
         elif url.path.endswith('/messages'):
+            if role == 'jobseeker' and req.post_data_json.get('expected_company') != company:
+                return route.fulfill(status=409, json={'detail': '企业已更名'})
             sent.append(req.post_data_json)
             result = row(len(rows) + 1, role, sent[-1]['content'])
             rows.append(result)
@@ -121,6 +124,41 @@ def exercise(browser, origin, role, width, reduced):
         page.keyboard.press('Escape')
         expect(dialog).to_have_count(0)
         expect(opener).to_be_focused()
+        company = ''
+        page.set_viewport_size({'width': width, 'height': 768})
+        opener.click()
+        expect(dialog.get_by_text('草稿已保留。', exact=False)).to_be_visible()
+        send = dialog.get_by_role('button', name='发送', exact=True)
+        expect(send).to_be_disabled()
+        expect(field).to_have_value('横屏时的输入' * 22)
+        expect(field).not_to_be_editable()
+        company = '核验后的企业名称'
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(field).to_be_editable()
+        if role == 'jobseeker':
+            check = dialog.get_by_role('button', name='确认收件企业')
+            expect(check).to_be_visible()
+            expect(send).to_be_disabled()
+            field.press('Enter')
+            assert len(sent) == 1
+            check.click()
+            expect(field).to_be_focused()
+            # A review completes just after the last refresh. Retain the draft.
+            company = '再次更名后的企业'
+            send.click()
+            expect(check).to_be_visible()
+            expect(send).to_be_disabled()
+            expect(field).to_have_value('横屏时的输入' * 22)
+            assert len(sent) == 1
+            check.click()
+        expect(send).to_be_enabled()
+        send.click()
+        expect(field).to_have_value('')
+        assert len(sent) == 2
+        if role == 'jobseeker':
+            assert sent[-1]['expected_company'] == company
+        else:
+            assert 'expected_company' not in sent[-1]
         assert not errors, errors
     finally:
         page.close()

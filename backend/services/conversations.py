@@ -1,9 +1,11 @@
 """Owner-scoped inbox projections shared by jobseekers and employers."""
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import LargeBinary, case, cast, func
 from sqlalchemy.orm import load_only
 
-from database import Enterprise, Job, Jobseeker, MatchRecord, Message
+from database import Enterprise, EnterpriseVerification, Job, Jobseeker, MatchRecord, Message
+from services.enterprise_verification import current_company_matches
 from services.match_engine import match_one
 from services.candidate_pool import candidate_name
 from time_util import fmt
@@ -30,6 +32,12 @@ def unread_count(session, role, owner):
                     Message.is_read == 0).scalar()) or 0
 
 
+def _verified_company(session):
+    # An editable profile name must not relabel a conversation before review.
+    return case(((EnterpriseVerification.status == 'approved') & current_company_matches(session),
+                 Enterprise.company_name), else_=None)
+
+
 def inbox(session, role, owner, page, size):
     ids, sender = _scope(session, role, owner)
     incoming = (Message.sender_type == sender) & (Message.is_read == 0)
@@ -41,12 +49,13 @@ def inbox(session, role, owner, page, size):
         .filter(Message.match_record_id.in_(ids))
         .group_by(Message.match_record_id).subquery())
     at = func.coalesce(Message.created_at, MatchRecord.updated_at)
-    q = (session.query(MatchRecord.id, MatchRecord.status, Job, Jobseeker, Enterprise.company_name,
+    q = (session.query(MatchRecord.id, MatchRecord.status, Job, Jobseeker, _verified_company(session),
                        at, func.substr(Message.content, 1, 80), activity.c.unread)
          .select_from(MatchRecord)
          .join(Job, Job.id == MatchRecord.job_id)
          .join(Jobseeker, Jobseeker.id == MatchRecord.jobseeker_id)
          .join(Enterprise, Enterprise.id == Job.enterprise_id)
+         .outerjoin(EnterpriseVerification, EnterpriseVerification.enterprise_id == Enterprise.id)
          .outerjoin(activity, activity.c.match_record_id == MatchRecord.id)
          .outerjoin(Message, Message.id == activity.c.latest)
          .options(load_only(Job.status, Job.title, Job.salary_min, Job.salary_max, Job.salary_range,
@@ -59,8 +68,8 @@ def inbox(session, role, owner, page, size):
     items = []
     for record, status, job, seeker, company, timestamp, preview, unread in q:
         item = {
-            'match_record_id': record, 'job_title': job.title,
-            'match_score': None if job.status == Job.INQUIRY else match_one(job, seeker)['match_score'],
+            'match_record_id': record, 'job_title': job.title, 'can_send': bool(company),
+            'match_score': None if not company or job.status == Job.INQUIRY else match_one(job, seeker)['match_score'],
             'last_message': preview or '', 'last_time': fmt(timestamp), 'unread_count': int(unread or 0),
         }
         if role == 'enterprise':
@@ -73,8 +82,23 @@ def inbox(session, role, owner, page, size):
             'page': page, 'size': size}
 
 
-def history(session, record, page, size, *, latest=False, before=None, after=None):
+def history(session, role, owner, record, page, size, *, latest=False, before=None, after=None):
     """Old clients page forward. Interactive chat opens the tail and pages back by id."""
+    thread = (session.query(_verified_company(session)).select_from(MatchRecord)
+              .outerjoin(Job, Job.id == MatchRecord.job_id)
+              .outerjoin(Enterprise, Enterprise.id == Job.enterprise_id)
+              .outerjoin(EnterpriseVerification, EnterpriseVerification.enterprise_id == Enterprise.id)
+              .filter(MatchRecord.id == record))
+    if role == 'jobseeker':
+        thread = thread.filter(MatchRecord.jobseeker_id == owner)
+    elif role == 'enterprise':
+        thread = thread.filter(Job.enterprise_id == owner)
+    else:
+        raise ValueError('Unknown inbox role')
+    row = thread.first()
+    if not row:
+        raise HTTPException(404, '会话不存在或无权访问')
+    company = row[0]
     messages = session.query(Message).filter(Message.match_record_id == record)
     total = messages.count() if after is None else None
     newer = False
@@ -93,7 +117,7 @@ def history(session, record, page, size, *, latest=False, before=None, after=Non
         rows = (messages.order_by(Message.created_at, Message.id)
                 .offset((page - 1) * size).limit(size).all())
         older = page > 1
-    return {'messages': [{
+    return {'can_send': bool(company), 'company': company or '', 'messages': [{
         'id': m.id, 'sender_type': m.sender_type, 'sender_id': m.sender_id,
         'content': m.content, 'is_read': m.is_read,
         'created_at': fmt(m.created_at, '%Y-%m-%d %H:%M:%S'),
@@ -103,6 +127,7 @@ def history(session, record, page, size, *, latest=False, before=None, after=Non
 class SendMessageReq(BaseModel):
     match_record_id: int
     content: str = Field(..., min_length=1, max_length=2000)
+    expected_company: str | None = Field(None, min_length=1, max_length=200)
     after_id: int | None = Field(None, ge=0, le=2_147_483_647)
 
 

@@ -7,6 +7,7 @@ interface Thread {
   match_record_id: number
   job_title: string
   company?: string
+  can_send?: boolean
   candidate_name?: string
   match_score: number | null
   last_message: string
@@ -98,7 +99,7 @@ export default function Inbox({ role, compact = false }: { role: InboxRole; comp
       </div>}
       {data && data.conversations.length > 0 && <div className={compact ? '' : 'mx-auto max-w-5xl md:m-6 md:rounded-xl md:border overflow-hidden'} style={surface}>
         {data.conversations.map(conv => {
-          const name = (role === 'jobseeker' ? conv.company : conv.candidate_name) || label
+          const name = (role === 'jobseeker' ? (conv.can_send === false ? '企业待核验' : conv.company) : conv.candidate_name) || label
           return <button key={conv.match_record_id} type="button"
             onClick={() => setPeer({ id: conv.match_record_id, name, job_title: conv.job_title, match: conv.match_score })}
             className="w-full text-left flex items-center gap-3 px-4 py-3 transition-colors border-b last:border-b-0 hover:bg-[var(--color-surface-container-low)]" style={surface}>
@@ -115,7 +116,7 @@ export default function Inbox({ role, compact = false }: { role: InboxRole; comp
                 <span className="text-xs shrink-0 tabular-nums" style={{ color: 'var(--color-on-surface-variant)' }}>{displayTime(conv.last_time)}</span>
               </span>
               {conv.job_title && <span className="block truncate text-xs my-0.5" style={{ color: 'var(--color-primary)' }}>
-                {conv.job_title}{conv.match_score != null && ' · 匹配度 ' + conv.match_score + '%'}
+                {conv.can_send === false && '暂停沟通 · '}{conv.job_title}{conv.match_score != null && ' · 匹配度 ' + conv.match_score + '%'}
               </span>}
               <span className="block text-sm truncate" style={{ color: 'var(--color-on-surface-variant)' }}>{conv.last_message || '暂无消息'}</span>
             </span>

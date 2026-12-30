@@ -72,6 +72,8 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
   const list = useRef<HTMLDivElement>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [ready, setReady] = useState(false)
+  const [company, setCompany] = useState<string>()
+  const [paused, setPaused] = useState(false)
   const [hasOlder, setOlder] = useState(false)
   const [loadingPast, setLoadingPast] = useState(false)
   const [more, setMore] = useState(false)
@@ -88,7 +90,7 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
     const res = await fetch(url + '?size=50&' + query, { signal })
     const body = await res.json()
     if (!res.ok || !body.success || !Array.isArray(body.data?.messages)) throw Error()
-    return body.data as { messages: Message[]; has_older: boolean; has_newer: boolean }
+    return body.data as { messages: Message[]; has_older: boolean; has_newer: boolean; company?: string; can_send?: boolean }
   }, [url])
 
   useEffect(() => {
@@ -105,6 +107,8 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
       try {
         const incoming = await read(ready ? 'after=' + latest.current : 'latest=true', signal)
         if (signal.aborted) return
+        setPaused(incoming.can_send === false)
+        setCompany(incoming.company)
         const rows = incoming.messages
         if (rows.length) {
           latest.current = rows[rows.length - 1].id
@@ -204,5 +208,5 @@ export function useMessageHistory(role: InboxRole, record: number, waiting: bool
     if (error === 'past') void previous()
     else retry(n => n + 1)
   }
-  return { list, scrolled, end, sent, more, messages, hasOlder, previous, loadingPast, error, refresh, ready }
+  return { list, scrolled, end, sent, more, messages, hasOlder, previous, loadingPast, error, refresh, ready, company, paused }
 }

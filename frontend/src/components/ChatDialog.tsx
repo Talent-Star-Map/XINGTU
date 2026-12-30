@@ -35,7 +35,11 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
   const [waiting] = useState(() => draft.pending)
   const [initializing, setInitializing] = useState(!!waiting)
   const history = useMessageHistory(role, matchRecordId, initializing)
-  const { messages, ready, error } = history
+  const { messages, ready, error, paused } = history
+  const company = role === 'jobseeker' ? history.company || candidate.name : undefined
+  const peer = role === 'jobseeker' && paused ? '企业待核验' : company || candidate.name
+  const [addressedTo, setAddressedTo] = useState(draft.company)
+  const changed = !paused && !!addressedTo && !!company && addressedTo !== company
   // Let the browser retain caret, selection, undo and IME state while typing.
   const [hasText, setHasText] = useState(() => !!draft.value.trim())
   const [sending, setSending] = useState(!!draft.pending)
@@ -51,6 +55,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
       setSending(false)
       if (field.current) field.current.value = draft.value
       setHasText(!!draft.value.trim())
+      setAddressedTo(draft.company)
       warn(draft.warning)
       setInitializing(false)
     })
@@ -60,6 +65,8 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
   const edit = useCallback((text: string) => {
     setReconciled(false)
     draft.afterId = undefined
+    draft.company = text ? draft.company || company : undefined
+    setAddressedTo(draft.company)
     draft.value = text
     draft.warning = undefined
     if (text) drafts.set(id, draft)
@@ -67,7 +74,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
     warn(undefined)
     if (field.current && field.current.value !== text) field.current.value = text
     setHasText(!!text.trim())
-  }, [drafts, id, draft])
+  }, [drafts, id, draft, company])
 
   useEffect(() => {
     if (sending || !ready || draft.afterId === undefined) return
@@ -78,22 +85,31 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
     }
   }, [draft, edit, messages, ready, role, sending])
 
+  function confirmCompany() {
+    draft.company = company
+    setAddressedTo(company)
+    draft.warning = undefined
+    warn(undefined)
+    field.current?.focus({ preventScroll: true })
+  }
+
   function handleSend() {
     const content = draft.value.trim()
-    if (!content || !ready || draft.pending) return
+    if (!content || !ready || paused || changed || draft.pending) return
     const after = draft.afterId ?? messages[messages.length - 1]?.id ?? 0
     setSending(true)
     warn(undefined)
     draft.pending = fetch(apiBase + '/messages', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ match_record_id: matchRecordId, content, after_id: after }),
+      body: JSON.stringify({ match_record_id: matchRecordId, content, after_id: after, expected_company: company }),
       signal: AbortSignal.timeout(30000),
     }).then(async r => {
       if (r.status >= 500) throw Error()
       const result = await r.json()
       if (!r.ok || !result.success || !result.data?.id) {
         if (result.error?.code === 'SEND_MESSAGE_ERROR') throw Error()
-        draft.warning = r.status === 403 ? '企业暂时无法沟通，消息已保留。'
+        if (r.status === 403 || r.status === 409) history.refresh()
+        draft.warning = r.status === 403 ? '这条消息未发出，草稿已保留。'
           : [404, 409].includes(r.status) ? '岗位或会话已变化，消息已保留。请刷新后重新确认。'
           : '发送失败，内容已保留。请稍后重试。'
         return
@@ -113,7 +129,7 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
   }
 
   return (
-    <ActionDialog label={'与' + candidate.name + '沟通'} className="xt-chat-dialog" onClose={onClose}>
+    <ActionDialog label={'与' + peer + '沟通'} className="xt-chat-dialog" onClose={onClose}>
       <div className="h-full flex flex-col overflow-hidden">
         {/* 头部 */}
         <div className="flex items-center justify-between px-6 py-4 border-b shrink-0"
@@ -121,12 +137,12 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
           <div className="min-w-0 flex items-center gap-3">
             <div className="shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-base font-semibold"
               style={{ background: 'var(--color-primary-fixed)', color: 'var(--color-primary)' }}>
-              {Array.from(candidate.name)[0]}
+              {Array.from(peer)[0]}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-base font-medium" style={{ color: 'var(--color-on-surface)' }}>{candidate.name}</p>
+              <p className="truncate text-base font-medium" style={{ color: 'var(--color-on-surface)' }} title={peer}>{peer}</p>
               <p className="truncate text-sm" style={{ color: 'var(--color-on-surface-variant)' }}>
-                {candidate.job_title || '未指定岗位'}{candidate.match != null && <> · 匹配度 {candidate.match}%</>}
+                {candidate.job_title || '未指定岗位'}{!paused && candidate.match != null && <> · 匹配度 {candidate.match}%</>}
               </p>
             </div>
           </div>
@@ -164,7 +180,13 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
           <button className="underline p-2" onClick={history.refresh}>重试</button>
         </p>}
         {reconciled && <p className="px-5 pb-2 text-sm" role="status">已在记录中找到这条消息，无需重发。</p>}
-        {warning && <p className="px-5 pb-2 text-sm" role="alert">{warning}</p>}
+        {paused ? <p className="px-5 pb-2 text-sm" role="status">
+          {role === 'jobseeker' ? '企业待核验，暂时只能查看记录。' : '请在企业信息中完成核验后再沟通。'}
+          {hasText && '草稿已保留。'}
+        </p> : changed ? <div className="px-5 pb-2 text-sm break-all max-h-[24dvh] overflow-auto" role="status">
+          收件企业已更名为「{company}」。
+          <button type="button" className="underline px-1 py-2" onClick={confirmCompany}>确认收件企业</button>
+        </div> : warning && <p className="px-5 pb-2 text-sm" role="alert">{warning}</p>}
         <div className="shrink-0 px-6 py-4 border-t flex items-end gap-2"
           style={{ borderColor: 'var(--color-outline-variant)' }}>
           <textarea rows={1} enterKeyHint="send" title="回车发送，Shift + 回车换行"
@@ -176,13 +198,13 @@ function Conversation({ id, onClose, matchRecordId, candidate, role = 'enterpris
                 if (!e.repeat) handleSend()
               }
             }}
-            placeholder="输入消息" readOnly={sending}
+            placeholder={paused ? "暂停沟通" : "输入消息"} readOnly={sending || paused}
             className="xt-chat-field min-w-0 flex-1 px-3 rounded-xl border text-base"
             style={{ borderColor: 'var(--color-outline-variant)', background: 'var(--color-surface)', color: 'var(--color-on-surface)' }}
           />
           <button
             onClick={handleSend}
-            aria-label={sending ? '发送中' : '发送'} disabled={!hasText || sending || !ready}
+            aria-label={sending ? '发送中' : '发送'} disabled={!hasText || sending || !ready || paused || changed}
             className="shrink-0 h-11 w-11 rounded-xl flex items-center justify-center transition-colors disabled:opacity-50"
             style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary, white)' }}
           >

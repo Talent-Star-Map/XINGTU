@@ -622,10 +622,8 @@ def get_messages(match_record_id: int, ent: dict = Depends(require_enterprise),
     """
     session = get_session()
     try:
-        # 会话必须属于本企业岗位
-        _own_record(session, match_record_id, ent['user_id'])
-
-        data = history(session, match_record_id, page, size, latest=latest, before=before, after=after)
+        data = history(session, 'enterprise', ent['user_id'], match_record_id, page, size,
+                       latest=latest, before=before, after=after)
         for message in data['messages']:
             if message['sender_type'] == 'jobseeker':
                 message.pop('sender_id', None)

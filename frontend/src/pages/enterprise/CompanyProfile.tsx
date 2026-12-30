@@ -202,7 +202,7 @@ function CompanyEditor({profile,onClose,onSave}: {
     <form onSubmit={save}>
       <fieldset className="hire-fields" disabled={saving}>
         <label className="span-full">企业全称（必填）<input required {...bind('company_name')} maxLength={200}/></label>
-        {rename && <p role="status" className="span-full text-[var(--color-error)]">更改名称会使现有核验失效。重新通过核验后才能匹配候选人。</p>}
+        {rename && <p role="status" className="span-full text-[var(--color-error)]">更改名称会使现有核验失效，暂停沟通和人才匹配。重新通过核验后，请重新发布需要展示的岗位。</p>}
         {([['industry','所属行业',industries],['company_size','公司规模',sizes]] as const).map(([key,label,opts]) =>
           <label key={key}>{label}（必填）
             <select required {...bind(key)}><option value="">请选择</option>

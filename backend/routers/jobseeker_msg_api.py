@@ -64,8 +64,8 @@ def get_messages(match_record_id: int, me: dict = Depends(require_jobseeker),
     """会话消息历史（时间正序），仅限本人会话"""
     session = get_session()
     try:
-        _own_record(session, match_record_id, me['user_id'])
-        data = history(session, match_record_id, page, size, latest=latest, before=before, after=after)
+        data = history(session, 'jobseeker', me['user_id'], match_record_id, page, size,
+                       latest=latest, before=before, after=after)
         return {'success': True, 'data': data, 'message': 'ok'}
     except HTTPException:
         raise
@@ -85,7 +85,9 @@ def send_message(req: SendMessageReq, me: dict = Depends(require_jobseeker)):
         job = session.get(Job, mr.job_id)
         if job is None:
             raise HTTPException(404, '会话岗位不存在')
-        require_approved_enterprise(session, job.enterprise_id)
+        company = require_approved_enterprise(session, job.enterprise_id)
+        if req.expected_company is not None and req.expected_company != company.company_name:
+            raise HTTPException(409, '企业名称已更新，请核对收件企业后再发送')
         if not req.content.strip():
             raise HTTPException(422, '请先输入消息')
         if mr.status == 'pending':
