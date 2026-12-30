@@ -15,6 +15,9 @@ from services.resume_attachments import word_pdf, pdf_page
 
 
 def main():
+    origin = os.getenv('ATTACHMENT_TEST_ORIGIN', 'http://frontend:5173').rstrip('/')
+    output = Path(os.getenv('XINGTU_TEST_OUTPUT', tempfile.gettempdir()))
+    output.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / '11_preview.docx'
         doc = Document()
@@ -58,9 +61,10 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH', '/usr/bin/chromium'), headless=True, args=['--no-sandbox'])
             page = browser.new_page(viewport={'width': 1440, 'height': 1100}, accept_downloads=True)
-            page.route('http://frontend:5173/**', mock)
+            page.route('**/*', lambda r: r.abort())
+            page.route(origin + '/**', mock)
             page.add_init_script("localStorage.setItem('xingtu_token','offline-ui-test');localStorage.setItem('xingtu_role','jobseeker');localStorage.setItem('xingtu_user',JSON.stringify({id:11,username:'附件测试',role:'jobseeker'}));")
-            page.goto('http://frontend:5173/login/jobseeker#/resume')
+            page.goto(origin + '/#/resume')
             expect(page.get_by_text('简历附件 (1)', exact=True)).to_be_visible()
             with page.expect_download() as download:
                 page.get_by_title('下载原附件', exact=True).click()
@@ -71,7 +75,7 @@ def main():
             dialog = page.get_by_role('dialog', name='简历预览')
             assert dialog.bounding_box()['width'] <= 577, 'preview dialog must retain original width'
             expect(page.get_by_text('原文预览', exact=True)).to_have_count(0)
-            page.screenshot(path='/tmp/resume-attachments-ui.png', full_page=True)
+            page.screenshot(path=output / 'resume-attachments-ui.png', full_page=True)
             page.evaluate('window.__attachmentEntryMarker = true')
             page.get_by_role('link', name='预览附件', exact=True).click()
             expect(page).to_have_url(re.compile(r'/resume-reader\?filename='))
@@ -83,7 +87,7 @@ def main():
             expect(frame).to_have_js_property('complete', True)
             assert frame.evaluate('(image) => image.naturalWidth') > 0
             expect(page.get_by_role('spinbutton', name='页码')).to_have_value('1')
-            page.screenshot(path='/tmp/resume-attachment-preview-ui.png', full_page=True)
+            page.screenshot(path=output / 'resume-attachment-preview-ui.png', full_page=True)
             page.get_by_role('button', name='下一页', exact=True).click()
             expect(page.get_by_role('img', name='测试简历.docx 第2页', exact=True)).to_be_visible()
             expect(page).to_have_url(re.compile(r'page=2'))
@@ -101,11 +105,11 @@ def main():
             assert page.get_by_test_id('resume-paper').bounding_box()['width'] <= 390
             page.get_by_role('button', name='上一页', exact=True).click()
             expect(page.get_by_role('img', name='测试简历.docx 第1页', exact=True)).to_be_visible()
-            page.screenshot(path='/tmp/resume-reader-mobile-ui.png', full_page=True)
+            page.screenshot(path=output / 'resume-reader-mobile-ui.png', full_page=True)
             page.set_viewport_size({'width': 1440, 'height': 1100})
             page.get_by_role('link', name='返回简历附件', exact=True).click()
             expect(page.get_by_text('简历附件 (1)', exact=True)).to_be_visible()
-            page.goto('http://frontend:5173/resume-reader?filename=11_missing.pdf')
+            page.goto(origin + '/resume-reader?filename=11_missing.pdf')
             expect(page.get_by_role('alert')).to_contain_text('原附件不存在')
             page.unroute_all(behavior='wait')
             browser.close()
