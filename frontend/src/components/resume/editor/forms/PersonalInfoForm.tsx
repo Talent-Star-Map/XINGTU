@@ -1,4 +1,5 @@
 import { memo, useId, useRef, useState } from 'react'
+import { profileLink } from '../../preview/utils'
 import { Camera } from 'lucide-react'
 import type { PersonalInfoContent } from '../../../../types/resume'
 
@@ -69,31 +70,41 @@ function PersonalInfoFormImpl({
   const filled = other.filter(f => !!c[f.key]).length
   const fields = (rows: typeof FIELDS) => (
       <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-        {rows.map((f) => (
-          <div key={f.key} className={`space-y-1.5 ${f.fullWidth ? 'col-span-full' : ''}`}>
-            <label htmlFor={prefix + f.key} className="block text-xs text-zinc-500">{f.label}</label>
-            {f.type === 'select' ? (
-              <div className="relative">
-                <select id={prefix + f.key}
+        {rows.map((f) => {
+          const value = c[f.key]
+          const link = ['github', 'website', 'linkedin'].includes(f.key)
+          const hiddenLink = link && !!value && !profileLink(value)
+          return (
+            <div key={f.key} className={`space-y-1.5 ${f.fullWidth ? 'col-span-full' : ''}`}>
+              <label htmlFor={prefix + f.key} className="block text-xs text-zinc-500">{f.label}</label>
+              {f.type === 'select' ? (
+                <div className="relative">
+                  <select id={prefix + f.key}
+                    value={c[f.key] as string || ''}
+                    onChange={(e) => set(f.key, e.target.value)}
+                    className={`${INPUT_CLASS} appearance-none pr-9`}
+                  >
+                    {f.options!.map(o => <option key={o} value={o}>{o || f.label}</option>)}
+                  </select>
+                  <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs">▾</span>
+                </div>
+              ) : (
+                <input
+                  id={prefix + f.key} type={f.key === 'email' ? 'email' : f.key === 'phone' ? 'tel' : 'text'}
                   value={c[f.key] as string || ''}
                   onChange={(e) => set(f.key, e.target.value)}
-                  className={`${INPUT_CLASS} appearance-none pr-9`}
-                >
-                  {f.options!.map(o => <option key={o} value={o}>{o || f.label}</option>)}
-                </select>
-                <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs">▾</span>
-              </div>
-            ) : (
-              <input
-                id={prefix + f.key} type={f.key === 'email' ? 'email' : f.key === 'phone' ? 'tel' : 'text'}
-                value={c[f.key] as string || ''}
-                onChange={(e) => set(f.key, e.target.value)}
-                placeholder={f.label}
-                className={INPUT_CLASS}
-              />
-            )}
-          </div>
-        ))}
+                  placeholder={f.label}
+                  aria-invalid={hiddenLink || undefined}
+                  aria-describedby={hiddenLink ? prefix + f.key + '-link' : undefined}
+                  className={INPUT_CLASS}
+                />
+              )}
+              {hiddenLink && <span id={prefix + f.key + '-link'} className="block text-xs text-zinc-500">
+                此内容仅保留在草稿里。请填写账号名或不含登录信息的完整网址。
+              </span>}
+            </div>
+          )
+        })}
       </div>
   )
   return (

@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PRIMARY = '#1c1917';
 const ACCENT = '#44403c';
@@ -46,7 +47,9 @@ export function JapaneseTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
         </div>
       </div>
 
@@ -155,7 +158,7 @@ function JapaneseSectionContent({ section, lang }: { section: any; lang?: string
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-normal" style={{ color: PRIMARY }}>{item.name}</h3>
+              <h3 className="text-sm font-normal" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{dateRange(item)}</span>
               )}
@@ -186,7 +189,7 @@ function JapaneseSectionContent({ section, lang }: { section: any; lang?: string
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between">
             <div>
-              <span className="text-sm font-normal" style={{ color: PRIMARY }}>{item.name}</span>
+              <span className="text-sm font-normal" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-xs font-light" style={{ color: ACCENT }}> &mdash; {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{item.date}</span>}
@@ -216,8 +219,8 @@ function JapaneseSectionContent({ section, lang }: { section: any; lang?: string
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-normal" style={{ color: PRIMARY }}>{item.name}</h3>
-              <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>&#11088; {item.stars?.toLocaleString()}</span>
+              <h3 className="text-sm font-normal" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></h3>
+              <span className="shrink-0 text-[10px] font-light" style={{ color: ACCENT }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <p className="mt-0.5 text-xs font-light" style={{ color: ACCENT }}>{item.language}</p>}
             {item.description && <p className="mt-1 text-sm font-light leading-relaxed" style={{ color: PRIMARY }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

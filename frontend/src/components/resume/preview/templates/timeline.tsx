@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const BLUE_GRAY = '#475569';
 const ACCENT = '#215bc2';
@@ -33,9 +34,9 @@ export function TimelineTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span>{pi.linkedin}</span>}
-          {pi.github && <span>{pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span><ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span><ContactLink value={pi.github} /></span>}
         </div>
       </div>
 
@@ -72,7 +73,7 @@ function TimelineSectionContent({ section, resume }: { section: any; resume: Res
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: BLUE_GRAY }}>{item.position}</span>
-                {item.company && <span className="text-sm text-zinc-500"> | {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm text-zinc-500"> | {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium" style={{ background: '#eff6ff', color: ACCENT }}>
                 {dateRange(item, resume.language)}
@@ -108,7 +109,7 @@ function TimelineSectionContent({ section, resume }: { section: any; resume: Res
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: BLUE_GRAY }}>{degreeField(item.degree, item.field)}</span>
-                {item.institution && <span className="text-sm text-zinc-500"> — {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm text-zinc-500"> — {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
@@ -145,7 +146,7 @@ function TimelineSectionContent({ section, resume }: { section: any; resume: Res
           <div key={item.id} className={`relative ${idx < items.length - 1 ? 'pb-5' : ''}`}>
             <div className="absolute -left-[31px] top-1 h-4 w-4 rounded-full border-2 bg-white" style={{ borderColor: ACCENT }} />
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: BLUE_GRAY }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: BLUE_GRAY }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium" style={{ background: '#eff6ff', color: ACCENT }}>
                   {dateRange(item)}
@@ -180,7 +181,7 @@ function TimelineSectionContent({ section, resume }: { section: any; resume: Res
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between text-sm">
             <div>
-              <span className="font-semibold" style={{ color: BLUE_GRAY }}>{item.name}</span>
+              <span className="font-semibold" style={{ color: BLUE_GRAY }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-500"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
@@ -211,8 +212,8 @@ function TimelineSectionContent({ section, resume }: { section: any; resume: Res
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: BLUE_GRAY }}>{item.name}</span>
-              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: BLUE_GRAY }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

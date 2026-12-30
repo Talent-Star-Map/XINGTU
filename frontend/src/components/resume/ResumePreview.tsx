@@ -2,6 +2,7 @@ import { Component, memo, useMemo, type ReactNode } from 'react'
 import type { Resume } from '../../types/resume'
 import * as Templates from './preview/templates'
 import './preview/paper.css'
+import { profileLink } from './preview/utils'
 
 interface ResumePreviewProps {
   /** 后端返回的简历数据（含 sections 数组）或已适配好的 Resume */
@@ -28,10 +29,28 @@ class PreviewErrorBoundary extends Component<{ children: ReactNode }, { hasError
   }
 }
 
-/** 把后端 resume 数据适配成模板需要的 Resume 结构 */
+/** Convert saved data or an in-memory draft without modifying the editor's copy. */
 export function adaptResume(data: any): Resume {
+  const createdAt = data.created_at ? new Date(data.created_at) : new Date()
+  const updatedAt = data.updated_at ? new Date(data.updated_at) : createdAt
+  const id = String(data.id ?? '')
+  const sections: Resume['sections'] = (data.sections || []).filter((s: any) =>
+    s.visible !== 0 && s.visible !== false).map((s: any, index: number) => {
+    const type = s.section_type || s.type
+    let content = s.content || {}
+    if (type === 'personal_info') {
+      content = { ...content, website: profileLink(content.website), github: profileLink(content.github),
+        linkedin: profileLink(content.linkedin) }
+    }
+    return {
+      id: String(s.id ?? ''), resumeId: id, type, title: s.title, visible: true, content,
+      sortOrder: s.sort_order ?? s.sortOrder ?? index, createdAt, updatedAt,
+    }
+  })
+  const personal = sections.find(s => s.type === 'personal_info')
+  const photo = personal?.content && 'avatarShape' in personal.content && personal.content.avatarShape === 'photo1inch'
   return {
-    id: String(data.id ?? ''),
+    id,
     userId: String(data.user_id ?? ''),
     title: data.title || '未命名简历',
     template: data.template_key || 'classic',
@@ -43,18 +62,11 @@ export function adaptResume(data: any): Resume {
       lineSpacing: 1.4,
       margin: { top: 24, right: 24, bottom: 24, left: 24 },
       sectionSpacing: 16,
+      avatarStyle: photo ? 'oneInch' : 'circle',
     },
     isDefault: false,
     language: data.language || 'zh',
-    sections: (data.sections || []).filter((s: any) => s.visible !== 0 && s.visible !== false).map((s: any) => ({
-      id: String(s.id ?? ''),
-      type: s.section_type || s.type,
-      title: s.title,
-      visible: s.visible !== 0 && s.visible !== false,
-      content: s.content || {},
-    })),
-    createdAt: data.created_at ? new Date(data.created_at) : new Date(),
-    updatedAt: data.created_at ? new Date(data.created_at) : new Date(),
+    sections, createdAt, updatedAt,
   }
 }
 
@@ -103,45 +115,7 @@ function ResumePreviewImpl({ resume, scale = 1, className = '' }: ResumePreviewP
     return (Templates as Record<string, any>)[lookupKey] || Templates.classic
   }, [resume?.template_key])
 
-  const language = resume?.language || 'zh'
-
-  // 从 personal_info section 提取头像形状(模板里读 themeConfig.avatarStyle)
-  // avatarShape 值是 'circle' | 'photo1inch',模板期望 'circle' | 'oneInch',做映射
-  const avatarStyle: 'circle' | 'oneInch' = useMemo(() => {
-    const personal = (resume?.sections || []).find((s: any) =>
-      (s.section_type || s.type) === 'personal_info'
-    )
-    const shape = personal?.content?.avatarShape
-    return shape === 'photo1inch' ? 'oneInch' : 'circle'
-  }, [resume?.sections])
-
-  // sections 适配 — useMemo 缓存,避免每次 render 都新建对象
-  const adaptedSections = useMemo(() =>
-    (resume?.sections || []).filter((s: any) => s.visible !== false && s.visible !== 0).map((s: any) => ({
-      id: String(s.id ?? ''),
-      type: s.section_type || s.type,
-      title: s.title,
-      visible: s.visible !== 0 && s.visible !== false,
-      content: s.content || {},
-    })), [resume?.sections])
-
-  const adapted: Resume = useMemo(() => ({
-    id: String(resume?.id ?? ''),
-    userId: String(resume?.user_id ?? ''),
-    title: resume?.title || '未命名简历',
-    template: resume?.template_key || 'classic',
-    themeConfig: {
-      primaryColor: '#111827', accentColor: '#3b82f6',
-      fontFamily: 'Inter, sans-serif', fontSize: '13px', lineSpacing: 1.4,
-      margin: { top: 24, right: 24, bottom: 24, left: 24 }, sectionSpacing: 16,
-      avatarStyle,
-    },
-    isDefault: false,
-    language,
-    sections: adaptedSections,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  }), [resume?.id, resume?.user_id, resume?.title, resume?.template_key, language, adaptedSections, avatarStyle])
+  const adapted = useMemo(() => adaptResume(resume), [resume])
 
   return (
     <PreviewErrorBoundary key={adapted.template}>

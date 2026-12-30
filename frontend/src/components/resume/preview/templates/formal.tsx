@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const DARK_GREEN = '#004d40';
 
@@ -36,9 +37,9 @@ export function FormalTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span>LinkedIn: {pi.linkedin}</span>}
-          {pi.github && <span>GitHub: {pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
         </div>
       </div>
 
@@ -137,7 +138,7 @@ function FormalSectionContent({ section, resume }: { section: any; resume: Resum
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: DARK_GREEN }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: DARK_GREEN }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs italic text-zinc-600">
                   {dateRange(item)}
@@ -164,7 +165,7 @@ function FormalSectionContent({ section, resume }: { section: any; resume: Resum
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between text-sm">
             <div>
-              <span className="font-bold" style={{ color: DARK_GREEN }}>{item.name}</span>
+              <span className="font-bold" style={{ color: DARK_GREEN }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-600"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs italic text-zinc-600">{item.date}</span>}
@@ -195,8 +196,8 @@ function FormalSectionContent({ section, resume }: { section: any; resume: Resum
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: DARK_GREEN }}>{item.name}</span>
-              <span className="shrink-0 text-xs italic text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: DARK_GREEN }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs italic text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

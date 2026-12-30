@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const GRAY_700 = '#374151';
 const BLUE_600 = '#2563eb';
@@ -46,9 +47,9 @@ export function ConsultantTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span className="break-all">{pi.linkedin}</span>}
-          {pi.github && <span className="break-all">{pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span className="break-all"><ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span className="break-all"><ContactLink value={pi.github} /></span>}
         </div>
       </div>
 
@@ -157,7 +158,7 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: GRAY_700 }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs font-medium" style={{ color: BLUE_600 }}>{dateRange(item)}</span>
               )}
@@ -187,7 +188,7 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
       <div className="space-y-1.5">
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id}>
-            <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{item.name}</span>
+            <span className="text-sm font-bold" style={{ color: GRAY_700 }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-sm text-gray-500">{item.issuer && <> — {item.issuer}</>}{item.date && <> ({item.date})</>}</span>}
           </div>
         ))}
@@ -215,8 +216,8 @@ function ConsultantSectionContent({ section, resume }: { section: any; resume: R
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: GRAY_700 }}>{item.name}</span>
-              <span className="text-xs text-gray-600">⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: GRAY_700 }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-gray-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-gray-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-gray-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const TEAL_800 = '#115e59';
 const TEAL_500 = '#0d7068';
@@ -42,9 +43,9 @@ export function MedicalTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <span>{pi.phone}</span>}
               {pi.wechat && <span>{pi.wechat}</span>}
               {pi.location && <span>{pi.location}</span>}
-              {pi.website && <span>{pi.website}</span>}
-              {pi.linkedin && <span>LinkedIn: {pi.linkedin}</span>}
-              {pi.github && <span>GitHub: {pi.github}</span>}
+              {pi.website && <span><ContactLink value={pi.website} /></span>}
+              {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
+              {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
             </div>
           </div>
         </div>
@@ -84,7 +85,7 @@ function MedicalSectionContent({ section, resume }: { section: any; resume: Resu
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: TEAL_800 }}>{item.position}</span>
-                {item.company && <span className="text-sm text-gray-600"> | {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm text-gray-600"> | {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs font-medium" style={{ color: TEAL_500 }}>{dateRange(item, resume.language)}</span>
             </div>
@@ -113,7 +114,7 @@ function MedicalSectionContent({ section, resume }: { section: any; resume: Resu
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: TEAL_800 }}>{degreeField(item.degree, item.field)}</span>
-                {item.institution && <span className="text-sm text-gray-600"> - {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm text-gray-600"> - {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs font-medium" style={{ color: TEAL_500 }}>{dateRange(item)}</span>
             </div>
@@ -150,7 +151,7 @@ function MedicalSectionContent({ section, resume }: { section: any; resume: Resu
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="rounded-lg border p-3" style={{ borderColor: TEAL_500, backgroundColor: TEAL_50 }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: TEAL_800 }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: TEAL_800 }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs font-medium" style={{ color: TEAL_500 }}>{dateRange(item)}</span>
               )}
@@ -177,7 +178,7 @@ function MedicalSectionContent({ section, resume }: { section: any; resume: Resu
       <div className="space-y-1.5">
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id}>
-            <span className="text-sm font-bold" style={{ color: TEAL_800 }}>{item.name}</span>
+            <span className="text-sm font-bold" style={{ color: TEAL_800 }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-sm text-gray-600">{item.issuer && <> — {item.issuer}</>}{item.date && <> ({item.date})</>}</span>}
           </div>
         ))}
@@ -205,8 +206,8 @@ function MedicalSectionContent({ section, resume }: { section: any; resume: Resu
         {items.map((item: any) => (
           <div key={item.id} className="rounded-lg border p-3" style={{ borderColor: TEAL_500, backgroundColor: TEAL_50 }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: TEAL_800 }}>{item.name}</span>
-              <span className="text-xs font-medium" style={{ color: TEAL_500 }}>⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: TEAL_800 }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs font-medium" style={{ color: TEAL_500 }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-gray-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-gray-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

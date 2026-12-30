@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const RED = '#dc2626';
 const TEXT = '#18181b';
@@ -50,7 +51,9 @@ export function SwissTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
         </div>
       </div>
 
@@ -89,7 +92,7 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
             </div>
             <div>
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.position}</h3>
-              {item.company && <p className="text-sm" style={{ color: RED }}>{item.company}</p>}
+              {(item.company || item.location) && <p className="text-sm" style={{ color: RED }}>{[item.company, item.location].filter(Boolean).join(' · ')}</p>}
               {item.description && <p className="mt-1 text-sm" style={{ color: '#3f3f46' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
               {item.technologies?.length > 0 && (
                 <p className="mt-0.5 text-xs" style={{ color: '#52525b' }}>{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
@@ -119,7 +122,7 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
             <span className="text-xs" style={{ color: '#52525b' }}>{dateRange(item)}</span>
             <div>
               <h3 className="text-sm font-bold" style={{ color: TEXT }}>{degreeField(item.degree, item.field)}</h3>
-              {item.institution && <p className="text-sm" style={{ color: RED }}>{item.institution}</p>}
+              {(item.institution || item.location) && <p className="text-sm" style={{ color: RED }}>{[item.institution, item.location].filter(Boolean).join(' · ')}</p>}
               {item.gpa && <p className="text-xs" style={{ color: '#52525b' }}>GPA: {item.gpa}</p>}
               {item.highlights?.length > 0 && (
                 <ul className="mt-1 list-none space-y-0.5">
@@ -160,7 +163,7 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
               <span className="text-xs" style={{ color: '#52525b' }}>{dateRange(item)}</span>
             ) : <span />}
             <div>
-              <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</h3>
+              <h3 className="text-sm font-bold" style={{ color: TEXT }}><EntryName name={item.name} url={item.url} /></h3>
               {item.description && <p className="mt-0.5 text-sm" style={{ color: '#3f3f46' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
               {item.technologies?.length > 0 && (
                 <p className="mt-0.5 text-xs" style={{ color: '#52525b' }}>{lang === 'zh' ? '技术栈' : 'Tech'}: {item.technologies.join(', ')}</p>
@@ -189,7 +192,7 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
           <div key={item.id} className="grid grid-cols-[140px_1fr] gap-4">
             <span className="text-xs" style={{ color: '#52525b' }}>{item.date || '\u00A0'}</span>
             <div>
-              <span className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: TEXT }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-sm" style={{ color: '#3f3f46' }}> &mdash; {item.issuer}</span>}
             </div>
           </div>
@@ -217,9 +220,9 @@ function SwissSectionContent({ section, lang }: { section: any; lang?: string })
       <div className="space-y-3">
         {items.map((item: any) => (
           <div key={item.id} className="grid grid-cols-[140px_1fr] gap-4">
-            <span className="text-xs" style={{ color: '#52525b' }}>&#11088; {item.stars?.toLocaleString()}</span>
+            <span className="shrink-0 text-xs" style={{ color: '#52525b' }}>{repoStars(item.stars)}</span>
             <div>
-              <h3 className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</h3>
+              <h3 className="text-sm font-bold" style={{ color: TEXT }}><EntryName name={item.name} url={item.repoUrl} /></h3>
               {item.language && <span className="text-xs" style={{ color: RED }}>{item.language}</span>}
               {item.description && <p className="mt-0.5 text-sm" style={{ color: '#3f3f46' }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             </div>

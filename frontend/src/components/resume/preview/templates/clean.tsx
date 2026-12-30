@@ -12,9 +12,10 @@ import type {
   CustomContent,
   GitHubContent,
 } from '../../../../types/resume';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const BLUE = '#0066cc';
 const TEAL = '#0f756d';
@@ -49,9 +50,9 @@ export function CleanTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span>LinkedIn: {pi.linkedin}</span>}
-          {pi.github && <span>GitHub: {pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
         </div>
         <div className="mt-3 h-0.5 w-full rounded" style={{ background: `linear-gradient(90deg, ${BLUE}, ${TEAL})` }} />
       </div>
@@ -139,13 +140,16 @@ function CleanSectionContent({ section, resume }: { section: any; resume: Resume
   if (section.type === 'skills') {
     return (
       <div className="flex flex-wrap gap-2">
-        {(content.categories || []).flatMap((cat: any) =>
-          (cat.skills || []).map((skill: string, i: number) => (
-            <span key={`${cat.id}-${i}`} className="rounded-full border px-3 py-0.5 text-xs font-medium" style={{ borderColor: TEAL, color: TEAL }}>
-              {skill}
-            </span>
-          ))
-        )}
+        {(content.categories || []).map((cat: any) => (
+          <div key={cat.id} className="flex flex-wrap items-center gap-1.5">
+            {cat.name && <span className="text-xs font-semibold text-zinc-700">{cat.name}</span>}
+            {(cat.skills || []).map((skill: string, i: number) => (
+              <span key={`${cat.id}-${i}`} className="rounded-full border px-3 py-0.5 text-xs font-medium" style={{ borderColor: TEAL, color: TEAL }}>
+                {skill}
+              </span>
+            ))}
+          </div>
+        ))}
       </div>
     );
   }
@@ -157,7 +161,7 @@ function CleanSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: TEAL }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: TEAL }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs text-zinc-600">
                   {dateRange(item)}
@@ -192,7 +196,7 @@ function CleanSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between text-sm">
             <div>
-              <span className="font-semibold" style={{ color: BLUE }}>{item.name}</span>
+              <span className="font-semibold" style={{ color: BLUE }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-600"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
@@ -223,8 +227,8 @@ function CleanSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: TEAL }}>{item.name}</span>
-              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: TEAL }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

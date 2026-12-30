@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const CHARCOAL = '#2d3436';
 const EMERALD = '#067960';
@@ -35,9 +36,9 @@ export function ExecutiveTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <span>{pi.phone}</span>}
               {pi.wechat && <span>{pi.wechat}</span>}
               {pi.location && <span>{pi.location}</span>}
-              {pi.website && <span>{pi.website}</span>}
-              {pi.linkedin && <span className="break-all">{pi.linkedin}</span>}
-              {pi.github && <span className="break-all">{pi.github}</span>}
+              {pi.website && <span><ContactLink value={pi.website} /></span>}
+              {pi.linkedin && <span className="break-all"><ContactLink value={pi.linkedin} /></span>}
+              {pi.github && <span className="break-all"><ContactLink value={pi.github} /></span>}
             </div>
           </div>
         </div>
@@ -75,7 +76,7 @@ function ExecutiveSectionContent({ section, resume }: { section: any; resume: Re
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: CHARCOAL }}>{item.position}</span>
-                {item.company && <span className="text-sm text-zinc-600"> | {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm text-zinc-600"> | {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 rounded px-2 py-0.5 text-xs font-medium text-white" style={{ background: EMERALD }}>
                 {dateRange(item, resume.language)}
@@ -102,7 +103,7 @@ function ExecutiveSectionContent({ section, resume }: { section: any; resume: Re
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: CHARCOAL }}>{degreeField(item.degree, item.field)}</span>
-                {item.institution && <span className="text-sm text-zinc-600"> — {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm text-zinc-600"> — {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
@@ -121,13 +122,16 @@ function ExecutiveSectionContent({ section, resume }: { section: any; resume: Re
   if (section.type === 'skills') {
     return (
       <div className="flex flex-wrap gap-2">
-        {(content.categories || []).flatMap((cat: any) =>
-          (cat.skills || []).map((skill: string, i: number) => (
-            <span key={`${cat.id}-${i}`} className="rounded border px-2.5 py-1 text-xs font-medium" style={{ borderColor: EMERALD, color: CHARCOAL }}>
-              {skill}
-            </span>
-          ))
-        )}
+        {(content.categories || []).map((cat: any) => (
+          <div key={cat.id} className="flex flex-wrap items-center gap-1.5">
+            {cat.name && <span className="text-xs font-semibold text-zinc-700">{cat.name}</span>}
+            {(cat.skills || []).map((skill: string, i: number) => (
+              <span key={`${cat.id}-${i}`} className="rounded border px-2.5 py-1 text-xs font-medium" style={{ borderColor: EMERALD, color: CHARCOAL }}>
+                {skill}
+              </span>
+            ))}
+          </div>
+        ))}
       </div>
     );
   }
@@ -139,7 +143,7 @@ function ExecutiveSectionContent({ section, resume }: { section: any; resume: Re
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: CHARCOAL }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: CHARCOAL }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 rounded px-2 py-0.5 text-xs font-medium text-white" style={{ background: EMERALD }}>
                   {dateRange(item)}
@@ -166,7 +170,7 @@ function ExecutiveSectionContent({ section, resume }: { section: any; resume: Re
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between text-sm">
             <div>
-              <span className="font-bold" style={{ color: CHARCOAL }}>{item.name}</span>
+              <span className="font-bold" style={{ color: CHARCOAL }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-600"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
@@ -196,8 +200,8 @@ function ExecutiveSectionContent({ section, resume }: { section: any; resume: Re
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: CHARCOAL }}>{item.name}</span>
-              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: CHARCOAL }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

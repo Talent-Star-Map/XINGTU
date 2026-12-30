@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName, contactLabel } from '../reference-link';
 
 // Left sidebar section types
 const LEFT_TYPES = new Set(['skills', 'languages', 'certifications', 'custom']);
@@ -52,92 +53,92 @@ export function TwoColumnTemplate({ resume }: { resume: Resume }) {
         <div className="mb-6 space-y-1.5 text-xs">
           {pi.age && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Age:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Age', resume.language)}:</span>
               <span>{pi.age}</span>
             </div>
           )}
           {pi.politicalStatus && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Political:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Political', resume.language)}:</span>
               <span>{pi.politicalStatus}</span>
             </div>
           )}
           {pi.gender && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Gender:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Gender', resume.language)}:</span>
               <span>{pi.gender}</span>
             </div>
           )}
           {pi.ethnicity && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Ethnicity:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Ethnicity', resume.language)}:</span>
               <span>{pi.ethnicity}</span>
             </div>
           )}
           {pi.hometown && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Hometown:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Hometown', resume.language)}:</span>
               <span>{pi.hometown}</span>
             </div>
           )}
           {pi.maritalStatus && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Marital:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Marital', resume.language)}:</span>
               <span>{pi.maritalStatus}</span>
             </div>
           )}
           {pi.yearsOfExperience && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Experience:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Experience', resume.language)}:</span>
               <span>{pi.yearsOfExperience}</span>
             </div>
           )}
           {pi.educationLevel && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Education:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Education', resume.language)}:</span>
               <span>{pi.educationLevel}</span>
             </div>
           )}
           {pi.email && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Email:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Email', resume.language)}:</span>
               <span className="break-all">{pi.email}</span>
             </div>
           )}
           {pi.phone && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Phone:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Phone', resume.language)}:</span>
               <span>{pi.phone}</span>
             </div>
           )}
           {pi.wechat && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">WeChat:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('WeChat', resume.language)}:</span>
               <span>{pi.wechat}</span>
             </div>
           )}
           {pi.location && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Location:</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Location', resume.language)}:</span>
               <span>{pi.location}</span>
             </div>
           )}
           {pi.website && (
             <div className="flex items-start gap-2 text-zinc-300">
-              <span className="shrink-0 text-zinc-400">Web:</span>
-              <span className="break-all">{pi.website}</span>
+              <span className="shrink-0 text-zinc-400">{contactLabel('Web', resume.language)}:</span>
+              <span className="break-all"><ContactLink value={pi.website} /></span>
             </div>
           )}
           {pi.linkedin && (
             <div className="flex items-start gap-2 text-zinc-300">
               <span className="shrink-0 text-zinc-400">LinkedIn:</span>
-              <span className="break-all">{pi.linkedin}</span>
+              <span className="break-all"><ContactLink value={pi.linkedin} /></span>
             </div>
           )}
           {pi.github && (
             <div className="flex items-start gap-2 text-zinc-300">
               <span className="shrink-0 text-zinc-400">GitHub:</span>
-              <span className="break-all">{pi.github}</span>
+              <span className="break-all"><ContactLink value={pi.github} /></span>
             </div>
           )}
         </div>
@@ -212,7 +213,7 @@ function LeftSectionContent({ section }: { section: any }) {
       <div className="space-y-1.5">
         {items.map((item: any) => (
           <div key={item.id}>
-            <p className="text-xs font-semibold text-zinc-200">{item.name}</p>
+            <p className="text-xs font-semibold text-zinc-200"><EntryName name={item.name} url={item.url} /></p>
             {(item.issuer || item.date) && <p className="text-[10px] text-zinc-400">{item.issuer}{item.date ? ` (${item.date})` : ''}</p>}
           </div>
         ))}
@@ -226,7 +227,7 @@ function LeftSectionContent({ section }: { section: any }) {
       <div className="space-y-1.5">
         {items.map((item: any) => (
           <div key={item.id}>
-            <p className="text-xs font-semibold text-zinc-200">{item.title}</p>
+            <p className="text-xs font-semibold text-zinc-200">{item.title}{item.date && <> · {item.date}</>}</p>
             {item.subtitle && <p className="text-[10px] text-zinc-400">{item.subtitle}</p>}
             {item.description && <p className="text-[10px] text-zinc-400" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>
@@ -273,7 +274,7 @@ function RightSectionContent({ section, resume }: { section: any; resume: Resume
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-semibold text-zinc-800">{item.position}</span>
-                {item.company && <span className="text-sm text-zinc-600"> | {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm text-zinc-600"> | {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs text-zinc-600">{dateRange(item, resume.language)}</span>
             </div>
@@ -307,7 +308,7 @@ function RightSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-semibold text-zinc-800">{item.institution}</span>
+              <span className="text-sm font-semibold text-zinc-800">{[item.institution, item.location].filter(Boolean).join(' · ')}</span>
               <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
@@ -332,7 +333,7 @@ function RightSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-semibold text-zinc-800">{item.name}</span>
+              <span className="text-sm font-semibold text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs text-zinc-600">
                   {dateRange(item)}
@@ -369,8 +370,8 @@ function RightSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-semibold text-zinc-800">{item.name}</span>
-              <span className="shrink-0 text-xs text-zinc-600">{item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-semibold text-zinc-800"><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -388,10 +389,10 @@ function RightSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between text-sm">
             <div>
-              <span className="font-semibold text-zinc-800">{item.name}</span>
+              <span className="font-semibold text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-600"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
+            {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -420,7 +421,7 @@ function RightSectionContent({ section, resume }: { section: any; resume: Resume
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-semibold text-zinc-800">{item.title}</span>
-              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm text-zinc-600">{item.subtitle}</p>}
             {item.description && <p className="text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { contactLine, EntryName } from '../reference-link';
 
 const BG = '#111827';
 const CYAN = '#22d3ee';
@@ -26,7 +27,7 @@ export function NeonTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
   const pi = (personalInfo?.content || {}) as PersonalInfoContent;
 
-  const contacts = [pi.age, pi.politicalStatus, pi.gender, pi.ethnicity, pi.hometown, pi.maritalStatus, pi.yearsOfExperience, pi.educationLevel, pi.email, pi.phone, pi.wechat, pi.location, pi.website].filter(Boolean);
+  const contacts = contactLine(pi);
 
   return (
     <div className="mx-auto max-w-[210mm] overflow-hidden shadow-lg" style={{ fontFamily: 'Inter, sans-serif', backgroundColor: BG }}>
@@ -56,7 +57,7 @@ export function NeonTemplate({ resume }: { resume: Resume }) {
                 {contacts.map((c, i) => (
                   <span key={i} className="flex items-center gap-1.5">
                     {c}
-                    {i < contacts.length - 1 && <span style={{ color: TEXT_DIM }}>|</span>}
+                    {i < contacts.length - 1 && <span className="shrink-0" style={{ color: TEXT_DIM }}>|</span>}
                   </span>
                 ))}
               </div>
@@ -109,7 +110,7 @@ function NeonSectionContent({ section, resume }: { section: any; resume: Resume 
                 {dateRange(item, resume.language)}
               </span>
             </div>
-            {item.company && <p className="text-sm font-medium" style={{ color: VIOLET }}>{item.company}</p>}
+            {(item.company || item.location) && <p className="text-sm font-medium" style={{ color: VIOLET }}>{[item.company, item.location].filter(Boolean).join(' · ')}</p>}
             {item.description && <p className="mt-1 text-sm" style={{ color: TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1">
@@ -143,7 +144,7 @@ function NeonSectionContent({ section, resume }: { section: any; resume: Resume 
         {items.map((item: any) => (
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px solid ${VIOLET}20`, backgroundColor: `${VIOLET}05` }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: CYAN }}>{item.institution}</h3>
+              <h3 className="text-sm font-bold" style={{ color: CYAN }}>{[item.institution, item.location].filter(Boolean).join(' · ')}</h3>
               <span className="text-xs" style={{ color: TEXT_DIM }}>{dateRange(item)}</span>
             </div>
             <p className="text-sm" style={{ color: TEXT }}>{degreeField(item.degree, item.field)}</p>
@@ -199,7 +200,7 @@ function NeonSectionContent({ section, resume }: { section: any; resume: Resume 
         {items.map((item: any) => (
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px solid ${CYAN}20`, backgroundColor: `${CYAN}05` }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: CYAN }}>{item.name}</h3>
+              <h3 className="text-sm font-bold" style={{ color: CYAN }}><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="text-xs" style={{ color: TEXT_DIM }}>
                   {dateRange(item)}
@@ -238,7 +239,7 @@ function NeonSectionContent({ section, resume }: { section: any; resume: Resume 
       <div className="flex flex-wrap gap-2">
         {items.map((item: any) => (
           <div key={item.id} className="rounded-lg px-4 py-2" style={{ border: `1px solid ${VIOLET}30`, backgroundColor: `${VIOLET}08` }}>
-            <p className="text-sm font-bold" style={{ color: CYAN }}>{item.name}</p>
+            <p className="text-sm font-bold" style={{ color: CYAN }}><EntryName name={item.name} url={item.url} /></p>
             {(item.issuer || item.date) && <p className="text-xs" style={{ color: TEXT_DIM }}>{item.issuer}{item.issuer && item.date ? ' | ' : ''}{item.date}</p>}
           </div>
         ))}
@@ -268,8 +269,8 @@ function NeonSectionContent({ section, resume }: { section: any; resume: Resume 
         {items.map((item: any) => (
           <div key={item.id} className="rounded-lg p-4" style={{ border: `1px solid ${CYAN}20`, backgroundColor: `${CYAN}05` }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: CYAN }}>{item.name}</span>
-              <span className="text-xs" style={{ color: TEXT_DIM }}>{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: CYAN }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs" style={{ color: TEXT_DIM }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color: VIOLET }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm" style={{ color: TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

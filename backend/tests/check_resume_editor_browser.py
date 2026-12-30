@@ -80,6 +80,15 @@ def exercise(browser, width):
     assert not editor.evaluate("""root => [...root.querySelectorAll('.editor-item, .editor-toolbar, .editor-section')]
         .some(e => e.scrollWidth > e.clientWidth + 1)""")
 
+    # Warnings stay with the field without renaming it or discarding the draft.
+    for label in ("仓库 URL", "项目链接", "证书链接(选填)", "作品网址"):
+        address = fields.get_by_label(label, exact=True)
+        address.fill("https://user:private-draft@example.org")
+        expect(address).to_have_attribute("aria-invalid", "true")
+        expect(address).to_have_accessible_description("此网址仅保留在草稿里。请填写完整的 http 或 https 网址，去掉账号和密码。")
+        address.fill("https://example.org/proof")
+        expect(address).to_have_attribute("aria-invalid", "false")
+        expect(address).to_have_accessible_description("")
     # Enter while committing a Chinese character must not insert a new line.
     def skill(i):
         return fields.get_by_label("技能 " + str(i), exact=True)
@@ -171,6 +180,7 @@ def exercise(browser, width):
     expect(fields.get_by_label("项目名称").first).to_have_value("项目乙")
     expect(fields.get_by_role("textbox", name="个人简介", exact=True)).to_have_value("我在学习数据分析。")
     expect(end).to_have_value("2025-08")
+    expect(fields.get_by_label("仓库 URL", exact=True)).to_have_value("https://example.org/proof")
     expect(skill(4)).to_have_value("Python")
     if width < 1000:
         button(page, "模块").click()

@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import type { GitHubContent, GitHubRepoItem } from '../../../../types/resume'
+import { LinkField } from './LinkField'
 import { EditorItems } from '../ItemActions'
 
 const blank = (): GitHubRepoItem => ({
@@ -15,11 +16,7 @@ function GitHubFormImpl({
       onChange={items => onChange({ ...content, items })}>
       {(it, change) => <>
         <div className="grid grid-cols-2 gap-4">
-          <label className="block space-y-1">
-            <span className="text-xs text-zinc-500">仓库 URL</span>
-            <input value={it.repoUrl} onChange={(e) => change({ repoUrl: e.target.value })}
-              placeholder="https://github.com/..." className="w-full h-9 px-3 rounded-lg border border-zinc-200 text-sm outline-none focus:border-blue-400 bg-white" />
-          </label>
+          <LinkField label="仓库 URL" value={it.repoUrl || ''} change={repoUrl => change({ repoUrl })}/>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-500">仓库名</span>
             <input value={it.name} onChange={(e) => change({ name: e.target.value })}

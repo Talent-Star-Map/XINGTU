@@ -6,6 +6,19 @@
 .resume-paper .break-words {overflow-wrap:anywhere;}
 .resume-paper :is(.flex, .grid) > :not(.shrink-0) {min-width:0;}
 
+.resume-paper .resume-url {
+  color:inherit;
+  text-transform:none;
+  letter-spacing:normal;
+  text-decoration:underline;
+  text-underline-offset:2px;
+  overflow-wrap:anywhere;
+  font-style:normal;
+  font-weight:400;
+  direction:ltr;
+  unicode-bidi:isolate;
+}
+.resume-paper .resume-proof {font-size:12px;line-height:1.45;}
 .resume-paper .portfolio-link {
   display:flex;
   align-items:center;

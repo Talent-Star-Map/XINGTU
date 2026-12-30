@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PRIMARY = '#1e3a5f';
 const ACCENT = '#1d4ed8';
@@ -58,9 +59,9 @@ export function ArchitectTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <p>{pi.phone}</p>}
               {pi.wechat && <p>{pi.wechat}</p>}
               {pi.location && <p>{pi.location}</p>}
-              {pi.website && <p>{pi.website}</p>}
-              {pi.linkedin && <p>{pi.linkedin}</p>}
-              {pi.github && <p>{pi.github}</p>}
+              {pi.website && <p><ContactLink value={pi.website} /></p>}
+              {pi.linkedin && <p><ContactLink value={pi.linkedin} /></p>}
+              {pi.github && <p><ContactLink value={pi.github} /></p>}
             </div>
           </div>
         </div>
@@ -204,7 +205,7 @@ function ArchitectSectionContent({ section, resume }: { section: any; resume: Re
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: MUTED }}>
                   {dateRange(item)}
@@ -247,7 +248,7 @@ function ArchitectSectionContent({ section, resume }: { section: any; resume: Re
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="flex items-baseline gap-2">
             <span className="h-1.5 w-1.5 shrink-0 rotate-45" style={{ backgroundColor: ACCENT }} />
-            <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.name}</span>
+            <span className="text-sm font-medium" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-sm" style={{ color: MUTED }}>{item.issuer && <> — {item.issuer}</>}{item.date && <> ({item.date})</>}</span>}
           </div>
         ))}
@@ -276,12 +277,12 @@ function ArchitectSectionContent({ section, resume }: { section: any; resume: Re
         {items.map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></span>
               <span
                 className="shrink-0 px-1.5 py-0.5 text-[10px] font-medium"
                 style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: MUTED, backgroundColor: GRID }}
               >
-                ⭐ {item.stars?.toLocaleString()}
+                {repoStars(item.stars)}
               </span>
             </div>
             {item.language && (

@@ -120,6 +120,44 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(draft['revision'], saved['revision'])
         self.assertEqual(draft['sections'][0]['content']['items'], rows)
 
+    def test_links_and_locations_survive_only_in_their_visible_sections(self):
+        bad = 'https://test:private-draft@example.org/path'
+        visible = ['https://example.org/' + name for name in ('project', 'certificate', 'repo', 'portfolio')]
+        rows = [('personal_info', dict(website=visible[3], linkedin=bad, github='@my-handle',
+                                       customLinks=[{'label': '未展示', 'url': bad}])),
+                ('education', dict(items=[dict(institution='大学', location='开封')])),
+                ('work_experience', dict(items=[dict(company='技术中心', location='郑州')])),
+                ('projects', dict(items=[dict(name='A', url=visible[0]), dict(name='B', url=bad)])),
+                ('certifications', dict(items=[dict(name='C', url=visible[1]), dict(name='D', url=bad)])),
+                ('github', dict(items=[dict(name='E', repoUrl=visible[2]), dict(name='F', repoUrl=bad)])),
+                ('projects', dict(items=[dict(name='隐私', url='https://private.example.org')]))]
+        sections = [dict(section_type=kind, sort_order=i, title=kind, visible=int(i != len(rows)-1), content=content)
+                    for i, (kind, content) in enumerate(rows)]
+        saved = self.put(sections=sections).json()['data']
+        latest = {'expected_revision': saved['revision']}
+        token = client.post(self.base + '/share/' + str(saved['id']), headers=self.headers, json=latest).json()['data']['token']
+        shared = client.get(self.base + '/share/' + token).json()['data']
+
+        def check(text):
+            for link in visible + ['@my-handle', '郑州', '开封']:
+                self.assertEqual(text.count(link), 1, link)
+            for marker in ['private.example.org', 'private-draft', '未展示']:
+                self.assertNotIn(marker, text)
+        check(str(shared['sections']))
+        for fmt in ('json', 'txt', 'docx'):
+            with self.subTest(fmt=fmt):
+                export = client.post(self.url + '/export?format=' + fmt, headers=self.headers, json=latest)
+                self.assertEqual(export.status_code, 200)
+                if fmt == 'docx':
+                    with ZipFile(BytesIO(export.content)) as doc:
+                        check(''.join(ElementTree.fromstring(doc.read('word/document.xml')).itertext()))
+                else:
+                    check(export.content.decode('utf-8-sig'))
+        draft = self.read()
+        self.assertEqual(draft['revision'], saved['revision'])
+        self.assertIn('private-draft', str(draft['sections']))
+        self.assertIn('private.example.org', str(draft['sections']))
+
     def test_export_and_share_confirm_what_the_editor_has_seen(self):
         saved = self.put(title='下一版').json()['data']
         share_url = self.base + '/share/' + str(saved['id'])

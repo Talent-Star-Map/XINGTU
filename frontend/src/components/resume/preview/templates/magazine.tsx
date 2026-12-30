@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { contactLine, EntryName } from '../reference-link';
 
 const PRIMARY = '#1a1a1a';
 const ACCENT = '#dc2626';
@@ -24,7 +25,7 @@ export function MagazineTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
   const pi = (personalInfo?.content || {}) as PersonalInfoContent;
 
-  const contacts = [pi.age, pi.politicalStatus, pi.gender, pi.ethnicity, pi.hometown, pi.maritalStatus, pi.yearsOfExperience, pi.educationLevel, pi.email, pi.phone, pi.wechat, pi.location, pi.website].filter(Boolean);
+  const contacts = contactLine(pi);
 
   return (
     <div className="mx-auto max-w-[210mm] bg-white shadow-lg" style={{ fontFamily: 'Georgia, serif' }}>
@@ -50,7 +51,7 @@ export function MagazineTemplate({ resume }: { resume: Resume }) {
             {contacts.map((c, i) => (
               <span key={i} className="flex items-center gap-1.5">
                 {c}
-                {i < contacts.length - 1 && <span style={{ color: ACCENT }}>|</span>}
+                {i < contacts.length - 1 && <span className="shrink-0" style={{ color: ACCENT }}>|</span>}
               </span>
             ))}
           </div>
@@ -173,7 +174,7 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
         {items.map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</h3>
+              <h3 className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="text-xs" style={{ color: SECONDARY }}>
                   {dateRange(item)}
@@ -209,7 +210,7 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline gap-2">
             <span className="h-1.5 w-1.5 shrink-0 rotate-45" style={{ backgroundColor: ACCENT }} />
-            <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+            <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-xs" style={{ color: SECONDARY }}>{item.issuer}{item.issuer && item.date ? ' | ' : ''}{item.date}</span>}
           </div>
         ))}
@@ -238,8 +239,8 @@ function MagazineSectionContent({ section, resume }: { section: any; resume: Res
         {items.map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: ACCENT }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              <span className="text-xs" style={{ color: SECONDARY }}>{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs" style={{ color: SECONDARY }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color: ACCENT }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm" style={{ color: SECONDARY }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

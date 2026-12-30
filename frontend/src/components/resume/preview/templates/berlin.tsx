@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { contactLine, EntryName } from '../reference-link';
 
 const BLUE = '#2563eb';
 const YELLOW = '#87620a';
@@ -25,7 +26,7 @@ export function BerlinTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
   const pi = (personalInfo?.content || {}) as PersonalInfoContent;
 
-  const contacts = [pi.age, pi.politicalStatus, pi.gender, pi.ethnicity, pi.hometown, pi.maritalStatus, pi.yearsOfExperience, pi.educationLevel, pi.email, pi.phone, pi.wechat, pi.location, pi.website].filter(Boolean);
+  const contacts = contactLine(pi);
 
   return (
     <div className="mx-auto max-w-[210mm] overflow-hidden bg-white shadow-lg" style={{ fontFamily: 'Inter, sans-serif' }}>
@@ -176,7 +177,7 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="border-l-4 pl-4" style={{ borderColor: YELLOW }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: BLUE }}>{item.name}</h3>
+              <h3 className="text-sm font-bold" style={{ color: BLUE }}><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ color: BLUE }}>{dateRange(item)}</span>
               )}
@@ -211,7 +212,7 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between">
             <div>
-              <span className="text-sm font-bold" style={{ color: TEXT }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: TEXT }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-sm text-zinc-500"> &mdash; {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs font-bold" style={{ color: BLUE }}>{item.date}</span>}
@@ -242,8 +243,8 @@ function BerlinSectionContent({ section, lang }: { section: any; lang?: string }
         {items.map((item: any) => (
           <div key={item.id} className="border-l-4 pl-4" style={{ borderColor: YELLOW }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: BLUE }}>{item.name}</h3>
-              <span className="shrink-0 text-xs font-bold" style={{ color: BLUE }}>&#11088; {item.stars?.toLocaleString()}</span>
+              <h3 className="text-sm font-bold" style={{ color: BLUE }}><EntryName name={item.name} url={item.repoUrl} /></h3>
+              <span className="shrink-0 text-xs font-bold" style={{ color: BLUE }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs font-medium" style={{ color: TEXT }}>{item.language}</span>}
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

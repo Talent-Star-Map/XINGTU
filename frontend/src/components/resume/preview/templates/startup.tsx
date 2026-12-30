@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PURPLE = '#4f46d7';
 const CYAN = '#067488';
@@ -36,7 +37,9 @@ export function StartupTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <span>{pi.phone}</span>}
               {pi.wechat && <span>{pi.wechat}</span>}
               {pi.location && <span>{pi.location}</span>}
-              {pi.website && <span>{pi.website}</span>}
+              {pi.website && <span><ContactLink value={pi.website} /></span>}
+              {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
+              {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
             </div>
           </div>
         </div>
@@ -77,7 +80,7 @@ function StartupSectionContent({ section, resume }: { section: any; resume: Resu
                 {dateRange(item, resume.language)}
               </span>
             </div>
-            {item.company && <p className="text-sm" style={{ color: CYAN }}>{item.company}</p>}
+            {(item.company || item.location) && <p className="text-sm" style={{ color: CYAN }}>{[item.company, item.location].filter(Boolean).join(' · ')}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
@@ -105,7 +108,7 @@ function StartupSectionContent({ section, resume }: { section: any; resume: Resu
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold text-zinc-800">{degreeField(item.degree, item.field)}</span>
-                {item.institution && <span className="text-sm text-zinc-500"> — {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm text-zinc-500"> — {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
             </div>
@@ -124,13 +127,16 @@ function StartupSectionContent({ section, resume }: { section: any; resume: Resu
   if (section.type === 'skills') {
     return (
       <div className="flex flex-wrap gap-1.5">
-        {(content.categories || []).flatMap((cat: any) =>
-          (cat.skills || []).map((skill: string, i: number) => (
-            <span key={`${cat.id}-${i}`} className="rounded-full border px-3 py-1 text-xs font-medium" style={{ borderColor: PURPLE, color: PURPLE }}>
-              {skill}
-            </span>
-          ))
-        )}
+        {(content.categories || []).map((cat: any) => (
+          <div key={cat.id} className="flex flex-wrap items-center gap-1.5">
+            {cat.name && <span className="text-xs font-semibold text-zinc-700">{cat.name}</span>}
+            {(cat.skills || []).map((skill: string, i: number) => (
+              <span key={`${cat.id}-${i}`} className="rounded-full border px-3 py-1 text-xs font-medium" style={{ borderColor: PURPLE, color: PURPLE }}>
+                {skill}
+              </span>
+            ))}
+          </div>
+        ))}
       </div>
     );
   }
@@ -141,7 +147,7 @@ function StartupSectionContent({ section, resume }: { section: any; resume: Resu
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="border-l-3 pl-4" style={{ borderColor: CYAN }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold text-zinc-800">{item.name}</h3>
+              <h3 className="text-sm font-bold text-zinc-800"><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs text-zinc-600">{dateRange(item)}</span>
               )}
@@ -171,7 +177,7 @@ function StartupSectionContent({ section, resume }: { section: any; resume: Resu
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between">
             <div>
-              <span className="text-sm font-semibold text-zinc-800">{item.name}</span>
+              <span className="text-sm font-semibold text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-sm text-zinc-500"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
@@ -200,8 +206,8 @@ function StartupSectionContent({ section, resume }: { section: any; resume: Resu
         {items.map((item: any) => (
           <div key={item.id} className="border-l-3 pl-4" style={{ borderColor: CYAN }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold text-zinc-800">{item.name}</h3>
-              <span className="shrink-0 text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <h3 className="text-sm font-bold text-zinc-800"><EntryName name={item.name} url={item.repoUrl} /></h3>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs" style={{ color: CYAN }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

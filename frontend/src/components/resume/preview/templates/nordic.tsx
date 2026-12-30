@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const SLATE_500 = '#64748b';
 const SLATE_400 = '#57667c';
@@ -40,7 +41,9 @@ export function NordicTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
         </div>
       </div>
 
@@ -78,7 +81,7 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{item.position}</span>
-                {item.company && <span className="text-sm font-light" style={{ color: SLATE_400 }}> | {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm font-light" style={{ color: SLATE_400 }}> | {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{dateRange(item, resume.language)}</span>
             </div>
@@ -107,7 +110,7 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{degreeField(item.degree, item.field)}</span>
-                {item.institution && <span className="text-sm font-light" style={{ color: SLATE_400 }}> - {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm font-light" style={{ color: SLATE_400 }}> - {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{dateRange(item)}</span>
             </div>
@@ -144,7 +147,7 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="rounded-sm p-3" style={{ backgroundColor: SLATE_50 }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{item.name}</span>
+              <span className="text-sm font-medium" style={{ color: SLATE_500 }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{dateRange(item)}</span>
               )}
@@ -171,7 +174,7 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
       <div className="space-y-1.5">
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id}>
-            <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{item.name}</span>
+            <span className="text-sm font-medium" style={{ color: SLATE_500 }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-sm font-light" style={{ color: SLATE_400 }}>{item.issuer && <> — {item.issuer}</>}{item.date && <> ({item.date})</>}</span>}
           </div>
         ))}
@@ -199,8 +202,8 @@ function NordicSectionContent({ section, resume }: { section: any; resume: Resum
         {items.map((item: any) => (
           <div key={item.id} className="rounded-sm p-3" style={{ backgroundColor: SLATE_50 }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-medium" style={{ color: SLATE_500 }}>{item.name}</span>
-              <span className="text-xs font-light" style={{ color: SLATE_400 }}>⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-medium" style={{ color: SLATE_500 }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs font-light" style={{ color: SLATE_400 }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs font-light" style={{ color: SLATE_400 }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm font-light" style={{ color: SLATE_500 }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

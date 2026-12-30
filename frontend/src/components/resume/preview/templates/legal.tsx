@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PRIMARY = '#1a472a';
 const ACCENT = '#15803d';
@@ -40,9 +41,9 @@ export function LegalTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span>LinkedIn: {pi.linkedin}</span>}
-          {pi.github && <span>GitHub: {pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
         </div>
       </div>
 
@@ -164,7 +165,7 @@ function LegalSectionContent({ section, resume }: { section: any; resume: Resume
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs italic" style={{ color: MUTED }}>
                   {dateRange(item)}
@@ -193,7 +194,7 @@ function LegalSectionContent({ section, resume }: { section: any; resume: Resume
       <div className="space-y-1.5">
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="text-sm">
-            <span className="font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+            <span className="font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span style={{ color: MUTED }}>{item.issuer && <> — {item.issuer}</>}{item.date && <>, {item.date}</>}</span>}
           </div>
         ))}
@@ -221,8 +222,8 @@ function LegalSectionContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              <span className="shrink-0 text-xs italic" style={{ color: MUTED }}>⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs italic" style={{ color: MUTED }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && (
               <span className="text-xs" style={{ color: ACCENT }}>{item.language}</span>

@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const DARK = '#0d1117';
 const BLUE = '#58a6ff';
@@ -142,19 +143,19 @@ export function CoderTemplate({ resume }: { resume: Resume }) {
           {pi.website && (
             <div className="flex items-start gap-2">
               <span style={{ color: GREEN }}>$</span>
-              <span className="break-all" style={{ color: '#8b949e' }}>{pi.website}</span>
+              <span className="break-all" style={{ color: '#8b949e' }}><ContactLink value={pi.website} /></span>
             </div>
           )}
           {pi.github && (
             <div className="flex items-start gap-2">
               <span style={{ color: GREEN }}>$</span>
-              <span className="break-all" style={{ color: '#8b949e' }}>{pi.github}</span>
+              <span className="break-all" style={{ color: '#8b949e' }}><ContactLink value={pi.github} /></span>
             </div>
           )}
           {pi.linkedin && (
             <div className="flex items-start gap-2">
               <span style={{ color: GREEN }}>$</span>
-              <span className="break-all" style={{ color: '#8b949e' }}>{pi.linkedin}</span>
+              <span className="break-all" style={{ color: '#8b949e' }}><ContactLink value={pi.linkedin} /></span>
             </div>
           )}
         </div>
@@ -236,7 +237,7 @@ function CoderSidebarContent({ section }: { section: any }) {
       <div className="space-y-1.5">
         {items.map((item: any) => (
           <div key={item.id}>
-            <p className="text-[10px] font-semibold" style={{ color: '#c9d1d9' }}>{item.name}</p>
+            <p className="text-[10px] font-semibold" style={{ color: '#c9d1d9' }}><EntryName name={item.name} url={item.url} /></p>
             {(item.issuer || item.date) && <p className="text-[9px]" style={{ color: '#9ba8b7' }}>{item.issuer}{item.date ? ` (${item.date})` : ''}</p>}
           </div>
         ))}
@@ -353,7 +354,7 @@ function CoderMainContent({ section, resume }: { section: any; resume: Resume })
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: '#175da9' }}>{item.name}</h3>
+              <h3 className="text-sm font-bold" style={{ color: '#175da9' }}><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="text-xs text-zinc-600">
                   {dateRange(item)}
@@ -393,8 +394,8 @@ function CoderMainContent({ section, resume }: { section: any; resume: Resume })
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-bold" style={{ color: '#175da9' }}>{item.name}</h3>
-              <span className="text-xs text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <h3 className="text-sm font-bold" style={{ color: '#175da9' }}><EntryName name={item.name} url={item.repoUrl} /></h3>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && (
               <span className="rounded-sm px-1.5 py-0.5 text-[10px] font-medium" style={{ backgroundColor: '#f6f8fa', color: '#57606a', border: '1px solid #d0d7de' }}>
@@ -416,7 +417,7 @@ function CoderMainContent({ section, resume }: { section: any; resume: Resume })
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
               <h3 className="text-sm font-bold" style={{ color: DARK }}>{item.title}</h3>
-              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.subtitle && <p className="text-sm text-zinc-500">{item.subtitle}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -447,7 +448,7 @@ function CoderMainContent({ section, resume }: { section: any; resume: Resume })
       <div className="space-y-1.5">
         {items.map((item: any) => (
           <div key={item.id}>
-            <span className="text-sm font-bold" style={{ color: DARK }}>{item.name}</span>
+            <span className="text-sm font-bold" style={{ color: DARK }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-xs text-zinc-500">{item.issuer && <>{' - '}{item.issuer}</>}{item.date && <> ({item.date})</>}</span>}
           </div>
         ))}

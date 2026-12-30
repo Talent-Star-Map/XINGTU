@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { contactLine, EntryName } from '../reference-link';
 
 export function ModernTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
@@ -37,10 +38,10 @@ export function ModernTemplate({ resume }: { resume: Resume }) {
               </p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-zinc-300">
-              {[pi.age, pi.politicalStatus, pi.gender, pi.ethnicity, pi.hometown, pi.maritalStatus, pi.yearsOfExperience, pi.educationLevel, pi.email, pi.phone, pi.wechat, pi.location, pi.website].filter(Boolean).map((item, i, arr) => (
+              {contactLine(pi).map((item, i, arr) => (
                 <span key={i} className="flex items-center gap-1.5">
                   {item}
-                  {i < arr.length - 1 && <span className="text-zinc-400">|</span>}
+                  {i < arr.length - 1 && <span className="shrink-0 text-zinc-400">|</span>}
                 </span>
               ))}
             </div>
@@ -90,7 +91,7 @@ function ModernSectionContent({ section, lang }: { section: any; lang?: string }
                 {dateRange(item, lang)}
               </span>
             </div>
-            {item.company && <p className="text-sm" style={{ color: '#c92a4b' }}>{item.company}</p>}
+            {(item.company || item.location) && <p className="text-sm" style={{ color: '#c92a4b' }}>{[item.company, item.location].filter(Boolean).join(' · ')}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1.5">
@@ -115,7 +116,7 @@ function ModernSectionContent({ section, lang }: { section: any; lang?: string }
       <div className="space-y-3">
         {(content.items || []).map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: '#0f3460' }}>
-            <h3 className="text-sm font-semibold text-zinc-800">{item.institution}</h3>
+            <h3 className="text-sm font-semibold text-zinc-800">{[item.institution, item.location].filter(Boolean).join(' · ')}</h3>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
             <span className="text-xs text-zinc-600">{dateRange(item)}</span>
             {item.gpa && <p className="mt-0.5 text-xs text-zinc-600">GPA: {item.gpa}</p>}
@@ -133,16 +134,19 @@ function ModernSectionContent({ section, lang }: { section: any; lang?: string }
   if (section.type === 'skills') {
     return (
       <div className="flex flex-wrap gap-2">
-        {(content.categories || []).flatMap((cat: any) =>
-          (cat.skills || []).map((skill: string, i: number) => (
-            <span
-              key={`${cat.id || 'cat'}-${i}`}
-              className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700 transition-colors"
-            >
-              {skill}
-            </span>
-          ))
-        )}
+        {(content.categories || []).map((cat: any) => (
+          <div key={cat.id} className="flex flex-wrap items-center gap-1.5">
+            {cat.name && <span className="text-xs font-semibold text-zinc-700">{cat.name}</span>}
+            {(cat.skills || []).map((skill: string, i: number) => (
+              <span
+                key={`${cat.id || 'cat'}-${i}`}
+                className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700 transition-colors"
+              >
+                {skill}
+              </span>
+            ))}
+          </div>
+        ))}
       </div>
     );
   }
@@ -154,7 +158,7 @@ function ModernSectionContent({ section, lang }: { section: any; lang?: string }
         {items.map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: '#c92a4b' }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-semibold text-zinc-800">{item.name}</h3>
+              <h3 className="text-sm font-semibold text-zinc-800"><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs text-zinc-600">
                   {dateRange(item)}
@@ -187,8 +191,8 @@ function ModernSectionContent({ section, lang }: { section: any; lang?: string }
         {items.map((item: any) => (
           <div key={item.id} className="border-l-2 pl-4" style={{ borderColor: '#c92a4b' }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-semibold text-zinc-800">{item.name}</h3>
-              <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs text-zinc-600">{item.stars?.toLocaleString()}</span>
+              <h3 className="text-sm font-semibold text-zinc-800"><EntryName name={item.name} url={item.repoUrl} /></h3>
+              <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -205,7 +209,7 @@ function ModernSectionContent({ section, lang }: { section: any; lang?: string }
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between border-l-2 pl-4" style={{ borderColor: '#0f3460' }}>
             <div>
-              <span className="text-sm font-semibold text-zinc-800">{item.name}</span>
+              <span className="text-sm font-semibold text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-sm text-zinc-600"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}

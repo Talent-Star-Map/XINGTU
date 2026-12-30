@@ -186,6 +186,8 @@ def _render_education(doc: Document, title: str, content: dict) -> None:
         run.bold = True
         if item.get('institution') and degree:
             p.add_run(f" — {item['institution']}").italic = True
+        if item.get('location'):
+            p.add_run(f"  · {item['location']}").italic = True
         if date_range:
             p.add_run(f"  ({date_range})").italic = True
 

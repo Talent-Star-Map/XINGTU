@@ -1,3 +1,4 @@
+import { LinkField } from './LinkField'
 import { memo } from 'react'
 import type { ProjectsContent, ProjectItem } from '../../../../types/resume'
 import { EditorItems, EntryLines } from '../ItemActions'
@@ -21,11 +22,7 @@ function ProjectsFormImpl({
             <input value={it.name} onChange={(e) => change({ name: e.target.value })}
               className="w-full h-9 px-3 rounded-lg border border-zinc-200 text-sm outline-none focus:border-blue-400 bg-white" />
           </label>
-          <label className="block space-y-1">
-            <span className="text-xs text-zinc-500">项目链接</span>
-            <input value={it.url || ''} onChange={(e) => change({ url: e.target.value })}
-              placeholder="https://..." className="w-full h-9 px-3 rounded-lg border border-zinc-200 text-sm outline-none focus:border-blue-400 bg-white" />
-          </label>
+          <LinkField label="项目链接" value={it.url || ''} change={url => change({ url })}/>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-500">开始时间</span>
             <input type="month" value={it.startDate || ''} onChange={(e) => change({ startDate: e.target.value })}

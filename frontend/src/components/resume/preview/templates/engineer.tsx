@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PRIMARY = '#1e293b';
 const ACCENT = '#0368a3';
@@ -43,9 +44,9 @@ export function EngineerTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <p>{pi.phone}</p>}
               {pi.wechat && <p>{pi.wechat}</p>}
               {pi.location && <p>{pi.location}</p>}
-              {pi.website && <p>{pi.website}</p>}
-              {pi.linkedin && <p>LinkedIn: {pi.linkedin}</p>}
-              {pi.github && <p>GitHub: {pi.github}</p>}
+              {pi.website && <p><ContactLink value={pi.website} /></p>}
+              {pi.linkedin && <p>LinkedIn: <ContactLink value={pi.linkedin} /></p>}
+              {pi.github && <p>GitHub: <ContactLink value={pi.github} /></p>}
             </div>
           </div>
         </div>
@@ -98,7 +99,7 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</span>
-                {item.company && <span className="text-sm font-medium" style={{ color: ACCENT }}> | {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm font-medium" style={{ color: ACCENT }}> | {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span
                 className="shrink-0 px-2 py-0.5 text-[10px] font-medium uppercase"
@@ -148,7 +149,7 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
                 <span className="text-sm font-bold" style={{ color: PRIMARY }}>
                   {degreeField(item.degree, item.field)}
                 </span>
-                {item.institution && <span className="text-sm" style={{ color: SECONDARY }}> — {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm" style={{ color: SECONDARY }}> — {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span
                 className="shrink-0 text-xs"
@@ -208,7 +209,7 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span
                   className="shrink-0 text-xs"
@@ -255,8 +256,8 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
         {((content as GitHubContent).items || []).map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
-              <span className="shrink-0 text-xs" style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: SECONDARY }}>⭐ {item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs" style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: SECONDARY }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs" style={{ fontFamily: 'JetBrains Mono, Consolas, monospace', color: ACCENT }}>{item.language}</span>}
             {item.description && <p className="mt-1 text-sm" style={{ color: BODY_TEXT }} dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -273,7 +274,7 @@ function EngineerSectionContent({ section, resume }: { section: any; resume: Res
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="flex items-center gap-2">
             <span className="h-1 w-1 shrink-0" style={{ backgroundColor: ACCENT }} />
-            <span className="text-sm font-medium" style={{ color: PRIMARY }}>{item.name}</span>
+            <span className="text-sm font-medium" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span className="text-sm" style={{ color: SECONDARY }}>{item.issuer && <> — {item.issuer}</>}{item.date && <> ({item.date})</>}</span>}
           </div>
         ))}

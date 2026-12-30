@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, isSectionEmpty, md, degreeField } from '../utils';
+import { dateRange, repoStars, isSectionEmpty, md, degreeField } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const LEFT_TYPES = new Set(['skills', 'languages', 'certifications', 'custom']);
 
@@ -38,7 +39,9 @@ export function CompactTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <><span className="text-zinc-500">|</span><span>{pi.phone}</span></>}
               {pi.wechat && <><span className="text-zinc-500">|</span><span>{pi.wechat}</span></>}
               {pi.location && <><span className="text-zinc-500">|</span><span>{pi.location}</span></>}
-              {pi.website && <><span className="text-zinc-500">|</span><span>{pi.website}</span></>}
+              {pi.website && <><span className="text-zinc-500">|</span><span><ContactLink value={pi.website} /></span></>}
+              {pi.github && <><span className="text-zinc-500">|</span><span>GitHub: <ContactLink value={pi.github} /></span></>}
+              {pi.linkedin && <><span className="text-zinc-500">|</span><span>LinkedIn: <ContactLink value={pi.linkedin} /></span></>}
             </div>
           </div>
         </div>
@@ -104,7 +107,7 @@ function CompactLeftContent({ section }: { section: any }) {
       <div className="space-y-1">
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id}>
-            <p className="text-[10px] font-semibold text-zinc-700">{item.name}</p>
+            <p className="text-[10px] font-semibold text-zinc-700"><EntryName name={item.name} url={item.url} /></p>
             {(item.issuer || item.date) && <p className="text-[9px] text-zinc-600">{item.issuer}{item.date ? ` (${item.date})` : ''}</p>}
           </div>
         ))}
@@ -214,7 +217,7 @@ function CompactRightContent({ section, resume }: { section: any; resume: Resume
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-xs font-bold text-zinc-800">{item.name}</span>
+              <span className="text-xs font-bold text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && <span className="shrink-0 text-[10px] text-zinc-600">{dateRange(item)}</span>}
             </div>
             {item.description && <p className="mt-0.5 text-xs text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -239,8 +242,8 @@ function CompactRightContent({ section, resume }: { section: any; resume: Resume
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-xs font-bold text-zinc-800">{item.name}</span>
-              <span className="text-[10px] text-zinc-600">{'\u2B50'} {item.stars?.toLocaleString()}</span>
+              <span className="text-xs font-bold text-zinc-800"><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-[10px] text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-[10px] text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-0.5 text-xs text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

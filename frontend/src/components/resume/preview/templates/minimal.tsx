@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, CustomContent, GitHubContent } from '../../../../types/resume';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 export function MinimalTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
@@ -32,8 +33,9 @@ export function MinimalTemplate({ resume }: { resume: Resume }) {
               {pi.phone && <span>{pi.phone}</span>}
               {pi.wechat && <span>{pi.wechat}</span>}
               {pi.location && <span>{pi.location}</span>}
-              {pi.linkedin && <span>LinkedIn: {pi.linkedin}</span>}
-              {pi.github && <span>GitHub: {pi.github}</span>}
+              {pi.website && <span><ContactLink value={pi.website} /></span>}
+              {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
+              {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
             </div>
           </div>
         </div>
@@ -66,7 +68,7 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
       <div className="space-y-4">
         {(content.items || []).map((item: any) => (
           <div key={item.id}>
-            <p className="text-sm"><span className="font-medium text-zinc-800">{item.position}</span> {item.company && <span className="text-zinc-500">/ {item.company}</span>}</p>
+            <p className="text-sm"><span className="font-medium text-zinc-800">{item.position}</span> {(item.company || item.location) && <span className="text-zinc-500">/ {[item.company, item.location].filter(Boolean).join(' · ')}</span>}</p>
             <p className="text-xs text-zinc-600">{dateRange(item, lang)}</p>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
@@ -90,7 +92,7 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
       <div className="space-y-3">
         {(content.items || []).map((item: any) => (
           <div key={item.id}>
-            <p className="text-sm"><span className="font-medium text-zinc-800">{item.institution}</span></p>
+            <p className="text-sm"><span className="font-medium text-zinc-800">{[item.institution, item.location].filter(Boolean).join(' · ')}</span></p>
             <p className="text-sm text-zinc-600">{degreeField(item.degree, item.field)}</p>
             <p className="text-xs text-zinc-600">{dateRange(item)}</p>
             {item.gpa && <p className="text-xs text-zinc-600">GPA: {item.gpa}</p>}
@@ -111,7 +113,7 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
     return (
       <div className="space-y-1">
         {(content.categories || []).map((cat: any) => (
-          <p key={cat.id} className="text-sm text-zinc-600">{cat.skills?.join(' / ')}</p>
+          <p key={cat.id} className="text-sm text-zinc-600">{cat.name && <strong>{cat.name} · </strong>}{cat.skills?.join(' / ')}</p>
         ))}
       </div>
     );
@@ -124,7 +126,7 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-medium text-zinc-800">{item.name}</span>
+              <span className="text-sm font-medium text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && <span className="text-xs text-zinc-600">{dateRange(item)}</span>}
             </div>
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -151,8 +153,8 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-medium text-zinc-800">{item.name}</span>
-              <span className="text-xs text-zinc-600">{item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-medium text-zinc-800"><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-zinc-600">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-600">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -169,10 +171,10 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between">
             <div className="text-sm">
-              <span className="font-medium text-zinc-800">{item.name}</span>
+              <span className="font-medium text-zinc-800"><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-500"> — {item.issuer}</span>}
             </div>
-            {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
+            {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
           </div>
         ))}
       </div>
@@ -204,7 +206,7 @@ function MinimalSectionContent({ section, lang }: { section: any; lang?: string 
                 <span className="font-medium text-zinc-800">{item.title}</span>
                 {item.subtitle && <span className="text-zinc-500"> — {item.subtitle}</span>}
               </div>
-              {item.date && <span className="text-xs text-zinc-600">{item.date}</span>}
+              {item.date && <span className="shrink-0 text-xs text-zinc-600">{item.date}</span>}
             </div>
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
           </div>

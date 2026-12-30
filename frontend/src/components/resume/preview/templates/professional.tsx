@@ -12,15 +12,16 @@ import type {
   CustomContent,
   GitHubContent,
 } from '../../../../types/resume';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { AvatarImage } from '../avatar-image';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { contactLine, EntryName } from '../reference-link';
 
 export function ProfessionalTemplate({ resume }: { resume: Resume }) {
   const personalInfo = resume.sections.find((s) => s.type === 'personal_info');
   const pi = (personalInfo?.content || {}) as PersonalInfoContent;
 
-  const contacts = [pi.age, pi.politicalStatus, pi.gender, pi.ethnicity, pi.hometown, pi.maritalStatus, pi.yearsOfExperience, pi.educationLevel, pi.email, pi.phone, pi.wechat, pi.location, pi.website].filter(Boolean);
+  const contacts = contactLine(pi);
 
   return (
     <div className="mx-auto max-w-[210mm] bg-white shadow-lg" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
@@ -46,7 +47,7 @@ export function ProfessionalTemplate({ resume }: { resume: Resume }) {
             {contacts.map((c, i) => (
               <span key={i} className="flex items-center gap-1.5">
                 {c}
-                {i < contacts.length - 1 && <span className="text-zinc-500">|</span>}
+                {i < contacts.length - 1 && <span className="shrink-0 text-zinc-500">|</span>}
               </span>
             ))}
           </div>
@@ -160,7 +161,7 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}>{item.name}</span>
+              <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}><EntryName name={item.name} url={item.url} /></span>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs text-zinc-600 italic">
                   {dateRange(item)}
@@ -191,8 +192,8 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
         {items.map((item: any) => (
           <div key={item.id}>
             <div className="flex items-baseline justify-between">
-              <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}>{item.name}</span>
-              <span className="shrink-0 text-xs text-zinc-600 italic">{item.stars?.toLocaleString()}</span>
+              <span className="text-sm font-bold" style={{ color: '#1e3a5f' }}><EntryName name={item.name} url={item.repoUrl} /></span>
+              <span className="shrink-0 text-xs text-zinc-600 italic">{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs text-zinc-500">{item.language}</span>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
@@ -209,7 +210,7 @@ function ProfessionalSectionContent({ section, lang }: { section: any; lang?: st
         {items.map((item: any) => (
           <div key={item.id} className="flex items-baseline justify-between text-sm">
             <div>
-              <span className="font-semibold" style={{ color: '#1e3a5f' }}>{item.name}</span>
+              <span className="font-semibold" style={{ color: '#1e3a5f' }}><EntryName name={item.name} url={item.url} /></span>
               {item.issuer && <span className="text-zinc-600"> — {item.issuer}</span>}
             </div>
             {item.date && <span className="shrink-0 text-xs text-zinc-600 italic">{item.date}</span>}

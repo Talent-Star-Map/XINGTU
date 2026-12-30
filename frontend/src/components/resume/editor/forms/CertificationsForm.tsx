@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import type { CertificationsContent, CertificationItem } from '../../../../types/resume'
+import { LinkField } from './LinkField'
 import { EditorItems } from '../ItemActions'
 
 const blank = (): CertificationItem => ({
@@ -30,11 +31,7 @@ function CertificationsFormImpl({
             <input type="month" value={it.date} onChange={(e) => change({ date: e.target.value })}
               className="w-full h-9 px-3 rounded-lg border border-zinc-200 text-sm outline-none focus:border-blue-400 bg-white" />
           </label>
-          <label className="block space-y-1">
-            <span className="text-xs text-zinc-500">证书链接(选填)</span>
-            <input value={it.url || ''} onChange={(e) => change({ url: e.target.value })}
-              placeholder="https://..." className="w-full h-9 px-3 rounded-lg border border-zinc-200 text-sm outline-none focus:border-blue-400 bg-white" />
-          </label>
+          <LinkField label="证书链接(选填)" value={it.url || ''} change={url => change({ url })}/>
         </div>
       </>}
     </EditorItems>

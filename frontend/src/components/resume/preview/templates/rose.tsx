@@ -13,8 +13,9 @@ import type {
   GitHubContent,
 } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PRIMARY = '#881337';
 const ACCENT = '#be185d';
@@ -55,9 +56,9 @@ export function RoseTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span>LinkedIn: {pi.linkedin}</span>}
-          {pi.github && <span>GitHub: {pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span>LinkedIn: <ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span>GitHub: <ContactLink value={pi.github} /></span>}
         </div>
       </div>
 
@@ -100,7 +101,7 @@ function RoseSectionContent({ section, resume }: { section: any; resume: Resume 
                 {dateRange(item, resume.language)}
               </span>
             </div>
-            {item.company && <p className="text-sm" style={{ color: ACCENT }}>{item.company}</p>}
+            {(item.company || item.location) && <p className="text-sm" style={{ color: ACCENT }}>{[item.company, item.location].filter(Boolean).join(' · ')}</p>}
             {item.description && <p className="mt-1 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}
             {item.technologies?.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
@@ -134,8 +135,8 @@ function RoseSectionContent({ section, resume }: { section: any; resume: Resume 
               <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}>{degreeField(item.degree, item.field)}</h3>
               <span className="shrink-0 text-xs" style={{ color: ACCENT }}>{dateRange(item)}</span>
             </div>
-            {item.institution && <p className="text-sm" style={{ color: ACCENT }}>{item.institution}</p>}
-            {item.gpa && <p className="text-xs" style={{ color: '#a8a29e' }}>GPA: {item.gpa}</p>}
+            {(item.institution || item.location) && <p className="text-sm" style={{ color: ACCENT }}>{[item.institution, item.location].filter(Boolean).join(' · ')}</p>}
+            {item.gpa && <p className="text-xs" style={{ color: '#706963' }}>GPA: {item.gpa}</p>}
             {item.highlights?.length > 0 && (
               <ul className="mt-1 space-y-0.5">
                 {item.highlights.map((h: string, i: number) => (
@@ -181,7 +182,7 @@ function RoseSectionContent({ section, resume }: { section: any; resume: Resume 
         {((content as ProjectsContent).items || []).map((item: any) => (
           <div key={item.id} className="rounded-xl border p-4" style={{ borderColor: ROSE_100 }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</h3>
+              <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></h3>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ color: ACCENT }}>{dateRange(item)}</span>
               )}
@@ -215,7 +216,7 @@ function RoseSectionContent({ section, resume }: { section: any; resume: Resume 
       <div className="flex flex-wrap gap-2">
         {((content as CertificationsContent).items || []).map((item: any) => (
           <div key={item.id} className="rounded-xl border px-4 py-2" style={{ borderColor: ROSE_100 }}>
-            <p className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</p>
+            <p className="text-sm font-semibold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></p>
             {(item.issuer || item.date) && <p className="text-xs" style={{ color: ACCENT }}>{item.issuer}{item.issuer && item.date ? ' | ' : ''}{item.date}</p>}
           </div>
         ))}
@@ -244,8 +245,8 @@ function RoseSectionContent({ section, resume }: { section: any; resume: Resume 
         {items.map((item: any) => (
           <div key={item.id} className="rounded-xl border p-4" style={{ borderColor: ROSE_100 }}>
             <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}>{item.name}</h3>
-              <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium" style={{ backgroundColor: ROSE_50, color: ACCENT }}>&#11088; {item.stars?.toLocaleString()}</span>
+              <h3 className="text-sm font-semibold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></h3>
+              <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium" style={{ backgroundColor: ROSE_50, color: ACCENT }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && <span className="text-xs font-medium" style={{ color: ACCENT }}>{item.language}</span>}
             {item.description && <p className="mt-0.5 text-sm text-zinc-600" dangerouslySetInnerHTML={{ __html: md(item.description) }} />}

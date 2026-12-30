@@ -148,6 +148,8 @@ def _render_education(lines: list[str], title: str, content: dict) -> None:
         head = ' · '.join(filter(None, [item.get('degree'), item.get('field')]))
         if item.get('institution'):
             head = f"{head} — {item['institution']}" if head else item['institution']
+        if item.get('location'):
+            head = ' · '.join(filter(None, [head, item['location']]))
         date_range = item_dates(item)
         if date_range:
             head += f" ({date_range})"

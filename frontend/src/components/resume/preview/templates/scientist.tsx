@@ -1,8 +1,9 @@
 
 import type { Resume, PersonalInfoContent, SummaryContent, WorkExperienceContent, EducationContent, SkillsContent, ProjectsContent, CertificationsContent, LanguagesContent, GitHubContent, CustomContent } from '../../../../types/resume';
 import { AvatarImage } from '../avatar-image';
-import { dateRange, degreeField, isSectionEmpty, md } from '../utils';
+import { dateRange, repoStars, degreeField, isSectionEmpty, md } from '../utils';
 import { QrCodesPreview } from '../qr-codes-preview';
+import { ContactLink, EntryName } from '../reference-link';
 
 const PRIMARY = '#0f172a';
 const ACCENT = '#036f85';
@@ -44,9 +45,9 @@ export function ScientistTemplate({ resume }: { resume: Resume }) {
           {pi.phone && <span>{pi.phone}</span>}
           {pi.wechat && <span>{pi.wechat}</span>}
           {pi.location && <span>{pi.location}</span>}
-          {pi.website && <span>{pi.website}</span>}
-          {pi.linkedin && <span>{pi.linkedin}</span>}
-          {pi.github && <span>{pi.github}</span>}
+          {pi.website && <span><ContactLink value={pi.website} /></span>}
+          {pi.linkedin && <span><ContactLink value={pi.linkedin} /></span>}
+          {pi.github && <span><ContactLink value={pi.github} /></span>}
         </div>
       </div>
 
@@ -94,7 +95,7 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
               <div>
                 <span className="text-xs font-bold" style={{ color: ACCENT }}>[{idx + 1}]</span>
                 <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}>{item.position}</span>
-                {item.company && <span className="text-sm" style={{ color: MUTED }}>, {item.company}</span>}
+                {(item.company || item.location) && <span className="text-sm" style={{ color: MUTED }}>, {[item.company, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs" style={{ color: MUTED }}>
                 {dateRange(item, resume.language)}
@@ -131,7 +132,7 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
                 <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}>
                   {degreeField(item.degree, item.field)}
                 </span>
-                {item.institution && <span className="text-sm" style={{ color: MUTED }}>, {item.institution}</span>}
+                {(item.institution || item.location) && <span className="text-sm" style={{ color: MUTED }}>, {[item.institution, item.location].filter(Boolean).join(' · ')}</span>}
               </div>
               <span className="shrink-0 text-xs" style={{ color: MUTED }}>
                 {dateRange(item)}
@@ -175,7 +176,7 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-xs font-bold" style={{ color: ACCENT }}>[{idx + 1}]</span>
-                <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+                <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
               </div>
               {(item.startDate || item.endDate) && (
                 <span className="shrink-0 text-xs" style={{ color: MUTED }}>
@@ -209,7 +210,7 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
         {((content as CertificationsContent).items || []).map((item: any, idx: number) => (
           <div key={item.id} className="text-sm">
             <span className="text-xs font-bold" style={{ color: ACCENT }}>[{idx + 1}]</span>
-            <span className="ml-1.5 font-medium" style={{ color: PRIMARY }}>{item.name}</span>
+            <span className="ml-1.5 font-medium" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.url} /></span>
             {(item.issuer || item.date) && <span style={{ color: MUTED }}>{item.issuer && <>, {item.issuer}</>}{item.date && <>, {item.date}</>}</span>}
           </div>
         ))}
@@ -239,9 +240,9 @@ function ScientistSectionContent({ section, resume }: { section: any; resume: Re
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-xs font-bold" style={{ color: ACCENT }}>[{idx + 1}]</span>
-                <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}>{item.name}</span>
+                <span className="ml-1.5 text-sm font-bold" style={{ color: PRIMARY }}><EntryName name={item.name} url={item.repoUrl} /></span>
               </div>
-              <span className="shrink-0 text-xs" style={{ color: MUTED }}>⭐ {item.stars?.toLocaleString()}</span>
+              <span className="shrink-0 text-xs" style={{ color: MUTED }}>{repoStars(item.stars)}</span>
             </div>
             {item.language && (
               <span className="pl-6 text-xs italic" style={{ color: ACCENT }}>{item.language}</span>
