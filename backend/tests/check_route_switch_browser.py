@@ -36,6 +36,25 @@ def exercise_landing(browser, width):
             back.press('Enter')
         expect(entry).to_be_focused()
     choice = p.locator('a[href="/login/jobseeker"]')
+    if width == 320:
+        draws = p.locator('.scroll-area').evaluate("""async area => {
+          const next = () => new Promise(requestAnimationFrame)
+          await document.fonts.ready
+          await next()
+          await next()
+          const ctx = document.querySelector('canvas.scene').getContext('2d')
+          const clear = ctx.clearRect
+          let draws = 0
+          ctx.clearRect = (...args) => { draws++; clear.apply(ctx, args) }
+          for (let step = 0; step < 12; step++) {
+            area.scrollTo({top: step * 75, behavior: 'instant'})
+            await next()
+          }
+          await next()
+          ctx.clearRect = clear
+          return draws
+        }""")
+        assert draws == 0
     p.locator('.scroll-area').evaluate("e=>e.scrollTo({top:e.scrollHeight,behavior:'instant'})")
     p.locator('.entry-return').press('Enter')
     expect(choice).to_be_focused()

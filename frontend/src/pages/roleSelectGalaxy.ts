@@ -31,9 +31,9 @@ type GalaxyNode = NodeSpec & {
   gx: Galaxy
   base: Position
   appearance: number
+  tile: number
 }
 type RingNode = [string, number, number, number, number, NodeSpec['c']]
-type Palette = { a: string; b: string; c: string; d: string }
 
 export function mountRoleSelectGalaxy(
   cv: HTMLCanvasElement,
@@ -56,13 +56,6 @@ export function mountRoleSelectGalaxy(
   let animationFrame = 0
 
   let W = 0, H = 0, DPR = 1;
-
-  const PAL = {
-    gold:  {a:'#FFEDB8', b:'#F2C468', c:'#B98325', d:'#66440E'},
-    lilac: {a:'#F1E8FF', b:'#C6AEF7', c:'#896ED0', d:'#43307A'},
-    teal:  {a:'#E0FFF8', b:'#86D9C8', c:'#3E978A', d:'#13403A'},
-    slate: {a:'#EFF3FB', b:'#BDC8DB', c:'#78849C', d:'#222A39'}
-  };
 
   let seed = 20261117;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -100,7 +93,7 @@ export function mountRoleSelectGalaxy(
 
   const add = (gx: Galaxy, n: NodeSpec) => {
     const appearance = Array.from(n.id).reduce((value, letter) => (value * 31 + letter.charCodeAt(0)) >>> 0, 7);
-    nodes.push({ ...n, gx, base: {x: n.x, y: n.y, z: n.z, r: n.r}, appearance });
+    nodes.push({ ...n, tile: nodes.length, gx, base: {x: n.x, y: n.y, z: n.z, r: n.r}, appearance });
     return n.id;
   };
 
@@ -379,7 +372,7 @@ export function mountRoleSelectGalaxy(
     };
   }
 
-  function drawStar(n: GalaxyNode, x: number, y: number, radius: number, alpha: number, light: boolean, angle: number) {
+  function paintStar(ctx: CanvasRenderingContext2D, n: GalaxyNode, r: number, light: boolean, alpha: number, glint: boolean) {
     const tint = {
       gold: { glow: '#D2BAD9', body: '#8B709B', white: '#FFF5F2' },
       lilac: { glow: '#BBA7E5', body: '#79659E', white: '#F6EEFF' },
@@ -389,11 +382,6 @@ export function mountRoleSelectGalaxy(
     const hot = Boolean(n.hot);
     const form = hot ? 1 : n.appearance % 7;
     const phase = (n.appearance % 97) / 97 * Math.PI * 2;
-    const r = Math.max(.7, radius * (hot ? .70 : .88) * (light ? 1.16 : 1));
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle * .37 + phase);
     ctx.globalAlpha = alpha;
 
     // A broad, transparent fringe integrates each star with the existing fog.
@@ -433,14 +421,52 @@ export function mountRoleSelectGalaxy(
     ctx.fillStyle = core;
     ctx.fill();
 
-    if (radius > 5) {
+    if (glint) {
       ctx.globalAlpha = alpha * (light ? .28 : .40);
       ctx.fillStyle = light ? tint.body : tint.white;
       ctx.beginPath();
       ctx.ellipse(-r * .09, -r * .08, r * .13, r * .09, -.4, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.restore();
+  }
+
+  // Only the shape and colour of a small star are invariant. Keep position,
+  // rotation, depth, hover and the transition into the form live.
+  const tile = 32, columns = 16
+  const stars = document.createElement('canvas')
+  stars.width = columns * tile
+  stars.height = Math.ceil(nodes.length / columns) * tile
+  const sprites = stars.getContext('2d')
+  let spriteTheme: boolean | undefined
+  function prepareStars(light: boolean) {
+    if (!sprites || light === spriteTheme) return
+    sprites.resetTransform()
+    sprites.clearRect(0, 0, stars.width, stars.height)
+    for (const n of nodes) {
+      if (!n.gx.far) continue
+      const cx = (n.tile % columns + .5) * tile
+      const cy = (Math.floor(n.tile / columns) + .5) * tile
+      sprites.setTransform(1, 0, 0, 1, cx, cy)
+      paintStar(sprites, n, tile / 8, light, 1, false)
+    }
+    spriteTheme = light
+  }
+
+  function drawStar(n: GalaxyNode, x: number, y: number, radius: number, alpha: number, light: boolean, angle: number) {
+    const r = Math.max(.7, radius * (n.hot ? .70 : .88) * (light ? 1.16 : 1))
+    const half = r * 4
+    if (alpha <= 0 || x < -half || x > W + half || y < -half || y > H + half) return
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(angle * .37 + (n.appearance % 97) / 97 * Math.PI * 2)
+    if (n.gx.far && radius <= 5 && sprites) {
+      ctx.globalAlpha = alpha
+      ctx.drawImage(stars, n.tile % columns * tile, Math.floor(n.tile / columns) * tile, tile, tile,
+        -half, -half, half * 2, half * 2)
+    } else {
+      paintStar(ctx, n, r, light, alpha, radius > 5)
+    }
+    ctx.restore()
   }
 
   const occupiedLabels: { l: number; r: number; t: number; b: number }[] = [];
@@ -510,7 +536,7 @@ export function mountRoleSelectGalaxy(
     if (!W || !H) return
     const time = reduced ? 2600 : sceneTime
     const light = viewport.dataset.roleTheme === 'light'
-    const ft = focusT()
+    const ft = reduced ? 0 : focusT()
     const authAmount = auth.update(t, reduced)
     const follow = 1 - Math.exp(-elapsed / 80)
     px += (tpx * (1 - ft * .5) - px) * follow
@@ -626,6 +652,7 @@ export function mountRoleSelectGalaxy(
       ctx.beginPath(); ctx.moveTo(A.p.x, A.p.y); ctx.lineTo(B.p.x, B.p.y); ctx.stroke();
     });
 
+    prepareStars(light)
     /* 节点 */
     proj.forEach(({n, p}) => {
       const g = n.gx;
@@ -638,7 +665,6 @@ export function mountRoleSelectGalaxy(
       if (!g.far) r *= 1 - authAmount * (n.hot ? .65 : .84);
 
       if (r < .3) return;
-      const pal = PAL[n.c] || PAL.slate;
 
       let a = g.far
         ? Math.max(.06, Math.min(.34, p.s * .5)) * (1 + ft * .45)
@@ -653,6 +679,10 @@ export function mountRoleSelectGalaxy(
     });
 
     auth.draw(time, light, reduced);
+    if (reduced) {
+      ctx.globalAlpha = 1
+      return
+    }
     const avoid = viewport.dataset.authRoute === 'login' ? null : labelAvoidBox();
     occupiedLabels.length = 0;
     if (avoid) occupiedLabels.push(avoid);
@@ -783,7 +813,7 @@ export function mountRoleSelectGalaxy(
     if (panel) authObserver.observe(panel)
     authContent.addEventListener('scroll', refresh, options)
   }
-  scrollArea.addEventListener('scroll', refresh, options)
+  scrollArea.addEventListener('scroll', () => { if (!reduced) refresh() }, options)
   motion.addEventListener('change', () => {
     reduced = motion.matches
     if (reduced) {

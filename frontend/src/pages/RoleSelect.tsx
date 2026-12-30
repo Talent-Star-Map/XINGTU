@@ -137,7 +137,7 @@ export default function RoleSelect() {
             <div className="block" ref={statement}>
               <h2 id="role-select-statement">一张会生长的图<span>岗位、技能与能力如何关联</span></h2>
               <p>岗位要求会随时间改变。星图从招聘信息中提取技能，帮助你比较岗位要求、梳理已有能力，并找到接下来可以补齐的技能。</p>
-              <p className="note">当前星图为关系示意</p>
+              <p className="note">示例中，数据分析师需要用 SQL 提取数据，再用统计方法分析实验结果。</p>
             </div>
           </section>
 
