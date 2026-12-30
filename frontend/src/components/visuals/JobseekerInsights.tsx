@@ -93,12 +93,12 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view, onOpenP
   if (!active) return <OpenSourceInsights refreshKey={refreshKey} onRefresh={onRefresh} />
   const options = market.previous
   const panel = { background: 'var(--color-surface-container-lowest)', borderColor: 'var(--color-outline-variant)' }
-  const fields = 'max-w-full min-w-0 border rounded-lg px-2 py-2 bg-[var(--color-surface-container-lowest)]'
+  const fields = 'w-full min-w-0 min-h-10 border rounded-lg px-1 sm:px-2 py-2 truncate bg-[var(--color-surface-container-lowest)]'
   return <div className="space-y-5 xt-screen">
     <div className="rounded-2xl border p-4 flex items-center justify-between gap-3 flex-wrap" style={panel}>
       <h2 className="text-base font-bold">招聘样本与技能需求</h2>
       <Refresh busy={market.loading || weekly.loading || filtered.loading} onRefresh={onRefresh} />
-      <div className="w-full flex flex-wrap gap-2 text-sm">
+      <div className="w-full grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,13rem)_minmax(0,9rem)_minmax(0,11rem)_max-content] gap-2 text-sm">
         <select aria-label="岗位方向" className={fields} value={family} onChange={e => { setFamily(e.target.value); selectCity('') }}>
           <option value="">全部技术方向</option>
           {options?.families.map(f => <option key={f}>{f}</option>)}
@@ -111,7 +111,7 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view, onOpenP
           <option value="">全部工作城市</option>
           {options?.city_options.map(v => <option key={v}>{v}</option>)}
         </select>
-        <button onClick={reset} className="min-h-8 px-2 text-xs underline" style={{ visibility: scope || skill || activeProvince ? 'visible' : 'hidden' }}>重置筛选</button>
+        <button onClick={reset} className="min-h-10 px-2 text-xs underline" style={{ visibility: scope || skill || activeProvince ? 'visible' : 'hidden' }}>重置筛选</button>
       </div>
     </div>
     {!changing && <ReadState name="招聘数据" source={market} />}

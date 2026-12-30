@@ -9,9 +9,17 @@ from playwright.sync_api import expect, sync_playwright
 def exercise(browser, width):
     page = browser.new_page(viewport={"width": width, "height": 700}, has_touch=width < 500)
     errors, downloads = [], []
+    initial_filters = []
+
+    def filter_positions():
+        return page.locator('main select').evaluate_all("""items => items.slice(0, 3).map(el => {
+            const {left, top, width} = el.getBoundingClientRect()
+            return [el.getAttribute('aria-label'), left, top, width]
+        })""")
+
     page.on("pageerror", lambda error: errors.append(str(error)))
     samples = {"jobs": 12, "companies": 4, "salary_samples": 0, "median_salary_k": None}
-    fixture = {"total_jobs": 12, "companies": 4, "salary_samples": 0, "families": [],
+    fixture = {"total_jobs": 12, "companies": 4, "salary_samples": 0, "families": ["人工智能应用与数据工程"],
                "skills": [{"name": f"工具{i}", "count": i} for i in range(12, 0, -1)],
                "cities": [dict(samples, city="郑州")], "city_options": ["郑州"],
                "provinces": [dict(samples, city="河南省"), dict(samples, city="北京市", jobs=5)],
@@ -48,6 +56,8 @@ def exercise(browser, width):
                 {"date": "2026-11-09", "observed_days": 0, "samples": 0, "counts": {}},
                 {"date": "2026-11-23", "observed_days": 1, "samples": 4, "counts": {"Java": 3}},
             ]})
+        if show and not initial_filters:
+            initial_filters.extend(filter_positions())
         return route.fulfill(json={"success": True, "data": fixture if show else []})
 
     page.route("**/*", respond)
@@ -61,6 +71,8 @@ def exercise(browser, width):
     panel = page.locator("main section").filter(has=page.get_by_text("城市机会地图", exact=True))
     selector = panel.get_by_label("查看省级区域下的城市")
     expect(selector).to_be_attached()
+    assert len(initial_filters) == 3
+    assert filter_positions() == initial_filters, (initial_filters, filter_positions())
     assert not downloads
     slider = page.get_by_role("slider", name="查看统计周")
     expect(slider).to_have_value("2")
