@@ -71,7 +71,30 @@ def exercise(browser, width):
     show = main.get_by_role("button", name=re.compile("^查看采集记录"))
     expect(show).to_be_visible()
     assert not any("/observations" in path for path in requested)
-    show.click()
+    article = main.locator('#xt-job-sources article').first
+    original = article.get_by_role("link")
+    expect(original).to_have_attribute("href", post["url"])
+    expect(original).to_have_attribute("target", "_blank")
+    article.scroll_into_view_if_needed()
+    for target in (original, show):
+        assert target.evaluate("""node => {
+          const r = node.getBoundingClientRect()
+          return r.height >= 44 && [r.top + 3, r.bottom - 3].every(y =>
+              node.contains(document.elementFromPoint(r.left + r.width / 2, y)))
+        }""")
+    # Exercise a tap near the icon without allowing any real external navigation.
+    original.evaluate("""node => node.addEventListener('click', e => {
+        e.preventDefault(); node.dataset.opened = 'yes'
+    }, {once:true})""")
+    if width < 500:
+        original.tap(position={"x": original.bounding_box()["width"] - 10, "y": 6})
+        expect(original).to_have_attribute("data-opened", "yes")
+        assert not any("/observations" in path for path in requested)
+        show.tap(position={"x": 10, "y": 6})
+    else:
+        original.press("Enter")
+        expect(original).to_have_attribute("data-opened", "yes")
+        show.click()
     dialog = page.get_by_role("dialog", name="岗位历史变化")
     expect(dialog).to_contain_text("暂时无法读取")
     expect(dialog).not_to_contain_text("暂无")

@@ -29,14 +29,14 @@ type SourceState = { loading: boolean; failed: boolean; data?: unknown; retry: (
 function ReadState({ source, name }: { source: SourceState; name: string }) {
   if (source.failed) return <p role="alert" className="text-sm py-2">
     {name}暂时无法更新。{source.data ? '仍显示上次读取的结果。' : ''}
-    <button className="underline ml-2" onClick={source.retry}>重试{name}</button>
+    <button className="min-h-10 underline ml-2" onClick={source.retry}>重试{name}</button>
   </p>
   if (!source.data && source.loading) return <div role="status" className="grid place-items-center min-h-56 text-sm opacity-70">正在读取{name}…</div>
   return null
 }
 
 function Refresh({ busy, onRefresh }: { busy: boolean; onRefresh: () => void }) {
-  return <button onClick={onRefresh} disabled={busy} className="text-xs border rounded-lg px-3 py-2 min-w-[6.5rem] justify-center inline-flex gap-2 items-center">
+  return <button onClick={onRefresh} disabled={busy} className="text-xs border rounded-lg px-3 py-2 min-h-10 min-w-[6.5rem] justify-center inline-flex gap-2 items-center">
     <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />{busy ? '更新中…' : '刷新数据'}
   </button>
 }
@@ -115,7 +115,7 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view, onOpenP
       </div>
     </div>
     {!changing && <ReadState name="招聘数据" source={market} />}
-    {data && !data.total_jobs && <EmptyVisual>当前没有符合条件的招聘。{scope && <button className="ml-2 underline" onClick={reset}>查看全部</button>}</EmptyVisual>}
+    {data && !data.total_jobs && <EmptyVisual>当前没有符合条件的招聘。{scope && <button className="ml-2 min-h-10 underline" onClick={reset}>查看全部</button>}</EmptyVisual>}
     {data && data.total_jobs > 0 && <div className="relative">
       {changing && <div role="status" className="absolute inset-0 z-10">
         <div className="sticky top-2 py-2 text-sm text-center rounded-xl" style={panel}>正在更新招聘样本…</div>
@@ -170,19 +170,19 @@ export default function JobseekerInsights({ refreshKey, onRefresh, view, onOpenP
           description={sources ? `共 ${sources.evidence_total} 条，展示最近采集的 ${sources.evidence.length} 条。` : undefined}
           action={<button className="min-h-8 shrink-0 underline text-xs" onClick={() => reveal(skillsRef.current)}>回到技能 ↑</button>}>
           {skill && <>
-            <button onClick={() => setSkill('')} className="mb-3 text-sm underline">取消 {skill} 筛选</button>
+            <button onClick={() => setSkill('')} className="mb-2 min-h-10 text-sm underline">取消 {skill} 筛选</button>
             <ReadState name="招聘原文" source={filtered} />
           </>}
           <div className="grid md:grid-cols-2 gap-3">{sources?.evidence.map(r => <article key={r.id}
             className="rounded-lg border p-3 min-w-0 [overflow-wrap:anywhere] flex flex-col" style={panel}>
             <a href={r.url} target="_blank" rel="noreferrer"
-              className="flex items-start justify-between gap-2 hover:underline underline-offset-4">
-              <span className="text-sm font-semibold">{r.title}</span><ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              className="-mx-3 -mt-3 min-h-[44px] flex items-center justify-between gap-2 rounded-t-lg px-3 py-2 hover:underline underline-offset-4 hover:bg-[var(--color-surface-container-low)]">
+              <span className="text-sm font-semibold">{r.title}<span className="sr-only">（新窗口打开招聘原文）</span></span><ExternalLink aria-hidden className="h-3.5 w-3.5 shrink-0" />
             </a>
-            <p className="text-xs text-[var(--color-on-surface-variant)] mt-1 mb-2">{r.company || '企业未注明'} · {r.city} · {r.salary_mid_k == null ? '暂无可比月薪' : `月薪区间中点 ${r.salary_mid_k}K`}</p>
+            <p className="text-xs text-[var(--color-on-surface-variant)] mb-2">{r.company || '企业未注明'} · {r.city} · {r.salary_mid_k == null ? '暂无可比月薪' : `月薪区间中点 ${r.salary_mid_k}K`}</p>
             <div className="flex flex-wrap gap-x-2 items-center justify-between text-xs mt-auto">
               <span className="text-[var(--color-on-surface-variant)]">{r.source} · {sourceTime(r.collected_at)}</span>
-              {r.company && <button className="xt-interactive min-h-8 underline underline-offset-4 text-[var(--color-primary)]"
+              {r.company && <button className="xt-interactive min-h-[44px] -mr-2 -my-1 px-2 rounded-md underline underline-offset-4 text-[var(--color-primary)]"
                 onClick={() => onOpenPosting(r.id, r.title)} aria-label={`查看采集记录 · ${r.title}`}>查看采集记录</button>}
             </div>
           </article>)}</div>
@@ -237,7 +237,7 @@ function OpenSourceInsights({ refreshKey, onRefresh }: Scope) {
             <thead className="opacity-75 border-b"><tr>{['序号', '仓库', '语言', '累计 Stars', '当日 Stars'].map(v => <th key={v} className="p-3 text-left whitespace-nowrap">{v}</th>)}</tr></thead>
             <tbody>{daily.repos?.map(r => <tr key={r.source_id} className="border-b last:border-0">
               <td className="p-3">{r.rank}</td>
-              <td className="p-3"><a href={r.url} target="_blank" rel="noreferrer" className="font-semibold underline">{r.source_id}</a>
+              <td className="p-3"><a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center min-h-[44px] -my-2 font-semibold underline underline-offset-4 [overflow-wrap:anywhere]">{r.source_id}</a>
                 <p className="opacity-70 mt-1 max-w-md truncate">{r.description}</p></td>
               <td className="p-3">{r.primary_language || '未注明'}</td>
               <td className="p-3">{r.stars?.toLocaleString() ?? '未公开'}</td>
@@ -248,7 +248,7 @@ function OpenSourceInsights({ refreshKey, onRefresh }: Scope) {
       </VisualCard>}
       <VisualCard title="来源仓库" description="按已采集的累计 Stars 排序。">
         <div className="grid md:grid-cols-2 gap-x-6 gap-y-2">{data.repos.map(r =>
-          <a key={r.name} href={r.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 border-b py-2 text-xs">
+          <a key={r.name} href={r.url} target="_blank" rel="noreferrer" className="flex items-center min-h-[44px] gap-2 border-b py-2 text-xs hover:underline underline-offset-4">
             <span className="flex-1 truncate font-medium">{r.name}</span>
             <span className="opacity-75">{r.language} · ★ {r.stars.toLocaleString()}</span><ArrowUpRight className="h-3.5 w-3.5" />
           </a>)}</div>

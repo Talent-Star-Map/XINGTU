@@ -69,7 +69,7 @@ export default function Trend() {
   const selectedChange = listed ?? snapshots.data?.[0]
   const history = snapshots.data || []
   const sources = { 技能热度: heat, 技术概念: topics, 薪资: pay, 候选数量: growthSeries, 潜在新岗位: candidates, 技能变化: changes }
-  const updating = Object.values(sources).some(source => source.loading)
+  const updating = status.loading || Object.values(sources).some(source => source.loading)
   const newJobsLoading = candidates.loading && !candidates.data
   const changesLoading = changes.loading && !changes.data
   const historyLoading = snapshots.loading && !snapshots.data
@@ -104,11 +104,11 @@ export default function Trend() {
               tab === 'update' ? `最近变化 ${sourceTime(sourceStatus.skill_changes)} · 最近采集 ${sourceTime(sourceStatus.observations)}` :
               `最近采集 ${sourceTime(sourceStatus.recruitment)} · 薪资 ${sourceTime(sourceStatus.salary)}`}
           </span>
-          <button className="shrink-0 underline" onClick={refresh} disabled={updating}>{updating ? '更新中…' : '刷新数据'}</button>
+          <button className="shrink-0 min-h-10 min-w-[5rem] underline" onClick={refresh} disabled={updating}>{updating ? '更新中…' : '刷新数据'}</button>
         </div>
         {Object.entries(sources).map(([name, source]) => source.failed &&
           <p key={name} role="alert" className="text-sm">{name}暂时无法更新。{source.data && '保留了上次结果。'}
-            <button onClick={source.retry} className="underline ml-2">重试{name}</button>
+            <button onClick={source.retry} className="min-h-10 underline ml-2">重试{name}</button>
           </p>)}
       </>}
 

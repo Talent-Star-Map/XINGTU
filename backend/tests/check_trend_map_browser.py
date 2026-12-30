@@ -1,4 +1,4 @@
-"""The weekly chart is keyboard and touch accessible even when the map fails."""
+"""Weekly charts, partial map failures and daily source selection on keyboard and touch."""
 import os
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -29,6 +29,18 @@ def exercise(browser, width):
             return route.continue_()
         query = parse_qs(url.query)
         show = url.path == "/api/trend/visuals" and query.get("part") == ["market"]
+        if url.path == "/api/trend/visuals" and query.get("part") == ["github"]:
+            daily = {"date": "2026-12-20", "repo_count": 2,
+                     "repos": [{"source_id": "local/one", "url": "https://example.org/one",
+                                "primary_language": " Python ", "topics": ["python", "AI"]},
+                               {"source_id": "local/two", "url": "https://example.org/two",
+                                "primary_language": "Go", "topics": ["python"]}],
+                     "skills": [{"name": "python", "count": 2}, {"name": "Go", "count": 1}] +
+                               [{"name": f"topic-{i}", "count": 1} for i in range(60)] +
+                               [{"name": "z" * 50, "count": 1}]}
+            return route.fulfill(json={"success": True, "data": {
+                "repo_count": 2, "skills": [], "repos": [], "history": [
+                    {"date": "2026-12-19", "repo_count": 1, "skills": [], "repos": []}, daily]}})
         if url.path == "/api/trend/visuals" and query.get("part") == ["weekly"]:
             return route.fulfill(json={"success": True, "data": [
                 {"date": "2026-11-02", "observed_days": 7, "samples": 10, "counts": {"Java": 4}},
@@ -91,6 +103,36 @@ def exercise(browser, width):
     expect(page.get_by_label("工作城市", exact=True)).to_have_value("郑州")
     expect(selector).to_have_value("")
     assert len(downloads) == 2 and not errors, (downloads, errors)
+    page.get_by_role("button", name="开源观察", exact=True).click()
+    panel = page.locator("main section").filter(has=page.get_by_text("GitHub每日技术观察", exact=True))
+    choice = panel.get_by_role("button", name="python：2个仓库", exact=True)
+    if width < 500:
+        choice.tap()
+    else:
+        choice.press("Space")
+    expect(choice).to_have_attribute("aria-pressed", "true")
+    panel.get_by_role("button", name="词云", exact=True).click()
+    cloud = panel.get_by_label("GitHub每日技术标签词云")
+    expect(cloud.locator("text").first).to_be_visible()
+    expect(choice).to_have_attribute("aria-pressed", "true")
+    panel.get_by_role("button", name=re.compile("查看 2 个已收录来源")).click()
+    expect(panel.get_by_role("link", name=re.compile("^local"))).to_have_count(2)
+    panel.get_by_role("button", name="回到标签 ↑").click()
+    choice.press("Enter")
+    expect(choice).to_have_attribute("aria-pressed", "false")
+    panel.locator("summary").click()
+    long_tag = panel.get_by_role("button", name=re.compile("^z{50}"))
+    long_tag.click()
+    expect(panel).to_contain_text("未保存该标签的仓库明细")
+    assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    picker = panel.get_by_label("GitHub榜单日期")
+    picker.select_option("2026-12-19")
+    expect(panel).not_to_contain_text("清除选择")
+    expect(panel).to_contain_text("当天没有")
+    picker.select_option("2026-12-20")
+    expect(cloud.locator("text").first).to_be_visible()
+    expect(choice).to_have_attribute("aria-pressed", "false")
+    assert not errors, errors
     page.close()
 
 
