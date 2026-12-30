@@ -30,6 +30,22 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(calc_skill_match_detailed(sought, actual)['match_ratio'], int(supported))
         return fit
 
+    def test_search_boundaries_preserve_adjacent_text(self):
+        import re
+        from services.skill_claims import technology_pattern, technology_words
+        for term, matches, excluded in [
+            ('Java', ['Java', 'Java17', 'Java开发', 'Java/JS'], ['JavaScript', '4Java', 'xJava']),
+            ('C', ['C语言', 'C/C++'], ['C++', 'C#', 'ObjectiveC']),
+            ('JS', ['JS', 'JS/TS'], ['Node.js', 'JSX']),
+            ('C++', ['C++17', '掌握 c++'], ['C', 'C+++']),
+            ('Python', ['Python3.12', 'Py'], ['xPython', 'Pythonic']),
+        ]:
+            token = re.compile(technology_pattern(technology_words(term)))
+            for text in matches:
+                self.assertIsNotNone(token.search(text), (term, text))
+            for text in excluded:
+                self.assertIsNone(token.search(text), (term, text))
+
     def test_broad_terms_do_not_authorize_exposure(self):
         for a, b in [('React', 'React Native'), ('Java', 'JavaScript'), ('SQL', 'NoSQL'),
                      ('Java', 'JavaEE'), ('Docker', 'Docker Compose'), ('Go', 'Gin'),

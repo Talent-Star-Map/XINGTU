@@ -14,7 +14,7 @@ from sqlalchemy import case, exists, func, literal, or_
 from sqlalchemy.orm import load_only
 from sqlalchemy.exc import SQLAlchemyError
 from services import direct_jobs
-from database import get_session, CrawledJob
+from database import engine, get_session, CrawledJob
 from services.china_regions import GROUPS, province_for_city
 from services.posting_evidence import pay_label, recruitment_filter, source_link, technology_filter
 from services.skill_claims import technology_pattern, technology_words
@@ -155,6 +155,9 @@ def _word_page(words: tuple[str, ...]) -> WordPage | None:
         with get_session() as session:
             latest = _latest_id(session)
             query = _scope_query(session, words=words, narrow=False)
+            # Computing the exact count reads all matching rows. Avoid a random
+            # table lookup for every entry of the optional recent-order index.
+            query = query.with_hint(CrawledJob, 'USE INDEX (PRIMARY)', dialect_name='mysql')
             hits = query.with_entities(CrawledJob.id, func.count().over()).order_by(
                 CrawledJob.crawl_time.desc(), CrawledJob.id
             ).limit(_WORD_LIMIT).all()
@@ -253,9 +256,10 @@ def job_stats(company: str = Query('')):
     return {'success': True, 'data': {'total': total, 'active': total, 'closed': 0, 'draft': 0, 'company': company}}
 
 
-@router.get('/locations')
-def job_locations():
-    """Offer only the cities and districts present in the searchable catalog."""
+_locations = PublicSnapshot[tuple](15)
+
+
+def _location_options():
     with get_session() as session:
         places = session.query(CrawledJob.city, CrawledJob.area).filter(
             recruitment_filter(), CrawledJob.city != ''
@@ -268,10 +272,26 @@ def job_locations():
         districts = cities.setdefault(city, set())
         if (area or '').strip():
             districts.add(area.strip())
+    return tuple((province_for_city(city) or '', city, tuple(sorted(districts)))
+                 for city, districts in sorted(cities.items()))
+
+
+@router.get('/locations')
+def job_locations():
+    """Offer only the cities and districts present in the searchable catalog."""
     return {'success': True, 'data': [
-        {'province': province_for_city(city) or '', 'city': city, 'districts': sorted(districts)}
-        for city, districts in sorted(cities.items())
+        {'province': province, 'city': city, 'districts': list(districts)}
+        for province, city, districts in _locations.get(_location_options)
     ]}
+
+
+@lru_cache(maxsize=24)
+def _public_count(words: tuple[str, ...]) -> PublicSnapshot[int]:
+    # Share identical scans in progress. A later search needs a fresh count.
+    return PublicSnapshot(0)
+
+
+CountMode = Literal['exact', 'page', 'only']
 
 
 @router.get('')
@@ -291,9 +311,11 @@ def list_jobs(
     direct_page: int = Query(0, ge=0, le=100000),
     period: JobPeriod | None = None,
     smart: bool = False,
+    count: CountMode = 'exact',
 ):
     """岗位列表。
 
+    - count: exact 返回精确分页，page 允许先看本页（有下一页时 total 可为空），only 只取市场岗位数
     - keyword: 对 标题/公司/技能 做模糊搜索
     - smart: 完整技术名按单词和技术别名查找，如 Java 不会命中 JavaScript
     - skill:   完整匹配技能标签，忽略大小写，避免 Java 命中 JavaScript
@@ -306,12 +328,12 @@ def list_jobs(
     window = job_window(period)
     words = technology_words(keyword.strip()) if smart else ()
     result = _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district,
-                          window, words)
+                          window, words, count)
     if smart and keyword.strip() and not ids:
         result['data'] = [search_card(card, keyword.strip(), words) for card in result['data']]
     if window and not ids:
         result['period'] = period
-    if direct_page and page == 1 and not (ids or skill or city or company):
+    if count != 'only' and direct_page and page == 1 and not (ids or skill or city or company):
         response.headers['Cache-Control'] = 'private, no-store'
         try:
             with get_session() as session:
@@ -324,8 +346,96 @@ def list_jobs(
     return result
 
 
+@lru_cache(maxsize=1)
+def _can_page_first(engine) -> bool:
+    # This is an optional, manually installed optimization. Before installation
+    # a page-only lookup may still scan the whole table, then count it twice.
+    if engine.dialect.name != 'mysql':
+        return False
+    try:
+        with engine.connect() as connection:
+            keys = connection.exec_driver_sql('SHOW INDEX FROM jobs').mappings()
+            parts = sorted((r['Seq_in_index'], r['Column_name'], r['Collation']) for r in keys
+                           if r['Key_name'] == 'ix_jobs_market_recent' and r.get('Visible', 'YES') == 'YES')
+        return parts[:3] == [(1, 'data_type', 'A'), (2, 'crawl_time', 'D'), (3, 'id', 'A')]
+    except SQLAlchemyError:
+        logging.getLogger(__name__).warning('Could not inspect job order index, using exact pagination')
+        return False
+
+
+_RECENT_PROBE = 2048
+
+
+def _ordered_ids(query, offset, size):
+    return query.with_entities(CrawledJob.id).order_by(
+        CrawledJob.crawl_time.desc(), CrawledJob.id
+    ).offset(offset).limit(size + 1)
+
+
+def _recent_probe(query, offset, size):
+    """Return a proven page or None when a wider search is needed."""
+
+    # Looking up titles and JSON via a secondary index is fast for common
+    # searches but expensive for a miss. A partial prefix proves that this
+    # page is full only when we find the following row too.
+    if offset + size < _RECENT_PROBE:
+        boundary = query.session.query(CrawledJob.id, CrawledJob.crawl_time).filter(
+            recruitment_filter()
+        ).order_by(CrawledJob.crawl_time.desc(), CrawledJob.id).offset(_RECENT_PROBE - 1).first()
+        if not boundary:
+            return _ordered_ids(query, offset, size).all()
+        t, i = boundary.crawl_time, boundary.id
+        if t is None:
+            prefix = or_(CrawledJob.crawl_time.isnot(None), CrawledJob.id <= i)
+        else:
+            prefix = or_(CrawledJob.crawl_time > t, (CrawledJob.crawl_time == t) & (CrawledJob.id <= i))
+        rows = _ordered_ids(query.filter(prefix), offset, size).all()
+        if len(rows) > size:
+            return rows
+    return None
+
+
+def _first_word_ids(words, size, probe):
+    if probe and _word_window(words).peek() is None:
+        with get_session() as session:
+            rows = _recent_probe(_scope_query(session, words=words, narrow=False), 0, size)
+            if rows is not None:
+                return (None if len(rows) > size else len(rows)), tuple(r.id for r in rows)
+    # Readers of an uncommon term share the same full search across both
+    # list sizes. Release the probe connection before joining an in-flight read.
+    hits = _word_page(words)
+    return (hits.total, hits.ids) if hits is not None else None
+
+
+def _page_ids(query, offset, size, sort, first, search_text):
+    if first:
+        rows = _recent_probe(query, offset, size) if search_text else _ordered_ids(query, offset, size).all()
+        if rows is None:
+            rows = _ordered_ids(query, offset, size).with_hint(
+                CrawledJob, 'USE INDEX (PRIMARY)', dialect_name='mysql'
+            ).all()
+        total = None if len(rows) > size else offset + len(rows)
+        ids = [row.id for row in rows[:size]]
+    else:
+        # Sort only the keys, without carrying descriptions into the temporary table.
+        columns = [CrawledJob.id, CrawledJob.crawl_time, func.count().over().label('matched')]
+        if sort != 'match':
+            disclosed = (CrawledJob.salary_min >= 1000) & (CrawledJob.salary_max >= CrawledJob.salary_min)
+            columns.append(case((disclosed, CrawledJob.salary_min)).label('pay'))
+        hits = query.with_entities(*columns).subquery().c
+        keys = query.session.query(hits.id, hits.matched)
+        if sort != 'match':
+            keys = keys.order_by(hits.pay.is_(None), hits.pay.desc() if sort == 'salary-desc' else hits.pay.asc())
+        rows = keys.order_by(hits.crawl_time.desc(), hits.id).offset(offset).limit(size).all()
+        ids = [row.id for row in rows]
+        total = rows[0].matched if rows else 0
+    if not ids and offset:
+        total = query.order_by(None).with_entities(func.count(CrawledJob.id)).scalar()
+    return ids, total
+
+
 def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district,
-                 window=None, words=()):
+                 window=None, words=(), count='exact'):
     # ids 模式：忽略分页与筛选
     if ids:
         try:
@@ -339,16 +449,16 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
 
     keyword, skill, city = keyword.strip(), skill.strip(), city.strip()
     offset = (page - 1) * size
-    simple = not window and not any((skill, city, company, province, exact_city, district)) and sort == 'match'
+    first = count == 'page' and sort == 'match' and _can_page_first(engine)
+    global_scope = not any((window, skill, city, company, province, exact_city, district))
+    simple = global_scope and count != 'only' and sort == 'match'
     cached = None
-    if simple and not keyword and offset + size <= MAX_PAGE_SIZE:
+    if simple and not first and not keyword and offset + size <= MAX_PAGE_SIZE:
         cached = _landing_jobs()
     # A withdrawal before the offset shifts every subsequent page.
     # Only the first technology page can be checked without scanning earlier results.
     elif simple and words and page == 1 and size <= _WORD_LIMIT:
-        hits = _word_page(words)
-        if hits is not None:
-            cached = hits.total, hits.ids
+        cached = _first_word_ids(words, size, first)
     if cached is not None:
         total, recent = cached
         requested = recent[offset:offset + size]
@@ -356,12 +466,13 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
         # visibility on current rows, refilling a short page through live SQL.
         cards = load_jobs_by_ids(list(requested), include_description=False, scope={'words': words})
         if len(cards) == len(requested):
-            return {'success': True, 'data': cards, 'total': total, 'page': page, 'size': size}
+            return {'success': True, 'data': cards, 'total': total, 'page': page, 'size': size,
+                    **({'has_more': total is None or total > size} if first else {})}
 
     session = get_session()
     try:
         query = _scope_query(session, keyword=keyword, province=province, exact_city=exact_city,
-                             district=district, window=window, words=words)
+                             district=district, window=window, words=words, narrow=count != 'only' and not first)
 
         if skill:
             query = query.filter(_tag_matches(session, _like_escape(skill)))
@@ -374,21 +485,18 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
         if company:
             query = query.filter(CrawledJob.company_name == company)
 
-        # Limit the sort to matching keys and the selected ordering fields.
-        # Keep the full count on the same snapshot and fetch only the visible cards.
-        columns = [CrawledJob.id, CrawledJob.crawl_time, func.count().over().label('matched')]
-        if sort != 'match':
-            disclosed = (CrawledJob.salary_min >= 1000) & (CrawledJob.salary_max >= CrawledJob.salary_min)
-            columns.append(case((disclosed, CrawledJob.salary_min)).label('pay'))
-        hits = query.with_entities(*columns).subquery().c
-        keys = session.query(hits.id, hits.matched)
-        if sort != 'match':
-            keys = keys.order_by(hits.pay.is_(None), hits.pay.desc() if sort == 'salary-desc' else hits.pay.asc())
-        page_rows = keys.order_by(hits.crawl_time.desc(), hits.id).offset(offset).limit(size).all()
-        page_ids = [row.id for row in page_rows]
-        total = page_rows[0].matched if page_rows else 0
-        if not page_rows and offset:
-            total = query.order_by(None).with_entities(func.count(CrawledJob.id)).scalar()
+        if count == 'only':
+            def read_count():
+                return query.with_entities(func.count(CrawledJob.id)).scalar()
+
+            # Only unrestricted browse and dictionary terms are public keys.
+            # No connection has been checked out by waiting readers.
+            if global_scope and (not keyword or words):
+                total = _public_count(words).get(read_count)
+            else:
+                total = read_count()
+            return {'success': True, 'data': [], 'total': total, 'page': page, 'size': size}
+        page_ids, total = _page_ids(query, offset, size, sort, first, bool(keyword or skill))
         jobs = {}
         if page_ids:
             jobs = {job.id: job for job in session.query(CrawledJob).options(_SUMMARY).filter(
@@ -399,6 +507,7 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
             # 列表不返回 description 全文，首屏更快（详情页走 /api/jobs/{id}）
             'data': [_format_job(jobs[i], include_description=False) for i in page_ids if i in jobs],
             'total': total,
+            **({'has_more': total is None} if first else {}),
             'page': page,
             'size': size,
         }

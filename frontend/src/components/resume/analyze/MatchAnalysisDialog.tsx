@@ -65,7 +65,7 @@ export default function MatchAnalysisDialog({ resumeId, resumeTitle, hasSkills =
     const timer = window.setTimeout(async () => {
       timeout = window.setTimeout(() => op.abort(), 12000)
       try {
-        const params = new URLSearchParams({ page: '1', size: '8', keyword: keyword.trim(), smart: 'true' })
+        const params = new URLSearchParams({ page: '1', size: '8', keyword: keyword.trim(), smart: 'true', count: 'page' })
         const r = await fetch('/api/jobs?' + params, { signal: op.signal })
         const d = await r.json()
         if (!r.ok || !d.success || !Array.isArray(d.data)) throw new Error()

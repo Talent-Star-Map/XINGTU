@@ -71,7 +71,7 @@ def technology_words(keyword: str) -> tuple[str, ...]:
 
 def technology_pattern(words: tuple[str, ...]) -> str:
     # JS in Node.js and C in C# / C++ are not separate terms. Allow Java17.
-    return r'(?i)(?:^|[^a-z0-9.])(?:' + '|'.join(map(re.escape, words)) + r')(?:$|[^a-z+#])'
+    return r'(?i)(?<![a-z0-9.])(?:' + '|'.join(map(re.escape, words)) + r')(?![a-z+#])'
 
 
 def forms(name: str) -> tuple[str, ...]:

@@ -40,7 +40,7 @@ export interface Recommendation {
 
 interface Props {
   jobs: JobSummary[]
-  total: number
+  total: number | null
   direct?: DirectResults
   directError?: boolean
   directPage: number
@@ -159,6 +159,7 @@ export default function JobSelector({
         <p role="status" className="xt-muted tabular-nums min-w-32">
           {loading ? (recommended ? '正在匹配技能…' : '正在查找岗位…') : error ? '' : recommended
             ? `推荐 ${total} 个岗位${coverage ? ' · 有技能标签的市场岗位 ' + coverage.tagged.toLocaleString() + ' 个' : ''}`
+            : total === null ? `${hasDirect ? '含企业直招 · ' : ''}本页 ${jobs.length} 个市场岗位`
             : hasDirect ? (total ? `含企业直招 · 市场岗位 ${total.toLocaleString()} 个` : '来自认证企业的直招岗位')
             : `共 ${total.toLocaleString()} 个岗位`}
         </p>
