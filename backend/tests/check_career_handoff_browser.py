@@ -29,8 +29,13 @@ def exercise_entry(browser):
     expect(dock).to_be_focused()
     expect(page.locator(".xiaogui-character")).to_have_count(0)
     assert not calls, calls
-    page.locator("a[href='/login/enterprise']").click()
-    expect(page.locator("#auth-account")).to_be_visible()
+    page.locator("a[href='/login/enterprise']").press("Enter")
+    # Entering text via keyboard or autofill must not wait on the background animation.
+    account = page.locator("#auth-account")
+    account.focus()
+    page.keyboard.type("team@example.org")
+    expect(account).to_have_value("team@example.org")
+    expect(page.locator(".auth-overlay")).to_have_css("opacity", "1")
     expect(page.locator(".xiaogui-character")).to_have_count(0)
     page.close()
 

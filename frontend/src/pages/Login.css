@@ -6,6 +6,7 @@
   scroll-padding:12px 0 20px;
 }
 .role-select[data-auth-route="login"] .auth-overlay{visibility:visible}
+.role-select[data-auth-route="login"] .auth-overlay:focus-within{opacity:1!important;pointer-events:auto}
 .role-select[data-auth-route="login"][data-auth-ready="true"] .auth-overlay{pointer-events:auto}
 .role-select .auth-stage{
   min-height:100%;display:flex;align-items:center;justify-content:center;

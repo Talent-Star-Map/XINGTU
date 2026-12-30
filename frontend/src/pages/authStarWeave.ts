@@ -62,13 +62,14 @@ export function createAuthStarWeave(viewport: HTMLDivElement, ctx: CanvasRenderi
       started = time
       duration = Math.max(1, Math.abs(target - from) * (target ? 220 : 160))
     }
-    amount = reduced || time >= started + duration ? target : mix(from, target, smooth((time - started) / duration))
+    // Keyboard and autofill can reach a field before the visual transition ends.
+    const entered = target === 1 && amount < 1 && overlay?.contains(document.activeElement)
+    amount = reduced || entered || time >= started + duration ? target : mix(from, target, smooth((time - started) / duration))
     if (amount > 0 || target) geometry()
     const reveal = smooth((amount - .34) / .58)
     const ready = target === 1 && reveal > .88
     if (overlay && overlay.style.opacity !== String(reveal)) overlay.style.opacity = String(reveal)
     if (viewport.dataset.authReady !== String(ready)) viewport.dataset.authReady = String(ready)
-    if (overlay && overlay.inert === ready) overlay.inert = !ready
     if (target === 0 && amount < .001) {
       outer = null; points = []
     }
