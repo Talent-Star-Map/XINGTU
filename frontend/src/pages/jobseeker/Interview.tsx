@@ -36,6 +36,47 @@ function explain(e:unknown, fallback:string) {
   return e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) && e.message.length <= 160 ? e.message : fallback
 }
 
+type Prompt = { title:string; hint:string }
+
+function Warmup({ role, close }:{ role:string; close:()=>void }) {
+  const [cards, setCards] = useState<Prompt[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!role) return
+    const ctrl = new AbortController()
+    let current = true
+    const timeout = window.setTimeout(() => ctrl.abort(), 8000)
+    request('warmup', {role}, ctrl.signal).then(({ questions }) => {
+      if (!Array.isArray(questions)) throw new Error()
+      if (current) setCards(questions)
+    }).catch(() => { if (current) setFailed(true) }).finally(() => clearTimeout(timeout))
+    return () => { current = false; clearTimeout(timeout); ctrl.abort() }
+  }, [role, attempt])
+
+  return <ActionDialog label="面试练习题" onClose={close}>
+    <div className="iv-dialog iv-warmup">
+      <div className="iv-row"><h2>面试练习题</h2><button className="iv-btn" onClick={close}>返回</button></div>
+      <p>自己练习即可，无需开麦或开摄像头，不记录回答，也不评分。</p>
+      <section><strong>热身</strong>
+        <h3>讲一件你亲手解决过的难题。你做了什么，结果怎样？</h3>
+        <details><summary>答题提示</summary><p>用一句话交代难点，讲清你自己的选择，再用前后变化说明效果。</p></details>
+      </section>
+      {!role ? <p>填写目标岗位后，可以在这里查看对应的专项题。</p>
+        : failed ? <div className="iv-error" role="alert">专项题暂时没加载出来，仍可练习热身题。
+          <button className="iv-link" onClick={() => {setFailed(false); setAttempt(n => n + 1)}}>重新加载专项题</button></div>
+        : !cards ? <p role="status">正在查找岗位练习题…</p>
+        : !cards.length ? <p role="status">暂时没有“{role}”的专项题。练习时可以结合该岗位的一项要求来回答。</p>
+        : <section><strong>星图自编题 · {role}</strong>
+          {cards.map(({title,hint}, index) => <div key={index}>
+            <h3>{index + 1}. {title}</h3>
+            {hint && <details><summary>答题提示</summary><p>{hint}</p></details>}
+          </div>)}
+        </section>}
+    </div>
+  </ActionDialog>
+}
+
 export default function Interview() {
   const { params, setPage, beforeLeave } = JSNav.use()
   const [stage, setStage] = useState<'setup' | 'session' | 'report'>('setup')
@@ -54,6 +95,7 @@ export default function Interview() {
   const [retryTurn, setRetryTurn] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [finishOpen, setFinishOpen] = useState(false)
+  const [warmupRole, setWarmupRole] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [profileError, setProfileError] = useState('')
   const [profileLoading, setProfileLoading] = useState(true)
@@ -421,6 +463,9 @@ export default function Interview() {
     : speaking ? '面试官正在说话' : busy ? '正在准备题目' : retryTurn ? '等待重新提交'
     : inRoom && !autoMic ? '麦克风已暂停' : media.listening ? '正在聆听' : media.allowed ? '设备已就绪' : '尚未开启设备'
   const support = media.support
+  const voiceUnavailable = support === 'offline' || support === 'unsupported'
+  const atDeviceCheck = checking && !camera
+  const previewPractice = <button className="iv-link" aria-haspopup="dialog" onClick={() => setWarmupRole(role.trim())}>先看练习题，无需开麦</button>
   const enabled = !busy && !media.loading && !media.processing && !!role.trim() &&
     support === 'available' && (!camera || media.allowed)
   const label = media.loading ? '正在检查设备…' : media.processing ? '正在核验声音…'
@@ -438,10 +483,11 @@ export default function Interview() {
         <h1 tabIndex={-1} ref={heading}>{checking ? '把下一场面试，提前练好' : inRoom ? '模拟面试' : '面试反馈'}</h1>
       </div>
       {inRoom && <span className="iv-time">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2,'0')}</span>}
-      {stage !== 'report' && <button aria-label="声音设置" className="iv-btn" aria-haspopup="dialog"
+      {stage !== 'report' && support === 'available' && <button aria-label="声音设置" className="iv-btn" aria-haspopup="dialog"
         disabled={busy || media.processing || media.loading || !!media.challenge}
         onClick={() => { stopVoice(); setSettingsOpen(true) }}><Settings2 size={17}/><span>{audioMode}</span></button>}
     </header>
+    {warmupRole !== null && <Warmup role={warmupRole} close={() => setWarmupRole(null)}/>}
     {settingsOpen && <ActionDialog label="声音设置" onClose={() => {stopVoice(); setSettingsOpen(false)}}>
       <div className="iv-dialog">
         <h2>声音设置</h2>
@@ -495,24 +541,29 @@ export default function Interview() {
               {!!role.trim() && <Check aria-hidden size={16} className="xt-check-icon"/>}
             </div>
           </label>
-          <button className="iv-link" aria-expanded={pickerOpen} onClick={() => setPickerOpen(open => !open)}>
-            {pickerOpen ? '收起岗位图谱' : '从岗位图谱选择'}</button>
-          {pickerOpen && <GraphRolePicker value={role} onChange={value => { selectRole(value); setPickerOpen(false) }}/>}
-          {profileError ? <div role="alert" className="iv-error">{profileError}
-            <button className="iv-link" onClick={() => setProfileRevision(v => v + 1)}>重新读取资料</button></div>
-            : <div className="iv-sources">
-              {posting && <div><span>所选岗位</span><span>{posting.company || '按原招聘信息准备'}</span></div>}
-              <div><span>个人资料</span><span>{profileLoading ? '正在读取…' : profileInfo?.profile_available ? '已关联' : '暂无，可直接练习'}</span></div>
-              <div><span>最近简历</span><span>{profileLoading ? '正在读取…' : profileInfo?.resume_title || '暂无，按岗位要求练习'}</span></div>
-            </div>}
-          <div className="iv-row iv-count"><span>主问题数量</span>
-            <div role="group" aria-label="主问题数量">{[6,7,8].map(n => <button key={n} className="iv-btn" aria-pressed={targetCount === n}
-              onClick={() => setTargetCount(n)} style={targetCount === n ? primary : surface}>{n} 道</button>)}</div>
+          <div className="iv-row iv-options">
+            <button className="iv-link" aria-expanded={pickerOpen} onClick={() => setPickerOpen(open => !open)}>
+              {pickerOpen ? '收起岗位图谱' : '从岗位图谱选择'}</button>
+            {support === 'available' && !camera && !media.loading && !media.error && previewPractice}
           </div>
-          {!media.challenge && !media.enrolled && <p className="iv-hint">开始后将结合你的经历、岗位要求和题库提问。请在安静的环境佩戴耳机，听完问题后直接回答。</p>}
+          {pickerOpen && <GraphRolePicker value={role} onChange={value => { selectRole(value); setPickerOpen(false) }}/>}
+          {!voiceUnavailable && <>
+            {profileError ? <div role="alert" className="iv-error">{profileError}
+              <button className="iv-link" onClick={() => setProfileRevision(v => v + 1)}>重新读取资料</button></div>
+              : <div className="iv-sources">
+                {posting && <div><span>所选岗位</span><span>{posting.company || '按原招聘信息准备'}</span></div>}
+                <div><span>个人资料</span><span>{profileLoading ? '正在读取…' : profileInfo?.profile_available ? '已关联' : '暂无，可直接练习'}</span></div>
+                <div><span>最近简历</span><span>{profileLoading ? '正在读取…' : profileInfo?.resume_title || '暂无，按岗位要求练习'}</span></div>
+              </div>}
+            <div className="iv-row iv-count"><span>主问题数量</span>
+              <div role="group" aria-label="主问题数量">{[6,7,8].map(n => <button key={n} className="iv-btn" aria-pressed={targetCount === n}
+                onClick={() => setTargetCount(n)} style={targetCount === n ? primary : surface}>{n} 道</button>)}</div>
+            </div>
+            {!media.challenge && !media.enrolled && <p className="iv-hint">开始后将结合你的经历、岗位要求和题库提问。请在安静的环境佩戴耳机，听完问题后直接回答。</p>}
+          </>}
           {support === 'loading' ? <p role="status" className="iv-hint">正在检查语音服务…</p> :
-            support === 'unsupported' ? <div className="iv-error" role="alert">当前浏览器不支持声音核验。请用支持中文语音识别的 Chrome 或 Edge 打开星图的安全网址。</div>
-            : support === 'offline' ? <div className="iv-error" role="alert"><span>声音核验暂不可用，摄像头和麦克风未开启。</span>
+            support === 'unsupported' ? <div className="iv-error" role="alert">当前浏览器不支持声音核验，可以先看练习题。语音面试请用支持中文语音识别的 Chrome 或 Edge 打开星图的安全网址。</div>
+            : support === 'offline' ? <div className="iv-error" role="alert"><span>声音核验暂不可用，可以先按岗位练习，无需开麦或开摄像头。</span>
               <button className="iv-link" onClick={media.recheck}>重新检查服务</button></div>
             : !camera && <p className="iv-small">检查设备需使用摄像头和麦克风。画面仅在本机检测。语音转写可能使用浏览器厂商的在线服务，星图接收分段录音做声音比对，不保存录音。结束时释放本次声音样本，异常退出后按会话时限清理。核验仅用于练习。</p>}
         </div>}
@@ -540,7 +591,7 @@ export default function Interview() {
               <button onClick={turnOff} aria-label="关闭摄像头" title="同时关闭麦克风"><CameraOff size={17}/></button>
             </div>
           </div>
-          {media.loading && <div role="status" className="iv-row iv-notice"><Loader2 size={16} className="animate-spin"/>正在检查设备…
+          {media.loading && !atDeviceCheck && <div role="status" className="iv-row iv-notice"><Loader2 size={16} className="animate-spin"/>正在检查设备…
             <button className="iv-link" onClick={turnOff}>取消</button></div>}
           {camera && !media.loading && <div className="iv-notice">
             <p role="status">{media.vision.allowed
@@ -553,7 +604,7 @@ export default function Interview() {
                 <button disabled={media.processing || media.loading} onClick={media.newChallenge} className="iv-link">更换口令</button></div>
             </div>}
           </div>}
-          {media.error && <div role="alert" className="iv-error">{media.error}</div>}
+          {media.error && !atDeviceCheck && <div role="alert" className="iv-error">{media.error}</div>}
           {inRoom && !camera && !media.loading && <button className="iv-btn" onClick={media.prepare}>
             <Camera size={17}/>重新检查设备</button>}
         </>}
@@ -588,8 +639,12 @@ export default function Interview() {
           })}
         </section>}
         <footer className="iv-actions" style={surface}>
-          {checking ? (support === 'offline' || support === 'unsupported'
-            ? <button className="iv-btn" onClick={() => setPage('learning')}>去学习中心</button>
+          {atDeviceCheck && !media.loading && media.error && <div role="alert" className="iv-error">{media.error}{previewPractice}</div>}
+          {atDeviceCheck && media.loading ? <>
+            <span role="status" className="iv-notice">正在检查设备…</span>
+            <button className="iv-btn" onClick={turnOff}>取消</button>
+          </> : checking ? (voiceUnavailable
+            ? <button className="iv-btn" aria-haspopup="dialog" onClick={() => setWarmupRole(role.trim())} style={primary}>先看练习题</button>
             : <button className="iv-btn" disabled={!enabled} onClick={startRoom} style={primary}>
               {media.loading || media.processing ? <Loader2 size={16} className="animate-spin"/> : <Video size={16}/>}{label}</button>)
           : inRoom ? <>

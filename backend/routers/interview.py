@@ -167,6 +167,21 @@ def bootstrap(me: dict = Depends(require_jobseeker)):
     except Exception:
         raise HTTPException(503, '个人资料暂时无法读取，请稍后重试') from None
 
+class WarmupRequest(BaseModel):
+    role: str = Field(default='', max_length=120)
+
+
+@router.post('/warmup')
+def warmup(req: WarmupRequest, me: dict = Depends(require_jobseeker)):
+    """Practice at a glance, independent of candidate data and voice sessions."""
+    from services.interview_context import retrieve_questions
+    try:
+        questions = retrieve_questions(req.role, [], limit=2, original_only=True) if req.role.strip() else []
+        return {'questions': [{'title': q['title'], 'hint': q.get('answer') or ''} for q in questions]}
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise HTTPException(503, '岗位练习题暂时无法读取') from None
+
+
 @router.post('/prepare')
 def prepare_interview(req: PrepareRequest, me: dict = Depends(require_jobseeker)):
     from services.interview_context import prepare

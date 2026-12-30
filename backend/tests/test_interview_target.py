@@ -16,7 +16,7 @@ os.environ.update(DATABASE_URL='sqlite:///:memory:', JWT_SECRET=uuid4().hex + uu
 
 import database as db
 from services import interview_context as ic
-from routers.interview import PrepareRequest, prepare_interview
+from routers.interview import PrepareRequest, WarmupRequest, prepare_interview, warmup
 
 
 @compiles(LONGTEXT, 'sqlite')
@@ -101,6 +101,32 @@ class InterviewIntent(unittest.TestCase):
         with self.connect.begin() as session:
             session.get(db.CrawledJob, job_id).source = 'ai_discovered'
         self.assertEqual(ic.skill_evidence('JS 前端开发', job_id), [])
+
+    def test_warmup_never_reads_profile_or_starts_an_interview(self):
+        with patch.object(ic, 'read_profile', side_effect=AssertionError), \
+             patch.object(ic, 'get_session', side_effect=AssertionError), patch.object(ic, 'ROOMS', {}) as rooms:
+            cards = warmup(WarmupRequest(role='JavaScript'), {})['questions']
+            self.assertEqual(len(cards), 2)
+            self.assertTrue(all(set(q) == {'title', 'hint'} for q in cards))
+            self.assertTrue(all(q['hint'] and 'Java' not in q['title'] for q in cards))
+            for role in ('', '电气工程师'):
+                self.assertEqual(warmup(WarmupRequest(role=role), {}), {'questions': []})
+            self.assertEqual(rooms, {})
+
+    def test_warmup_shows_only_reviewed_original_questions(self):
+        import json
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            bank = Path(directory) / 'questions.json'
+            row = dict(role='前端开发', source='内部', title='不可公开', answer='仅供校对',
+                       license='project-authored', review_status='approved')
+            bank.write_text(json.dumps([
+                dict(row, license='unknown'), dict(row, review_status='pending'), dict(row, source=''),
+                dict(row, title='可以练习', answer='提醒'),
+            ]), encoding='utf8')
+            with patch.object(ic, 'BANK_PATH', bank):
+                self.assertEqual(warmup(WarmupRequest(role='前端'), {}),
+                                 {'questions': [{'title': '可以练习', 'hint': '提醒'}]})
 
     def test_prepared_plan_keeps_technical_questions_on_target(self):
         with patch.object(ic, 'read_profile', return_value={'skills': ['Java', '产品']}):

@@ -39,7 +39,7 @@ def _topics(role):
     return terms
 
 
-def retrieve_questions(role, skills, limit=8):
+def retrieve_questions(role, skills, limit=8, *, original_only=False):
     title = role.strip().casefold()
     topics = _topics(title)
     areas = {key for key in _AREAS if key in title}
@@ -52,6 +52,8 @@ def retrieve_questions(role, skills, limit=8):
     known = {family(skill) for skill in split_labels(skills)}
     scored = []
     for row in load_bank():
+        if original_only and row.get('license') != 'project-authored':
+            continue
         track = row.get('role', '').strip().casefold()
         tags = {family(skill) for skill in split_labels(row.get('tags'))}
         required = _topics(track)

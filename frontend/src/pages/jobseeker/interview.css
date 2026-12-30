@@ -39,7 +39,7 @@
 .iv-role svg {position:absolute; right:1rem; color:var(--color-primary)}
 .iv-role input,.iv-dialog select {width:100%; min-width:0; background:var(--color-surface); border-radius:.75rem; border:1px solid var(--color-outline-variant); padding:.7rem 2.5rem .7rem .9rem; font-size:1rem; font-weight:400}
 .iv-link {justify-self:start; font-weight:600; color:var(--color-primary); min-height:2rem; text-decoration:underline; text-underline-offset:.25rem}
-.iv-role + .iv-link {margin-top:-.7rem}
+.iv-options {margin-top:-.7rem; gap:.25rem 1.1rem}
 .iv-sources {background:var(--color-surface-container-low); padding:.8rem 1rem; border-radius:.75rem}
 .iv-sources > div {display:flex; justify-content:space-between; gap:1rem}
 .iv-sources > div > span:first-child {flex:none; color:var(--color-on-surface-variant)}
@@ -65,6 +65,7 @@
 .iv-error {border-radius:.75rem; padding:.75rem; color:var(--color-error); background:color-mix(in srgb,var(--color-error) 8%,transparent)}
 .iv-actions {position:sticky; z-index:1; bottom:0; margin: auto calc(-1 * var(--iv-pad)) 0; padding:.8rem var(--iv-pad) max(.8rem,env(safe-area-inset-bottom)); border-top:1px solid}
 .iv-actions:empty {display:none}
+.iv-actions > .iv-error {flex:1 1 100%; gap:.25rem .8rem; padding:.45rem .7rem; max-height:25dvh; overflow:auto}
 .iv-actions > button {flex:1 0 auto}
 .iv-actions > button[aria-label] {flex-grow:0}
 .iv-question > p {min-height:3.4em;margin-top:.7rem; font-weight:540; font-size:clamp(1rem,1.65vw,1.2rem); line-height:1.7; white-space:pre-wrap}
@@ -75,6 +76,13 @@
 .iv-dialog {padding:1.25rem; width:min(23rem,calc(100vw - 1.5rem)); font-size:.875rem}
 .iv-dialog .iv-row {justify-content:flex-end}
 .iv-dialog select {padding-right:.5rem}
+.iv-dialog.iv-warmup {width:min(29rem,calc(100vw - 1.5rem))}
+.iv-warmup .iv-row {justify-content:space-between}
+.iv-warmup section {border-top:1px solid var(--color-outline-variant); padding-top:.8rem}
+.iv-warmup strong,.iv-warmup summary {color:var(--color-primary)}
+.iv-warmup h3 {font-weight:600; font-size:.96rem; margin-top:.55rem}
+.iv-warmup summary {cursor:pointer; padding-block:.45rem; width:fit-content}
+.iv-warmup details p {padding-bottom:.45rem}
 .xt-practice[data-stage=report] {max-width:52rem}
 .xt-practice[data-stage=report] .iv-split {grid-template-columns:minmax(0,1fr)}
 .iv-results article {padding:1rem; border:1px solid; border-radius:.75rem; line-height:1.8; white-space:pre-wrap}

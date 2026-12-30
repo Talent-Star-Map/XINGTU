@@ -36,6 +36,9 @@ def mock(route):
         from urllib.parse import unquote
         transcript = unquote(route.request.headers['x-interview-transcript'])
         data = {'accepted':True,'text':transcript,'reason':''}
+    elif path == '/api/interview/warmup':
+        assert route.request.post_data_json in ({'role': '前端开发工程师'}, {'role': 'Web前端开发'})
+        data = {'questions': [{'title': '页面首次加载很慢，你会如何定位？', 'hint': '网络瀑布'}]}
     elif path == '/api/interview/prepare': data = {'context_id':'offline-context','target_questions':7,'resume_title':'我的前端简历','job_evidence_count':3,'question_bank_count':5}
     elif path == '/api/interview/conversation':
         body = route.request.post_data_json
@@ -59,7 +62,7 @@ try:
         page.on('pageerror', lambda err: errors.append(str(err)))
         page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
         page.route(origin + '/api/**', mock)
-        page.add_init_script("localStorage.setItem('xingtu_token','offline-test');localStorage.setItem('xingtu_role','jobseeker')")
+        page.add_init_script("localStorage.setItem('xingtu_token','offline-test');localStorage.setItem('xingtu_role','jobseeker');localStorage.setItem('xingtu_user',JSON.stringify({id:11,role:'jobseeker'}))")
         page.add_init_script(path=Path(__file__).with_name('interview_devices.js'))
 
         def button(name):
@@ -70,7 +73,22 @@ try:
             assert page.evaluate('interviewQA.processed')
             page.evaluate("([s,n]) => interviewQA.say(s,n)", [text,seconds])
 
+        page.route(origin + '/api/interview/audio/status', lambda r: r.fulfill(
+            json={'configured': False, 'speaker_configured': False}), times=1)
         page.goto(origin+'/#/interview')
+        preview = button('先看练习题')
+        expect(page.get_by_role('textbox', name='目标岗位')).to_have_value('前端开发工程师')
+        expect(button('声音设置')).to_have_count(0)
+        expect(button('同意本次声音核验并检查设备')).to_have_count(0)
+        preview.click()
+        practice = page.get_by_role('dialog', name='面试练习题')
+        expect(practice).to_contain_text('页面首次加载')
+        expect(practice.get_by_text('网络瀑布')).to_be_hidden()
+        practice.locator('summary').last.click()
+        expect(practice.get_by_text('网络瀑布')).to_be_visible()
+        page.keyboard.press('Escape')
+        expect(preview).to_be_focused()
+        button('重新检查服务').click()
         consent = button('同意本次声音核验并检查设备')
         expect(consent).to_be_visible()
         expect(page.get_by_text('我的前端简历',exact=True)).to_be_visible()
@@ -118,7 +136,18 @@ try:
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.evaluate('interviewQA.deny=true')
         consent.click()
-        expect(page.get_by_role('alert')).to_contain_text('权限')
+        page.set_viewport_size({'width': 320, 'height': 660})
+        denial = page.get_by_role('alert')
+        expect(denial).to_contain_text('权限')
+        assert denial.evaluate("""el => {
+          const r = el.getBoundingClientRect()
+          return r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))
+        }""")
+        attempts = page.evaluate('interviewQA.cameraCalls + interviewQA.micCalls')
+        denial.get_by_role('button', name='先看练习题，无需开麦').click()
+        expect(practice).to_contain_text('页面首次加载')
+        button('返回').click()
+        assert attempts == page.evaluate('interviewQA.cameraCalls + interviewQA.micCalls')
         assert not errors, errors
         browser.close()
     print('PASS: explicit consent, role selection, real local RNNoise and presence detection, seven answers, report, device cleanup and mobile denial')
