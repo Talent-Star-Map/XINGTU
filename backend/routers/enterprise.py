@@ -1,6 +1,7 @@
 """企业招聘管理、候选匹配和沟通。"""
 from fastapi import APIRouter, Query, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
+from hashlib import sha256
 from typing import Optional
 from sqlalchemy import func, text
 import bisect
@@ -8,11 +9,11 @@ import json
 
 from auth_guard import require_enterprise, require_admin
 from services.enterprise_verification import VerificationSubmission, submit, require_approved_enterprise, lock_enterprise
-from database import get_session, CrawledJob, Job, Jobseeker, MatchRecord, Message
+from database import get_session, CrawledJob, Job, Jobseeker, MatchRecord, Message, JobPublication, JobSaveReceipt
 from services.conversations import ReadWindow, history, inbox, mark_incoming, unread_count
 from services.posting_evidence import comparable_pay, recruitment_filter
 from database import get_neo4j_driver
-from services import candidate_pool
+from services import candidate_pool, direct_jobs
 from services.deerflow_compare import Comparison, run_deep_compare
 # 库里存的是 UTC，返回前统一转北京时间（time_util.fmt）
 from time_util import fmt
@@ -268,7 +269,10 @@ def list_enterprise_jobs(
             q = q.filter(Job.status == status)
         total = stats.get(status, 0) if status else sum(stats.values())
         rows = q.order_by(Job.created_at.desc(), Job.id.desc()).offset((page - 1) * size).limit(size).all()
-        counts = candidate_pool.counts_for_jobs(session, ent['user_id'], rows)
+        owner = direct_jobs.publisher(session, ent['user_id'])
+        counts = candidate_pool.counts_for_jobs(session, ent['user_id'], rows, verified=bool(owner))
+        publications = {p.job_id: p for p in session.query(JobPublication).filter(
+            JobPublication.job_id.in_([row.id for row in rows]))} if rows else {}
         jobs = []
         for j in rows:
             cnt = counts.get(j.id, 0)
@@ -280,13 +284,15 @@ def list_enterprise_jobs(
                 'experience': j.experience or '',
                 'skills_required': j.skills_required or '',
                 'status': j.status or 'active',
+                'listed': direct_jobs.listed(j, publications.get(j.id), owner),
+                'version': direct_jobs.version(j, publications.get(j.id)),
                 'candidates': cnt,
                 'created_at': fmt(j.created_at, '%Y-%m-%d'),
             })
 
         return {
             'success': True,
-            'data': {'jobs': jobs, 'stats': stats, 'total': total, 'page': page, 'size': size},
+            'data': {'jobs': jobs, 'publisher': owner, 'stats': stats, 'total': total, 'page': page, 'size': size},
             'message': 'ok',
         }
     except Exception as e:
@@ -312,12 +318,23 @@ class JobCreateReq(BaseModel):
     skills_required: str = Field('', max_length=500, description='要求技能，逗号分隔')
     status: str = Field('active', description='状态: active/draft/closed')
 
+    request_id: Optional[str] = Field(None, pattern='^[0-9a-f]{32}$')
+    publish_as: Optional[str] = Field(None, min_length=1, max_length=32)
+    expected_version: Optional[str] = Field(None, min_length=64, max_length=64)
+
     @model_validator(mode='after')
     def normalize_fields(self):
         self.title = self.title.strip()
         if not self.title:
             raise ValueError('请填写岗位名称')
         self.skills_required = ','.join(dict.fromkeys(split_skills(self.skills_required)))
+        if self.publish_as:
+            if self.status != 'active':
+                raise ValueError('只能展示招聘中的岗位')
+            self.location = self.location.strip()
+            self.description = self.description.strip()
+            if not self.location or not self.description:
+                raise ValueError('向求职者展示前，请填写工作城市和岗位描述')
         if self.salary_min is not None and self.salary_max is not None:
             if self.salary_max < self.salary_min:
                 raise ValueError('薪资上限不能低于下限')
@@ -332,12 +349,26 @@ class JobCreateReq(BaseModel):
 class JobStatusReq(BaseModel):
     """修改岗位状态的请求体"""
     status: str = Field(..., description='目标状态: active/closed/draft')
+    expected_version: Optional[str] = Field(None, min_length=64, max_length=64)
 
 
-def _job_to_dict(j: Job, candidates: Optional[int] = None) -> dict:
+def _check_list_action(session, job, expected):
+    if not expected:
+        return
+    publication = session.get(JobPublication, job.id, with_for_update=True)
+    if expected != direct_jobs.version(job, publication):
+        raise HTTPException(409, '岗位已更新，本次操作未执行。请核对最新内容。')
+
+
+def _job_to_dict(session, j: Job, candidates: Optional[int] = None) -> dict:
     """把 Job ORM 对象转成前端可用的字典"""
     cnt = candidates if candidates is not None else 0
+    publication = session.get(JobPublication, j.id)
+    owner = direct_jobs.publisher(session, j.enterprise_id)
     return {
+        'publisher': owner,
+        'listed': direct_jobs.listed(j, publication, owner),
+        'version': direct_jobs.version(j, publication),
         'id': j.id,
         'enterprise_id': j.enterprise_id,
         'title': j.title,
@@ -356,6 +387,35 @@ def _job_to_dict(j: Job, candidates: Optional[int] = None) -> dict:
     }
 
 
+def _save_hash(req, job_id):
+    return sha256(f'{job_id}:{req.model_dump_json()}'.encode()).hexdigest()
+
+
+def _receipt(session, eid, req, job_id=None):
+    if not req.request_id:
+        return None
+    row = session.get(JobSaveReceipt, (eid, req.request_id))
+    if not row:
+        return None
+    if row.request_hash != _save_hash(req, job_id):
+        raise HTTPException(409, '上次提交已保存，请返回岗位列表核对，再编辑原岗位。')
+    job = _own_job(session, row.job_id, eid)
+    return _job_to_dict(session, job, candidate_pool.counts_for_jobs(session, eid, [job]).get(job.id, 0))
+
+
+def _save_receipt(session, job, req, job_id=None):
+    if req.request_id:
+        session.add(JobSaveReceipt(enterprise_id=job.enterprise_id, request_id=req.request_id, job_id=job.id,
+                                   request_hash=_save_hash(req, job_id)))
+
+
+@router.post('/jobs/check-save')
+def check_save(req: JobCreateReq, job_id: Optional[int] = None, ent: dict = Depends(require_enterprise)):
+    """Read only. Check the exact request after a lost response without repeating the write."""
+    with get_session() as session:
+        return {'success': True, 'data': _receipt(session, ent['user_id'], req, job_id)}
+
+
 @router.post('/jobs')
 def create_job(req: JobCreateReq, ent: dict = Depends(require_enterprise)):
     """
@@ -368,7 +428,10 @@ def create_job(req: JobCreateReq, ent: dict = Depends(require_enterprise)):
 
     session = get_session()
     try:
-        lock_enterprise(session, ent['user_id'])
+        employer = lock_enterprise(session, ent['user_id'])
+        replay = _receipt(session, employer.id, req)
+        if replay:
+            return {'success': True, 'data': replay, 'message': '岗位已保存'}
         job = Job(
             enterprise_id=ent['user_id'],
             title=req.title,
@@ -383,12 +446,16 @@ def create_job(req: JobCreateReq, ent: dict = Depends(require_enterprise)):
             status=req.status,
         )
         session.add(job)
+        session.flush()
+        direct_jobs.set_listing(session, employer, job, None, req.publish_as)
+        _save_receipt(session, job, req)
+        session.flush()
+        result = _job_to_dict(session, job)
         session.commit()
-        session.refresh(job)
         return {
             'success': True,
-            'data': _job_to_dict(job, candidates=0),
-            'message': '岗位已发布' if job.status == 'active' else '岗位已保存',
+            'data': result,
+            'message': '已向求职者展示岗位' if result['listed'] else '岗位已保存',
         }
     except HTTPException:
         raise
@@ -411,7 +478,7 @@ def get_job(job_id: int, ent: dict = Depends(require_enterprise)):
         cnt = candidate_pool.counts_for_jobs(session, ent['user_id'], [job]).get(job_id, 0)
         return {
             'success': True,
-            'data': _job_to_dict(job, candidates=cnt),
+            'data': _job_to_dict(session, job, candidates=cnt),
             'message': 'ok',
         }
     except HTTPException:
@@ -433,7 +500,13 @@ def update_job(job_id: int, req: JobCreateReq, ent: dict = Depends(require_enter
 
     session = get_session()
     try:
-        job = _own_job(session, job_id, ent['user_id'])
+        employer = lock_enterprise(session, ent['user_id'])
+        replay = _receipt(session, employer.id, req, job_id)
+        if replay:
+            return {'success': True, 'data': replay, 'message': '岗位已保存'}
+        job = _own_job(session, job_id, ent['user_id'], lock=True)
+        publication = session.get(JobPublication, job.id, with_for_update=True)
+        direct_jobs.check_edit(job, publication, req)
 
         job.title = req.title
         job.description = req.description
@@ -445,15 +518,13 @@ def update_job(job_id: int, req: JobCreateReq, ent: dict = Depends(require_enter
         job.experience = req.experience
         job.skills_required = req.skills_required
         job.status = req.status
-
-        session.commit()
-        session.refresh(job)
+        direct_jobs.set_listing(session, employer, job, publication, req.publish_as)
+        _save_receipt(session, job, req, job_id)
+        session.flush()
         cnt = candidate_pool.counts_for_jobs(session, ent['user_id'], [job]).get(job_id, 0)
-        return {
-            'success': True,
-            'data': _job_to_dict(job, candidates=cnt),
-            'message': f'岗位「{job.title}」已更新',
-        }
+        result = _job_to_dict(session, job, candidates=cnt)
+        session.commit()
+        return {'success': True, 'data': result, 'message': '岗位已更新'}
     except HTTPException:
         raise
     except Exception as e:
@@ -467,24 +538,25 @@ def update_job(job_id: int, req: JobCreateReq, ent: dict = Depends(require_enter
 def update_job_status(job_id: int, req: JobStatusReq, ent: dict = Depends(require_enterprise)):
     """
     修改岗位状态 — 供"关闭岗位/重新开放"按钮调用
-    仅修改 status 字段
+    关闭或转为草稿时同步撤回展示，重新开放仅恢复匹配。
     """
     if req.status not in ('active', 'draft', 'closed'):
         return _err('INVALID_STATUS', f'非法状态值: {req.status}')
 
     session = get_session()
     try:
-        job = _own_job(session, job_id, ent['user_id'])
-
+        employer = lock_enterprise(session, ent['user_id'])
+        job = _own_job(session, job_id, ent['user_id'], lock=True)
+        _check_list_action(session, job, req.expected_version)
+        if req.status != 'active' or job.status != 'active':
+            publication = session.get(JobPublication, job.id, with_for_update=True)
+            direct_jobs.set_listing(session, employer, job, publication, None)
         job.status = req.status
-        session.commit()
-        session.refresh(job)
+        session.flush()
         cnt = candidate_pool.counts_for_jobs(session, ent['user_id'], [job]).get(job_id, 0)
-        return {
-            'success': True,
-            'data': _job_to_dict(job, candidates=cnt),
-            'message': f'岗位状态已更新为「{_status_label(req.status)}」',
-        }
+        result = _job_to_dict(session, job, candidates=cnt)
+        session.commit()
+        return {'success': True, 'data': result, 'message': f'岗位状态已更新为「{_status_label(req.status)}」'}
     except HTTPException:
         raise
     except Exception as e:
@@ -495,11 +567,13 @@ def update_job_status(job_id: int, req: JobStatusReq, ent: dict = Depends(requir
 
 
 @router.delete('/jobs/{job_id}')
-def delete_job(job_id: int, ent: dict = Depends(require_enterprise)):
+def delete_job(job_id: int, expected_version: Optional[str] = Query(None, min_length=64, max_length=64),
+               ent: dict = Depends(require_enterprise)):
     """仅删除无关联的草稿或已关闭岗位。"""
     session = get_session()
     try:
         job = _own_job(session, job_id, ent['user_id'], lock=True)
+        _check_list_action(session, job, expected_version)
         title = job.title
         issue = candidate_pool.removal_block(session, job)
         if issue:

@@ -1,3 +1,4 @@
+import DirectJobs, { type DirectResults } from './DirectJobs'
 import LiveSearchInput from '../LiveSearchInput'
 import { useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X, MapPin, Target, ArrowUpDown, Check } from 'lucide-react'
@@ -38,6 +39,10 @@ export interface Recommendation {
 interface Props {
   jobs: JobSummary[]
   total: number
+  direct?: DirectResults
+  directError?: boolean
+  directPage: number
+  onDirectPage: (page: number) => void
   recommendations: Recommendation[]
   recommended: boolean
   coverage?: { total: number; tagged: number }
@@ -70,7 +75,8 @@ export function sortJobs(jobs: JobSummary[], sort: SortKey, recs: Recommendation
 }
 
 export default function JobSelector({
-  jobs, total, recommendations, recommended, coverage, hasSkills, loading, error, onRetry, onExit,
+  jobs, total, recommendations, recommended, coverage, hasSkills,
+  direct, directPage, directError, onDirectPage, loading, error, onRetry, onExit,
   filters, onFiltersChange, sort, onSortChange, onSelectJob, onDiagnose,
 }: Props) {
   const [showFilters, setShowFilters] = useState(false)
@@ -82,6 +88,7 @@ export default function JobSelector({
   const cities = places?.filter(p => !province || p.province === province) || []
   const districts = cities.find(p => p.city === city)?.districts || []
   const region = [province, city, district].filter(Boolean).join(' · ')
+  const hasDirect = !!(direct?.items.length || direct?.has_more)
   const neutral = { province: '', city: '', district: '' }
   const clear = () => onFiltersChange({ keyword: '', ...neutral })
   const byId = new Map(recommendations.map(r => [r.job_id, r]))
@@ -109,7 +116,7 @@ export default function JobSelector({
           <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 size-4 pointer-events-none" />
           <select value={sort} onChange={e => onSortChange(e.target.value as SortKey)}
             aria-label="排序方式" className="pl-9 pr-3 appearance-none">
-            <option value="match">{recommended ? '推荐排序' : '最近采集'}</option>
+            <option value="match">{recommended ? '推荐排序' : hasDirect ? '最新优先' : '最近采集'}</option>
             <option value="salary-desc">薪资从高到低</option>
             <option value="salary-asc">薪资从低到高</option>
           </select>
@@ -143,6 +150,7 @@ export default function JobSelector({
         <p role="status" className="xt-muted tabular-nums min-w-32">
           {loading ? (recommended ? '正在匹配技能…' : '正在查找岗位…') : error ? '' : recommended
             ? `推荐 ${total} 个岗位${coverage ? ' · 从 ' + coverage.tagged.toLocaleString() + ' 个已标注技能的岗位中筛选' : ''}`
+            : hasDirect ? (total ? `含企业直招 · 市场岗位 ${total.toLocaleString()} 个` : '来自认证企业的直招岗位')
             : `共 ${total.toLocaleString()} 个岗位`}
         </p>
         {region && <button className="xt-tag" onClick={() => onFiltersChange({ ...neutral, keyword })}>{region}<X className="size-3" /></button>}
@@ -151,7 +159,14 @@ export default function JobSelector({
       {error ? <div role="alert" className="xt-pop xt-card p-5 text-sm">
         {error}<button className="xt-link ml-3" onClick={onRetry}>重试</button>
       </div> : <div className="xt-results space-y-3" aria-busy={loading} inert={loading}>
-        {loading && !jobs.length && [0, 1, 2].map(i => (
+        {directError && !loading && <p role="status" className="text-sm xt-muted">
+          企业直招暂时无法加载。<button className="xt-link" onClick={onRetry}>重试</button>
+        </p>}
+        {direct && hasDirect && <>
+          <DirectJobs result={direct} page={directPage} onPage={onDirectPage} reload={onRetry}/>
+          {!!jobs.length && <h2 className="text-sm font-semibold pt-2">市场岗位</h2>}
+        </>}
+        {loading && !jobs.length && !direct?.items.length && [0, 1, 2].map(i => (
           <div key={i} className="xt-card p-5 min-h-44" aria-hidden="true">
             <div className="h-4 w-1/3 rounded bg-[var(--color-surface-container)]" />
             <div className="h-3 w-1/4 rounded mt-3 bg-[var(--color-surface-container)]" />
@@ -209,9 +224,10 @@ export default function JobSelector({
             </article>
           )
         })}
-        {!loading && !jobs.length && (
+        {!loading && !jobs.length && !hasDirect && (
           <div className="text-center py-10 text-sm xt-muted">
             {recommended ? '暂时没有技能匹配的岗位，可调整技能或浏览全部岗位。'
+              : directError ? '市场岗位中暂无符合条件的结果。'
               : keyword || region ? <>没有符合条件的岗位。<button className="xt-link" onClick={clear}>清空筛选</button></>
               : '暂无岗位数据'}
           </div>

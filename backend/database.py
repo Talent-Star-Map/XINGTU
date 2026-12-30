@@ -185,6 +185,26 @@ class Job(Base):
         return cls.status.is_distinct_from(cls.INQUIRY)
 
 
+class JobSaveReceipt(Base):
+    """A replay of a completed create must not recreate a closed or deleted posting."""
+    __tablename__ = 'job_save_receipts'
+    enterprise_id = Column(Integer, ForeignKey('enterprises.id', ondelete='CASCADE'), primary_key=True)
+    request_id = Column(String(32), primary_key=True)
+    job_id = Column(Integer, nullable=False)
+    request_hash = Column(String(64), nullable=False)
+    saved_at = Column(DateTime, default=func.now(), nullable=False)
+
+
+class JobPublication(Base):
+    """Only a deliberate publication by a currently verified employer grants visibility."""
+    __tablename__ = 'job_publications'
+    job_id = Column(Integer, ForeignKey('enterprise_jobs.id', ondelete='CASCADE'), primary_key=True)
+    submission_id = Column(String(32), nullable=False)
+    reference = Column(String(32), unique=True, nullable=False)
+    published_at = Column(DateTime, nullable=False, index=True)
+    content_version = Column(String(64), nullable=False)
+
+
 class CrawledJob(Base):
     """爬虫整合主表 — 求职者端浏览市场岗位/文章的核心数据源
 

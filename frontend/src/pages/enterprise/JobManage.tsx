@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, Edit3, X, Trash2, Users } from 'lucide-react'
-import { errorText, hiringApi, useHiringList, useUnsavedChanges } from '../../lib/management'
+import { errorText, RequestError, hiringApi, useHiringList, useUnsavedChanges } from '../../lib/management'
 import { LoadIssue, Pager, Panel } from '../../components/Management'
 import { splitSkillLabels } from '../../lib/userSkills'
 import { useHiringReturn } from '../../lib/useEnterpriseNavigation'
 import { EPNav } from '../../lib/NavContext'
+
+type Publisher = { company: string; approval: string }
 
 // 岗位类型 — 字段来自后端 /api/enterprise/jobs
 interface JobItem {
@@ -15,7 +17,9 @@ interface JobItem {
   experience: string
   skills_required: string
   status: string              // active / closed / draft
-  candidates: number          // 候选人数（来自 match_records 表）
+  candidates: number          // 当前可匹配的候选人数
+  listed?: boolean
+  version?: string
   created_at: string
 }
 
@@ -26,6 +30,7 @@ interface JobDetail extends JobItem {
   salary_max: number | null
   education: string
   updated_at: string
+  publisher?: Publisher | null
 }
 
 // 状态映射：后端 status → 前端中文 + 颜色
@@ -54,7 +59,7 @@ const EMPTY_FORM = {
 
 type JobStatus = 'draft' | 'closed' | 'active'
 type Overlay = { type: 'create' } | { type: 'edit' | 'view', id: number } | { type: 'delete', job: JobItem }
-type Result = { jobs: JobItem[]; stats: Record<string, number>; total: number }
+type Result = { jobs: JobItem[]; publisher?: Publisher | null; stats: Record<string, number>; total: number }
 const size = 20
 
 const tags = (raw: string) => [...new Set(splitSkillLabels(raw))]
@@ -65,7 +70,7 @@ export default function JobManage() {
   const [filter, setFilter] = useState(() => validTab(params.activeTab))
   const [page, setCurrent] = useState(params.listPage || 1)
   const [panel, setPanel] = useState<Overlay | null>(() => params.selectedJobId ? {type:'view', id:params.selectedJobId} : null)
-  const [feedback, setFeedback] = useState<{text: string; undo?: { id: number; status: JobStatus }; failed?: boolean}>()
+  const [feedback, setFeedback] = useState<{text: string; undo?: { id: number; status: JobStatus; version?: string }; failed?: boolean}>()
   const list = useHiringList<Result>(`jobs?status=${filter}&page=${page}&size=${size}`)
   const [busy, setBusy] = useState(0)
   const changing = useRef(false)
@@ -85,20 +90,29 @@ export default function JobManage() {
     if (feedback?.failed) setFeedback(undefined)
   }
 
-  async function changeStatus(id: number, status?: JobStatus) {
+  async function changeStatus(job: Pick<JobItem, 'id' | 'version' | 'listed'>, status?: JobStatus) {
     if (changing.current) return
     changing.current = true
+    const {id, version} = job
     setBusy(id)
     setFeedback(undefined)
     try {
-      await hiringApi(status ? `jobs/${id}/status` : `jobs/${id}`, status ?
-        {method:'PATCH',body: JSON.stringify({status})} : {method:'DELETE'})
+      const result = status
+        ? await hiringApi<JobDetail>(`jobs/${id}/status`, {
+            method: 'PATCH', body: JSON.stringify({status, expected_version:version}), signal: AbortSignal.timeout?.(20000),
+          })
+        : await hiringApi<{version?: string}>(`jobs/${id}` + (version ? `?expected_version=${version}` : ''), {
+            method: 'DELETE', signal: AbortSignal.timeout?.(20000),
+          })
       setPanel(null)
-      setFeedback(status ? {text: status === 'closed' ? '已关闭招聘，历史消息保留' : '已重新开放招聘',
-        undo: {id, status: status === 'closed' ? 'active' : 'closed'}} : {text: '岗位已删除'})
+      const closed = job.listed ? '招聘已关闭，求职端已撤下。恢复招聘后需重新勾选展示。' : '已关闭招聘，历史消息保留'
+      setFeedback(status ? {text: status === 'closed' ? closed : '已恢复招聘。向求职者展示需重新勾选。',
+        undo: {id, version:result.version, status: status === 'closed' ? 'active' : 'closed'}} : {text: '岗位已删除'})
       list.reload()
     } catch(e) {
-      setFeedback({text: errorText(e), failed: true})
+      setFeedback({text: e instanceof RequestError && !e.uncertain ? errorText(e) :
+        '未能确认操作结果，请核对最新岗位状态。', failed: true})
+      list.reload()
     } finally {
       changing.current = false
       setBusy(0)
@@ -110,7 +124,8 @@ export default function JobManage() {
     if (filter && filter !== job.status) setFilter(job.status)
     setPanel(null)
     setFeedback({text: job.status === 'draft' ? '草稿已保存' : job.status === 'active' ?
-      (job.skills_required ? '岗位已保存，可前往人才星进行匹配' : '岗位已保存，补充技能后可匹配人才') : '岗位已保存，当前已关闭'})
+      (job.listed ? '已在求职端「岗位匹配」展示，咨询会发到「消息」' :
+        job.publisher === null ? '岗位已保存。企业通过认证后可展示岗位、匹配人才。' : '岗位已保存，仅企业内部使用') : '岗位已保存，当前已关闭'})
     list.reload()
   }
 
@@ -130,9 +145,13 @@ export default function JobManage() {
     {feedback && !panel && <div role={feedback.failed ? 'alert' : 'status'} className="hire-notice xt-pop">
       <span>{feedback.text}</span>
       {feedback.undo && <button className="hire-btn" disabled={stale || !!busy}
-        onClick={() => changeStatus(feedback.undo!.id, feedback.undo!.status)}>撤销</button>}
+        onClick={() => changeStatus(feedback.undo!, feedback.undo!.status)}>撤销</button>}
       <button className="hire-btn" aria-label="收起提示" onClick={() => setFeedback(undefined)}><X size={16}/></button>
     </div>}
+    {data?.publisher === null && !stale && <p className="hire-sub mb-3">
+      目前可在企业内准备岗位。通过认证后可向求职者展示并匹配人才。
+      <button className="hire-btn link ml-1" onClick={() => setPage('company')}>查看企业认证</button>
+    </p>}
     {list.error && <LoadIssue error={list.error} retry={list.reload}/>}
     <div className="hire-list" aria-busy={list.loading}>
       {list.loading && <p role="status" className={data ? 'sr-only' : 'hire-empty'}>正在读取岗位…</p>}
@@ -152,6 +171,7 @@ export default function JobManage() {
               <div className="hire-major">
                 <button className="hire-name" onClick={view}>{job.title}</button>
                 <span className="hire-badge" style={{color:status.color, background:status.bg}}>{status.label}</span>
+                {live && <span className="hire-sub">{job.listed ? '求职端可见' : '未向求职者展示'}</span>}
               </div>
               <div className="hire-sub">{[job.location, job.salary_range, job.experience].filter(Boolean).join(' · ') || '暂无岗位要求'}</div>
               <div className="hire-tags">
@@ -162,12 +182,12 @@ export default function JobManage() {
             </div>
             <div className="hire-actions">
               {busy === job.id ? <span role="status" className="hire-sub">正在更新…</span> : <>
-                {live && skills.length > 0 && <button className="hire-btn link"
+                {live && data.publisher !== null && skills.length > 0 && <button className="hire-btn link"
                   onClick={() => setPage('talent',{filterJobId:job.id})}><Users size={16}/>{job.candidates ? `${job.candidates} 位候选人` : '匹配人才'}</button>}
                 {live && job.candidates >= 2 && <button className="hire-btn" onClick={() => setPage('talent',{filterJobId:job.id,autoCompare:true})}>对比</button>}
                 <button className="hire-btn" onClick={edit}><Edit3 size={15}/>{job.status === 'draft' ? '继续编辑' : '编辑'}</button>
                 {job.status !== 'draft' &&
-                  <button className="hire-btn" onClick={() => changeStatus(job.id, live ? 'closed' : 'active')}>{live ? '关闭招聘' : '重新开放'}</button>}
+                  <button className="hire-btn" onClick={() => changeStatus(job, live ? 'closed' : 'active')}>{live ? '关闭招聘' : '重新开放'}</button>}
                 {!live && <button className="hire-btn" onClick={() => {setFeedback(undefined); setPanel({type:'delete', job})}}><Trash2 size={15}/>删除</button>}
               </>}
             </div>
@@ -182,26 +202,26 @@ export default function JobManage() {
         {feedback?.failed && <p className="hire-issue" role="alert">{feedback.text}</p>}
         <div className="hire-actions end"><button className="hire-btn" disabled={!!busy} onClick={close}>保留岗位</button>
           {!feedback?.failed && <button className="hire-btn danger" disabled={!!busy}
-            onClick={() => changeStatus(panel.job.id)}>{busy ? '删除中…' : '确认删除'}</button>}
+            onClick={() => changeStatus(panel.job)}>{busy ? '删除中…' : '确认删除'}</button>}
         </div>
       </div>
     </Panel>}
-    {panel?.type === 'create' && <Editor onClose={close} onSaved={saved}/>}
+    {panel?.type === 'create' && <Editor publisher={data?.publisher} onClose={close} onSaved={saved}/>}
     {panel && 'id' in panel && <Posting key={panel.id} id={panel.id} editing={panel.type === 'edit'}
       onEdit={() => setPanel({type:'edit',id:panel.id})} onClose={close} onSaved={saved}/>}
   </section>
 }
 
-type EditorProps = { job?: JobDetail; onClose: () => void; onSaved: (job: JobDetail) => void }
+type EditorProps = { job?: JobDetail; publisher?: Publisher | null; onClose: () => void; onSaved: (job: JobDetail) => void }
 
 function Posting({id, editing, onEdit, onClose, onSaved}: EditorProps & {id:number; editing:boolean; onEdit:()=>void}) {
   const {data:job, error, reload} = useHiringList<JobDetail>('jobs/' + id)
-  if (job && editing) return <Editor job={job} onClose={onClose} onSaved={onSaved}/>
+  if (job && editing) return <Editor job={job} publisher={job.publisher} onClose={onClose} onSaved={onSaved}/>
   return <Panel title="岗位详情" onClose={onClose}>
     {error ? <LoadIssue error={error} retry={reload}/> : !job ? <p className="hire-empty" role="status">读取中…</p> :
       <div className="hire-body">
         <h3 className="text-lg font-semibold">{job.title}</h3>
-        <p>{[STATUS_MAP[job.status]?.label,job.location,job.salary_range,job.education,job.experience].filter(Boolean).join(' · ')}</p>
+        <p>{[STATUS_MAP[job.status]?.label,job.status === 'active' && (job.listed ? '求职端可见' : '仅企业内部使用'),job.location,job.salary_range,job.education,job.experience].filter(Boolean).join(' · ')}</p>
         {job.skills_required && <div className="hire-tags">{tags(job.skills_required).map(s => <span key={s}>{s}</span>)}</div>}
         <p className="whitespace-pre-wrap">{job.description || '尚未填写岗位描述'}</p>
         <p className="hire-sub">{job.created_at} 创建 · {job.updated_at} 更新</p>
@@ -210,17 +230,24 @@ function Posting({id, editing, onEdit, onClose, onSaved}: EditorProps & {id:numb
   </Panel>
 }
 
-function Editor({job, onClose, onSaved}: EditorProps) {
+function Editor({job, publisher, onClose, onSaved}: EditorProps) {
   const [initial] = useState(() => job ? {
     title: job.title, description: job.description, location: job.location, education: job.education,
     salary_min: job.salary_min ?? '', salary_max: job.salary_max ?? '', salary_range: job.salary_range,
     experience: job.experience, skills_required: job.skills_required, status: job.status,
   } : EMPTY_FORM)
   const [form, setForm] = useState(initial)
-  const touched = JSON.stringify(form) !== JSON.stringify(initial)
+  const [showTo, setShowTo] = useState(job?.listed ? publisher?.approval : undefined)
+  const listed = !!publisher && showTo === publisher.approval && form.status === 'active'
+  const incomplete = listed && (!form.description.trim() || !form.location.trim())
+  const touched = JSON.stringify(form) !== JSON.stringify(initial) || listed !== !!job?.listed
   const [discard, setDiscard] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [checking, setChecking] = useState(false)
+  // Keep this key until the editor closes, including after an ambiguous write.
+  const [requestId] = useState(() => Array.from(crypto.getRandomValues(new Uint32Array(4)),
+    n => n.toString(16).padStart(8,'0')).join(''))
   const lock = useRef(false)
   useUnsavedChanges(touched || saving)
   function close() {
@@ -233,21 +260,38 @@ function Editor({job, onClose, onSaved}: EditorProps) {
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!canSubmit || lock.current) return
+    const intent = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
+    const status = intent === 'draft' ? 'draft' : form.status
+    if (status === 'active' && incomplete) return
     lock.current = true
     setError('')
     setSaving(true)
-    const intent = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
-    const status = intent === 'draft' ? 'draft' : form.status
+    const body = JSON.stringify({...form, title:form.title.trim(), status,
+      salary_min:min, salary_max:max, salary_range:range, expected_version:job?.version,
+      publish_as:status === 'active' && listed ? showTo : null, request_id:requestId})
     try {
       const result = await hiringApi<JobDetail>(job ? `jobs/${job.id}` : 'jobs', {
-        method:job ? 'PUT' : 'POST', body: JSON.stringify({...form, title:form.title.trim(), status,
-          salary_min:min, salary_max:max, salary_range:range}),
+        method:job ? 'PUT' : 'POST', body, signal: AbortSignal.timeout?.(20000),
       })
       onSaved(result)
     } catch (reason) {
-      setError(errorText(reason))
+      if (publisher === undefined || (reason instanceof RequestError && !reason.uncertain)) {
+        setError(errorText(reason))
+        return
+      }
+      setChecking(true)
+      try {
+        const saved = await hiringApi<JobDetail | null>('jobs/check-save' + (job ? '?job_id=' + job.id : ''), {
+          method: 'POST', body, signal: AbortSignal.timeout?.(8000),
+        })
+        if (saved) onSaved(saved)
+        else setError('暂未查到保存记录。内容已保留，可以再次保存。')
+      } catch {
+        setError('未能确认保存结果。内容已保留，请恢复连接后在这里再次保存。')
+      }
     } finally {
       lock.current = false
+      setChecking(false)
       setSaving(false)
     }
   }
@@ -283,6 +327,17 @@ function Editor({job, onClose, onSaved}: EditorProps) {
           <p className="span-full hire-sub">未填技能时不会自动匹配候选人。</p>}
         <label className="span-full">岗位描述<textarea rows={4} maxLength={2000} value={form.description}
           onChange={e=>setForm({...form, description:e.target.value})}/></label>
+        {form.status === 'active' && (publisher ? <>
+          <label className="span-full hire-publish">
+            <input type="checkbox" checked={listed} aria-label="向求职者展示岗位"
+              onChange={e => setShowTo(e.target.checked ? publisher.approval : undefined)} />
+            <span><strong>向求职者展示岗位</strong>
+              <span className="block mt-1">以「{publisher.company}」的名义展示以上岗位信息，接收站内咨询。取消勾选并保存即可撤回。</span>
+            </span>
+          </label>
+          {incomplete && <p role="status" className="span-full hire-sub">展示前还需填写{[!form.location.trim() && '工作城市',!form.description.trim() && '岗位描述'].filter(Boolean).join('和')}。</p>}
+        </> : <p className="span-full hire-sub">保存后仅供企业内部使用。{publisher === null && '通过企业认证后可向求职者展示。'}</p>)}
+        {job?.listed && !listed && <p className="span-full hire-sub" role="status">保存后，求职者将看不到这个岗位，已有消息保留。</p>}
       </fieldset>
       <footer className="hire-footer">
         {error && <p role="alert" className="hire-issue">{error}</p>}
@@ -290,8 +345,9 @@ function Editor({job, onClose, onSaved}: EditorProps) {
           <button className="hire-btn" type="button" onClick={close} disabled={saving}>取消</button>
           {(!job || job.status === 'draft') && form.status === 'active' &&
             <button className="hire-btn" type="submit" value="draft" disabled={!canSubmit}>存为草稿</button>}
-          <button className="hire-btn solid" type="submit" disabled={!canSubmit}>{saving ? '正在保存…' :
-            form.status === 'draft' ? '保存草稿' : form.status === 'active' && job?.status !== 'active' ? '发布岗位' : '保存修改'}</button>
+          <button className="hire-btn solid" type="submit" disabled={!canSubmit || incomplete}>{checking ? '核对保存结果…' : saving ? '正在保存…' :
+            form.status === 'draft' ? '保存草稿' : listed ? (job?.listed ? '更新展示' : '发布岗位') :
+            job?.listed ? '保存并撤回' : job ? '保存修改' : '保存岗位'}</button>
         </div>
       </footer>
     </form>

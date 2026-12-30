@@ -108,6 +108,9 @@
   font-size:1rem;line-height:1.45;width:100%;min-width:0;max-width:100%;padding:.65rem .75rem;
   color:var(--color-on-surface);border-radius:.6rem;border:1px solid var(--color-outline-variant);background:var(--color-surface-container-low);
 }
+.hire-fields label.hire-publish {grid-template-columns:auto minmax(0,1fr);gap:.65rem;cursor:pointer;padding-block:.4rem;}
+.hire-fields .hire-publish input[type=checkbox] {width:1.2rem;height:1.2rem;min-height:0;padding:0;margin-top:.1rem;accent-color:var(--color-primary);}
+.hire-fields .hire-publish strong {color:var(--color-on-surface);}
 .hire-fields input:read-only {color:var(--color-on-surface-variant);background:transparent;}
 .hire-fields input[aria-invalid=true] {border-color:var(--color-error);}
 .hire-fields textarea {resize:vertical;min-height:5rem;}

@@ -4,6 +4,7 @@ import { JSNav, type JSNavParams } from '../../lib/NavContext'
 import { useLearning } from '../../lib/LearningContext'
 import { selectedMatchSkills, useMatchSession, type MatchSession } from '../../lib/matchSession'
 import JobSelector, { type JobSummary, type JobFilters, type SortKey, type Recommendation, sortJobs } from '../../components/match/JobSelector'
+import type { DirectResults } from '../../components/match/DirectJobs'
 import ResumeUploader from '../../components/match/ResumeUploader'
 
 import '../../components/match/match.css'
@@ -11,10 +12,12 @@ import '../../components/match/match.css'
 const PAGE_SIZE = 20
 const emptyFilters = { keyword: '', province: '', city: '', district: '' }
 
-type Search = { filters: JobFilters; page: number; sort: SortKey }
+type Search = { filters: JobFilters; page: number; sort: SortKey; directPage?: number }
 type Results = {
   jobs: JobSummary[]
   total: number
+  direct?: DirectResults
+  directError?: boolean
   recommendations: Recommendation[]
   coverage?: { total: number; tagged: number }
 }
@@ -61,6 +64,7 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
   }
 
   const params = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE), sort })
+  if (page === 1 && !filters.district) params.set('direct_page', String(query.directPage || 1))
   if (filters.keyword.trim()) params.set('keyword', filters.keyword.trim())
   if (filters.province) params.set('province', filters.province)
   if (filters.city) params.set('exact_city', filters.city)
@@ -68,7 +72,8 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
   const r = await fetch('/api/jobs?' + params, { signal })
   const d = await r.json()
   if (!r.ok || !d.success || !Array.isArray(d.data)) throw new Error()
-  return { jobs: d.data, total: d.total ?? d.data.length, recommendations: [] }
+  return { jobs: d.data, total: d.total ?? d.data.length, recommendations: [],
+    direct: Array.isArray(d.direct?.items) ? d.direct : undefined, directError: d.direct?.unavailable === true }
 }
 
 export default function JobMatch() {
@@ -118,6 +123,10 @@ export default function JobMatch() {
           setSearch({ ...search, page: Math.max(1, Math.ceil(value.total / PAGE_SIZE)) })
           return
         }
+        if (value.direct && (search.directPage || 1) > 1 && !value.direct.has_more && value.direct.items.length === 0) {
+          setSearch({ ...search, directPage: 1 })
+          return
+        }
         setResult(value)
       } catch {
         if (active) setError(requested ? '推荐暂时无法加载，已保留所选技能' : '暂时无法加载岗位，已保留筛选条件')
@@ -148,7 +157,7 @@ export default function JobMatch() {
     debounce.current = next.filters.keyword !== filters.keyword && !!next.filters.keyword
     setInputPage('')
     setRecommended(false)
-    setSearch(next)
+    setSearch({ ...next, directPage: 1 })
   }
 
   function choose(next: string[] | null, match: boolean) {
@@ -200,6 +209,8 @@ export default function JobMatch() {
       {storageError && <p role="alert">无法保存当前选择，请允许此站点使用浏览器存储后重试。</p>}
       <div ref={list} tabIndex={-1} className="scroll-mt-4 outline-none">
         <JobSelector jobs={displayJobs} total={total} recommendations={recommendations}
+          direct={result.direct} directError={result.directError} directPage={search.directPage || 1}
+          onDirectPage={next => { jump.current = true; setSearch({ ...search, directPage: next }) }}
           recommended={recommended} coverage={coverage} hasSkills={skills.length > 0}
           loading={loading} error={error} onRetry={() => setRetry(n => n + 1)}
           onExit={() => setRecommended(false)}

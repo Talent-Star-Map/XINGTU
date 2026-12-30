@@ -36,6 +36,21 @@
 .xt-match .xt-drop[data-dragging=true] {background:var(--color-primary-fixed);outline:1px dashed var(--color-primary);}
 .xt-match #xt-place-options {min-height:2.75rem;align-items:center;}
 .xt-match .xt-results {overflow-anchor:none;}
+.xt-direct {border-top:1px solid var(--color-outline-variant);}
+.xt-direct [aria-expanded=true] .xt-disclosure {transform:rotate(90deg);}
+.xt-inquiry {min-height:2.8rem;}
+.xt-inquiry section {display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;}
+.xt-inquiry section > button {width:auto;min-width:9rem;}
+.xt-inquiry section > label {flex-basis:100%;}
+@media (max-width:620px) {
+  .xt-inquiry {min-height:4.8rem;}
+  .xt-inquiry section > button {width:100%;}
+}
+.xt-direct h3 button {width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:.8rem;padding-block:.9rem;}
+@media (max-width:440px) {
+  .xt-direct h3 button {display:grid;grid-template-columns:minmax(0,1fr);gap:.15rem;padding-bottom:.52rem;}
+  .xt-direct h3 .xt-link {justify-self:start;}
+}
 .xt-match .xt-vacancy:focus-within {border-color:var(--color-primary);}
 .xt-match .xt-vacancy h3 button {color:inherit;cursor:pointer;}
 .xt-match :is(.xt-search input,.xt-search select):focus {border-color:var(--color-primary);}
@@ -47,6 +62,7 @@
   .xt-match .xt-vacancy h3 button:hover {color:var(--color-primary);}
 }
 @media (prefers-reduced-motion:no-preference) {
+  .xt-direct .xt-disclosure {transition:transform var(--xt-brief) var(--xt-ease);}
   .xt-match .xt-vacancy {transition:border-color var(--xt-brief) var(--xt-ease);}
   .xt-match .xt-results {transition:opacity var(--xt-brief) var(--xt-ease);}
   .xt-match .xt-results[aria-busy=true] {transition-delay:140ms;}

@@ -55,7 +55,11 @@ def verification_data(record, *, reviewer=False):
 
 def current_company_matches(session):
     """Use the exact same name test as the single-account approval check."""
-    left, right = Enterprise.company_name, EnterpriseVerification.company_name
+    return exact_text(session, Enterprise.company_name, EnterpriseVerification.company_name)
+
+
+def exact_text(session, left, right):
+    """Compare identity fields verbatim across tables created with different MySQL collations."""
     if session.get_bind().dialect.name in ('mysql', 'mariadb'):
         from sqlalchemy import cast, BINARY
         return cast(left, BINARY) == cast(right, BINARY)

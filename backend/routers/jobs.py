@@ -3,10 +3,14 @@
 @owner: 静怡、议桓（多源异构数据采集+求职端岗位界面+企业端行业报告）
 """
 
-from fastapi import APIRouter, Query, HTTPException
+import logging
+
+from fastapi import APIRouter, Query, HTTPException, Request, Response
 from typing import Literal
 from sqlalchemy import case, exists, func, literal, or_
 from sqlalchemy.orm import load_only
+from sqlalchemy.exc import SQLAlchemyError
+from services import direct_jobs
 from database import get_session, CrawledJob
 from services.china_regions import GROUPS, province_for_city
 from services.posting_evidence import pay_label, recruitment_filter, source_link
@@ -167,6 +171,7 @@ def job_locations():
 
 @router.get('')
 def list_jobs(
+    request: Request, response: Response,
     keyword: str = Query(''),
     skill: str = Query(''),
     city: str = Query(''),
@@ -178,6 +183,7 @@ def list_jobs(
     province: str = '',
     exact_city: str = '',
     district: str = '',
+    direct_page: int = Query(0, ge=0, le=100000),
 ):
     """岗位列表。
 
@@ -186,6 +192,23 @@ def list_jobs(
     - city:    城市/地区模糊匹配
     - ids:     逗号分隔的 id 列表，用于按推荐结果取岗位详情
     """
+    if direct_page and getattr(request.state, 'identity', {}).get('role') != 'jobseeker':
+        raise HTTPException(403, '请使用求职者账号浏览企业直招')
+    result = _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district)
+    if direct_page and page == 1 and not (ids or skill or city or company):
+        response.headers['Cache-Control'] = 'private, no-store'
+        try:
+            with get_session() as session:
+                result['direct'] = direct_jobs.search(session, direct_page, keyword.strip(), province,
+                                                      exact_city, district, sort)
+        except SQLAlchemyError:
+            # A missing migration must not make previously available market results unreadable.
+            logging.getLogger(__name__).warning('Enterprise listings unavailable')
+            result['direct'] = {'unavailable': True}
+    return result
+
+
+def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district):
     # ids 模式：忽略分页与筛选
     if ids:
         try:

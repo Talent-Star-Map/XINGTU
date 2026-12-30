@@ -13,12 +13,15 @@ export async function requestData<T>(path: string, options: RequestInit = {}): P
     const detail = Array.isArray(result?.detail) ? result.detail[0]?.msg?.replace(/^Value error, /, '') : result?.detail
     const hint = result?.error?.message || detail?.error?.message || detail
     throw new RequestError(typeof hint === 'string' && /[\u4e00-\u9fa5]/.test(hint) && hint.length <= 120
-      ? hint : response.status === 422 ? '请检查输入格式和长度' : '请求未完成，请稍后重试')
+      ? hint : response.status === 422 ? '请检查输入格式和长度' : '请求未完成，请稍后重试',
+      response.status >= 500 || (response.ok && !result))
   }
   return result.data
 }
 
-class RequestError extends Error {}
+export class RequestError extends Error {
+  constructor(message: string, readonly uncertain = false) { super(message) }
+}
 export const errorText = (e: unknown) => e instanceof RequestError ? e.message : '连接中断，请检查网络后重试'
 
 /** Keep the last layout during refresh, but never enable actions for stale filters. */

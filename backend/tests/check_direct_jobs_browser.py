@@ -1,0 +1,131 @@
+"""Two local browser contexts and in-memory API. No network services or real credentials."""
+import os
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+os.environ['PYTHON_DOTENV_DISABLED'] = '1'
+from test_direct_jobs import DirectJobs, client
+
+
+def button(scope, name):
+    return scope.get_by_role('button', name=name, exact=True)
+
+
+def exercise(browser, width):
+    fixture = DirectJobs()
+    fixture.setUp()
+    errors, attempts = [], []
+    title = fixture.role['title']
+    origin = os.getenv('DIRECT_TEST_ORIGIN', 'http://127.0.0.1:5173').rstrip('/')
+    assert urlsplit(origin).hostname in {'localhost', '127.0.0.1'}
+
+    def visit(role, route, auth, uid):
+        page = browser.new_page(viewport={'width':width, 'height':816}, has_touch=width < 500,
+                                reduced_motion='reduce' if width == 320 else 'no-preference')
+        page.set_default_timeout(5000)
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+
+        def respond(call):
+            req = call.request
+            url = urlsplit(req.url)
+            if url.hostname not in {'127.0.0.1', 'localhost'}:
+                return call.abort()
+            if not url.path.startswith('/api/'):
+                return call.continue_()
+            if not url.path.startswith(('/api/enterprise/jobs', '/api/jobs', '/api/apply/direct/',
+                                        '/api/enterprise/messages', '/api/jobseeker/messages')):
+                return call.fulfill(json={'success': True, 'data': []})
+            response = client.request(req.method, url.path + '?' + url.query, headers=auth,
+                                      json=req.post_data_json if req.post_data else None)
+            if req.method == 'POST' and (url.path == fixture.path or url.path.startswith('/api/apply/direct/')):
+                attempts.append(url.path)
+                if response.is_success and response.json()['success'] and attempts.count(url.path) == 1:
+                    # The write reached the server. Only its acknowledgement is lost.
+                    return call.abort()
+            return call.fulfill(status=response.status_code, json=response.json())
+
+        page.route('**/*', respond)
+        page.add_init_script(f"""
+            localStorage.xingtu_role = '{role}'
+            localStorage.xingtu_token = 'fixture'
+            localStorage.xingtu_user = JSON.stringify({{role:'{role}', id:{uid}}})
+        """)
+        page.goto(origin + '/#/' + route)
+        return page
+
+    hr = visit('enterprise', 'enterprise/jobs', fixture.hr, fixture.org)
+    candidate = visit('jobseeker', 'match', fixture.seeker, fixture.uid)
+    main = hr.locator('main')
+    button(main, '新建岗位').click()
+    form = hr.get_by_role('dialog', name='新建岗位')
+    form.get_by_label('岗位名称').fill(title)
+    publish = form.get_by_label('向求职者展示岗位')
+    expect(publish).not_to_be_checked()
+    publish.check()
+    expect(button(form, '发布岗位')).to_be_disabled()
+    form.get_by_label('工作城市').fill('郑州')
+    form.get_by_label('岗位描述').fill(fixture.role['description'])
+    button(form, '发布岗位').evaluate('b => { b.click(); b.click() }')
+    row = main.locator('article').filter(has_text=title)
+    expect(row.get_by_text('求职端可见')).to_be_visible()
+    assert attempts == [fixture.path]
+    assert len(fixture.listed()['items']) == 1
+
+    search = candidate.get_by_label('搜索职位、技能或公司')
+    search.fill(title)
+    opening = candidate.locator('article').filter(has_text=title)
+    heading = opening.locator('h3 button')
+    heading.click()
+    button(opening, '联系企业').click()
+    dialog = candidate.get_by_role('dialog', name='联系企业')
+    text = dialog.get_by_label('发给企业的消息')
+    greeting = '可以参加校招吗？'
+    text.fill(greeting)
+    button(dialog, '取消').click()
+    heading.click()
+    heading.click()
+    button(opening, '联系企业').click()
+    expect(text).to_have_value(greeting)
+    button(dialog, '确认发送消息').evaluate('b => { b.click(); b.click() }')
+    button(opening, '查看沟通消息').click()
+    expect(candidate.get_by_role('log').get_by_text(greeting, exact=True)).to_have_count(1)
+    assert len(attempts) == 2
+    candidate.keyboard.press('Escape')
+    # A second HR session has edited this job since the list was loaded.
+    saved = client.get(fixture.path, headers=fixture.hr).json()['data']['jobs'][0]
+    assert fixture.change(saved, description='新职责').json()['success']
+    button(row, '关闭招聘').click()
+    expect(main.get_by_role('alert')).to_contain_text('本次操作未执行')
+    expect(row.get_by_text('求职端可见')).to_be_visible()
+    button(row, '关闭招聘').click()
+    button(row, '重新开放').click()
+    expect(row.get_by_text('未向求职者展示')).to_be_visible()
+    search.fill(title + 'x')
+    expect(opening).to_have_count(0)
+    search.fill(title)
+    expect(candidate.locator('main')).to_contain_text('没有符合条件的岗位')
+    for i in range(4):
+        assert fixture.post(title=f'样例岗位{i}').json()['success']
+    search.fill(fixture.company)
+    group = candidate.get_by_role('region', name='认证企业直招')
+    expect(group.get_by_role('article')).to_have_count(3)
+    button(group, '下一组直招岗位').click()
+    expect(group.get_by_role('article')).to_have_count(1)
+    expect(group).to_contain_text('样例岗位0')
+    expect(button(group, '下一组直招岗位')).to_be_disabled()
+    button(group, '上一组直招岗位').click()
+    expect(group.get_by_role('article')).to_have_count(3)
+    assert not errors, errors
+    for page in [hr, candidate]:
+        assert page.locator('main').evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+        page.context.close()
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        for w in (320, 1440):
+            exercise(chromium, w)
+            print(w, 'ok')
+        chromium.close()
