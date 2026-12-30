@@ -78,11 +78,13 @@ def find(session, reference):
     return None
 
 
-def search(session, page, keyword, province, city, district, sort):
+def search(session, page, keyword, province, city, district, sort, *, window=None):
     # The employer supplies only a city. Never infer an exact district.
     if district:
         return {'items': [], 'has_more': False}
     query = _visible(session)
+    if window:
+        query = query.filter(JobPublication.published_at.between(*window))
     if keyword:
         query = query.filter(or_(*(column.contains(keyword, autoescape=True)
                                    for column in (Job.title, Enterprise.company_name, Job.skills_required))))

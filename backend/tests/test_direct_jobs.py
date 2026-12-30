@@ -1,5 +1,7 @@
 """A listed job is a revocable invitation to message, never a resume submission."""
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 from test_all_api_auth import client, database as db, header
@@ -40,6 +42,71 @@ class DirectJobs(unittest.TestCase):
     def change(self, job, **kw):
         return client.put(f"{self.path}/{job['id']}", headers=self.hr,
                           json={**self.role, 'publish_as': self.approval, 'expected_version': job['version'], **kw})
+
+    def test_same_calendar_days_in_search_recommendations_and_direct_jobs(self):
+        from services import job_market
+        from time_util import CST
+
+        clock = datetime(2026, 12, 2, 0, 1, tzinfo=CST)
+        now = clock.astimezone(timezone.utc).replace(tzinfo=None)
+        edge = now.replace(minute=0) - timedelta(days=6)
+        direct = self.post().json()['data']
+        with db.get_session() as s:
+            publication = s.get(db.JobPublication, direct['id'])
+            publication.published_at = edge
+            # Outside the selected area, the best 50 candidates share more skills.
+            def add(day, city='郑州市', area='中原区', **fields):
+                row = db.CrawledJob(title='开发', company_name=self.company, city=city, area=area,
+                                    skill_tags=fields.pop('tags', ['Python', 'Java']), crawl_time=day, **fields)
+                s.add(row)
+                s.flush()
+                return row.id
+            for _ in range(60):
+                add(now, city='北京', tags=['Python', 'SQL'])
+            key = add(edge)
+            older = add(edge - timedelta(seconds=1))
+            today = add(now)
+            add(edge, area='二七区')
+            add(now + timedelta(seconds=1))
+            add(None)
+            add(now, source='ai_discovered')
+            add(now, data_type=2)
+            s.commit()
+        search = dict(keyword=self.company, province='河南省', exact_city='郑州', district='中原区')
+
+        def matching(**scope):
+            data = client.post('/api/match/recommend', headers=self.seeker,
+                               json=dict(skills=['Python', 'SQL'], **scope)).json()
+            self.assertTrue(data['filters_applied'])
+            self.assertEqual(data['coverage']['tagged'], data['coverage']['total'])
+            self.assertEqual(data['coverage']['total'], len(data['data']))
+            return {r['job_id'] for r in data['data']}
+
+        with patch('routers.jobs.datetime') as dt, patch('routers.match_api.current_market', return_value=job_market._scan()):
+            dt.now.return_value = clock
+            for period, expected in [('7d', {key, today}), ('30d', {key, older, today})]:
+                q = {**search, 'period': period}
+                data = client.get('/api/jobs', headers=self.seeker, params=q).json()
+                self.assertEqual(data['period'], period)
+                self.assertEqual({r['id'] for r in data['data']}, expected)
+                self.assertEqual(matching(**q), expected)
+            self.assertEqual(matching(**{**search, 'keyword': self.company + '%'}), set())
+            self.assertEqual(len(self.listed(period='7d')['items']), 1)
+            dt.now.return_value = clock + timedelta(days=1)
+            self.assertEqual(len(self.listed(period='7d')['items']), 0)
+            self.assertEqual(len(self.listed(period='30d', sort='salary-desc')['items']), 1)
+            dt.now.return_value = clock
+            with db.get_session() as s:
+                s.get(db.CrawledJob, key).city = '安阳'
+                s.commit()
+            self.assertEqual(matching(**search, period='7d'), {today})
+            self.assertEqual(matching(**search, period='30d'), {today, older})
+
+        self.assertEqual(client.get('/api/jobs?period=0d', headers=self.seeker).status_code, 422)
+        for fields, status in [(dict(period='0d'), 422), (dict(district='中原区'), 400),
+                               (dict(province='无效省份'), 400)]:
+            result = client.post('/api/match/recommend', headers=self.seeker, json={'skills': ['Python'], **fields})
+            self.assertEqual(result.status_code, status)
 
     def test_only_explicit_current_active_jobs(self):
         old = client.post(self.path, headers=self.hr, json=self.role).json()['data']

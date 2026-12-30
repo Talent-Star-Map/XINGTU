@@ -4,6 +4,7 @@
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Query, HTTPException, Request, Response
 from typing import Literal
@@ -15,7 +16,7 @@ from database import get_session, CrawledJob
 from services.china_regions import GROUPS, province_for_city
 from services.posting_evidence import pay_label, recruitment_filter, source_link
 from services.public_snapshot import PublicSnapshot
-from time_util import fmt
+from time_util import CST, fmt
 
 router = APIRouter(prefix='/api/jobs', tags=['jobs'])
 
@@ -103,15 +104,63 @@ def load_job_by_id(job_id: int) -> dict | None:
         session.close()
 
 
-def load_jobs_by_ids(job_ids: list[int], *, include_description: bool = True) -> list[dict]:
+JobPeriod = Literal['7d', '30d']
+TimeWindow = tuple[datetime, datetime]
+
+
+def job_window(period: JobPeriod | None) -> TimeWindow | None:
+    """Include today and preceding calendar days in Beijing. Database times are UTC."""
+    if not period:
+        return None
+    now = datetime.now(CST)
+    days = 7 if period == '7d' else 30
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    return start.astimezone(timezone.utc).replace(tzinfo=None), now.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _scope_query(session, *, keyword='', province='', exact_city='', district='', window=None):
+    query = session.query(CrawledJob).filter(recruitment_filter())
+
+    if keyword:
+        like = f'%{_like_escape(keyword)}%'
+        query = query.filter(or_(
+            CrawledJob.title.like(like, escape='\\'),
+            CrawledJob.company_name.like(like, escape='\\'),
+            _tag_matches(session, like),
+        ))
+
+    # The legacy city search is fuzzy. The picker must disambiguate names
+    # shared by several cities, such as 朝阳区.
+    if province:
+        if province not in GROUPS:
+            raise HTTPException(400, '请选择有效省份')
+        names = GROUPS[province].split()
+        query = query.filter(func.trim(CrawledJob.city).in_(names + [name + '市' for name in names]))
+    if exact_city:
+        name = exact_city.strip().removesuffix('市')
+        query = query.filter(func.trim(CrawledJob.city).in_([name, name + '市']))
+    if district:
+        if not exact_city:
+            raise HTTPException(400, '选择区县时请先选择城市')
+        query = query.filter(func.trim(CrawledJob.area) == district.strip())
+
+    if window:
+        query = query.filter(CrawledJob.crawl_time.between(*window))
+    return query
+
+
+def market_scope_ids(**scope) -> set[int]:
+    with get_session() as session:
+        return {i for i, in _scope_query(session, **scope).with_entities(CrawledJob.id)}
+
+
+def load_jobs_by_ids(job_ids: list[int], *, include_description: bool = True, scope=None) -> list[dict]:
     """按 id 批量查询，保持传入顺序"""
     if not job_ids:
         return []
     session = get_session()
     try:
-        query = session.query(CrawledJob).filter(
-            CrawledJob.id.in_(job_ids), recruitment_filter()
-        )
+        query = _scope_query(session, **(scope or {})).filter(CrawledJob.id.in_(job_ids))
         if not include_description:
             query = query.options(_SUMMARY)
         by_id = {r.id: _format_job(r, include_description) for r in query}
@@ -184,23 +233,28 @@ def list_jobs(
     exact_city: str = '',
     district: str = '',
     direct_page: int = Query(0, ge=0, le=100000),
+    period: JobPeriod | None = None,
 ):
     """岗位列表。
 
     - keyword: 对 标题/公司/技能 做模糊搜索
     - skill:   完整匹配技能标签，忽略大小写，避免 Java 命中 JavaScript
     - city:    城市/地区模糊匹配
+    - period: 最近 7 天或 30 天（含今天），市场按最近采集时间，直招按公开或更新时间
     - ids:     逗号分隔的 id 列表，用于按推荐结果取岗位详情
     """
     if direct_page and getattr(request.state, 'identity', {}).get('role') != 'jobseeker':
         raise HTTPException(403, '请使用求职者账号浏览企业直招')
-    result = _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district)
+    window = job_window(period)
+    result = _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district, window)
+    if window and not ids:
+        result['period'] = period
     if direct_page and page == 1 and not (ids or skill or city or company):
         response.headers['Cache-Control'] = 'private, no-store'
         try:
             with get_session() as session:
                 result['direct'] = direct_jobs.search(session, direct_page, keyword.strip(), province,
-                                                      exact_city, district, sort)
+                                                      exact_city, district, sort, window=window)
         except SQLAlchemyError:
             # A missing migration must not make previously available market results unreadable.
             logging.getLogger(__name__).warning('Enterprise listings unavailable')
@@ -208,7 +262,7 @@ def list_jobs(
     return result
 
 
-def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district):
+def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province, exact_city, district, window=None):
     # ids 模式：忽略分页与筛选
     if ids:
         try:
@@ -222,7 +276,7 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
 
     keyword, skill, city = keyword.strip(), skill.strip(), city.strip()
     offset = (page - 1) * size
-    plain = not any((keyword, skill, city, company, province, exact_city, district)) and sort == 'match'
+    plain = not window and not any((keyword, skill, city, company, province, exact_city, district)) and sort == 'match'
     if plain and offset + size <= MAX_PAGE_SIZE:
         total, recent = _landing_jobs()
         requested = recent[offset:offset + size]
@@ -232,15 +286,8 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
 
     session = get_session()
     try:
-        query = session.query(CrawledJob).filter(recruitment_filter())
-
-        if keyword:
-            like = f'%{_like_escape(keyword)}%'
-            query = query.filter(or_(
-                CrawledJob.title.like(like, escape='\\'),
-                CrawledJob.company_name.like(like, escape='\\'),
-                _tag_matches(session, like),
-            ))
+        query = _scope_query(session, keyword=keyword, province=province, exact_city=exact_city,
+                             district=district, window=window)
 
         if skill:
             query = query.filter(_tag_matches(session, _like_escape(skill)))
@@ -249,21 +296,6 @@ def _market_jobs(keyword, skill, city, company, ids, page, size, sort, province,
             like = f'%{_like_escape(city)}%'
             query = query.filter(or_(CrawledJob.city.like(like, escape='\\'),
                                      CrawledJob.area.like(like, escape='\\')))
-
-        # The legacy city search is fuzzy. The picker must disambiguate names
-        # shared by several cities, such as 朝阳区.
-        if province:
-            if province not in GROUPS:
-                raise HTTPException(400, '请选择有效省份')
-            names = GROUPS[province].split()
-            query = query.filter(func.trim(CrawledJob.city).in_(names + [name + '市' for name in names]))
-        if exact_city:
-            name = exact_city.strip().removesuffix('市')
-            query = query.filter(func.trim(CrawledJob.city).in_([name, name + '市']))
-        if district:
-            if not exact_city:
-                raise HTTPException(400, '选择区县时请先选择城市')
-            query = query.filter(func.trim(CrawledJob.area) == district.strip())
 
         if company:
             query = query.filter(CrawledJob.company_name == company)

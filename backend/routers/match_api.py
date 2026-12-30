@@ -18,7 +18,7 @@ from collections import Counter
 
 from database import get_session, get_user_model_by_role
 # 跨模块引用：routers/services 已分目录
-from routers.jobs import load_job_by_id, load_jobs_by_ids
+from routers.jobs import JobPeriod, job_window, load_job_by_id, load_jobs_by_ids, market_scope_ids
 from services.job_market import current_market, learning_frequencies, build_market
 from services.match_cache import MatchCache
 from services.match_analyzer import compute_match_score, extract_profile_features, SCORE_VERSION
@@ -161,6 +161,11 @@ def api_match_analyze(req: AnalyzeReq, token: str = Depends(request_token)):
 
 
 class RecommendReq(BaseModel):
+    keyword: str = Field(default='', max_length=256)
+    province: str = Field(default='', max_length=64)
+    exact_city: str = Field(default='', max_length=64)
+    district: str = Field(default='', max_length=64)
+    period: JobPeriod | None = None
     n: int = Field(default=5, ge=1, le=50, description='返回数量')
     skills: list[str] = Field(default_factory=list)
     resume_text: str | None = None
@@ -248,12 +253,23 @@ def api_match_recommend(
 
     n = n or req.n
     market = current_market()
-    lookup = (market.generation, cache_fingerprint(profile))
-    ids = _results.get(user_id, lookup)
-    if ids is None:
-        ids = market.shortlist(profile)
-        _results.put(user_id, lookup, ids)
-    fresh = load_jobs_by_ids(ids, include_description=False)
+    scope = dict(keyword=req.keyword.strip(), province=req.province, exact_city=req.exact_city,
+                 district=req.district, window=job_window(req.period))
+    if any(scope.values()):
+        # Apply the same constraints as browsing *before* limiting the candidates.
+        # Recheck the live rows and never put a user's search terms in a shared index.
+        allowed = market_scope_ids(**scope)
+        ids = market.shortlist(profile, allowed=allowed)
+        fresh = load_jobs_by_ids(ids, include_description=False, scope=scope)
+        coverage = {'total': len(allowed), 'tagged': sum(i in market.sizes for i in allowed)}
+    else:
+        lookup = (market.generation, cache_fingerprint(profile))
+        ids = _results.get(user_id, lookup)
+        if ids is None:
+            ids = market.shortlist(profile)
+            _results.put(user_id, lookup, ids)
+        fresh = load_jobs_by_ids(ids, include_description=False)
+        coverage = {'total': market.total, 'tagged': market.tagged}
     # An edit during the short indexing window can remove the last skill in
     # common. Never recommend it just because its previous version qualified.
     live = build_market((job['id'], job['skills']) for job in fresh)
@@ -264,7 +280,7 @@ def api_match_recommend(
     popularity = {tag: market.popularity.get(tag, 0.0) for tag in relevant}
     key = cache_fingerprint(profile, candidate_jobs, user_id=user_id, n=n, popularity=popularity)
     response = {'success': True, 'score_version': SCORE_VERSION,
-                'coverage': {'total': market.total, 'tagged': market.tagged}}
+                'coverage': coverage, 'filters_applied': any(scope.values())}
     cached = _results.get(user_id, key)
     if cached is not None:
         return {**response, 'data': cached, 'cache_hit': True}

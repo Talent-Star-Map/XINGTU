@@ -40,7 +40,7 @@ class SkillMarket:
     # Owner-scoped caches key on this token without retaining old snapshots.
     generation: object = field(default_factory=object, repr=False, compare=False)
 
-    def _hits(self, skills):
+    def _hits(self, skills, allowed=None):
         # Count each distinct skill once, including a known alias of a job tag.
         # A pair of aliases in one profile must not receive two votes.
         groups = {}
@@ -48,23 +48,24 @@ class SkillMarket:
             key = family(name)
             if key:
                 groups.setdefault(key, self.postings.get(key, ()))
-        counts = Counter(chain.from_iterable(groups.values()))
+        hits = chain.from_iterable(groups.values())
+        counts = Counter(hits if allowed is None else (i for i in hits if i in allowed))
         # Version-specific posts require at least one supported claim. Count
         # family-only interest as a tie-breaker, never a qualification.
         known = evidence(skills).keys()
         direct = {job_id: len(keys & known) for job_id, keys in self.versioned.items() if job_id in counts}
         return counts, direct
 
-    def candidates(self, skills: list[str], limit: int = 50) -> list[int]:
-        counts, direct = self._hits(skills)
+    def candidates(self, skills: list[str], limit: int = 50, *, allowed: set[int] | None = None) -> list[int]:
+        counts, direct = self._hits(skills, allowed)
         eligible = (job_id for job_id in counts if direct.get(job_id, 1))
         return sorted(eligible, key=lambda i: (-direct.get(i, counts[i]), -counts[i], i))[:limit]
 
-    def shortlist(self, profile: dict, limit: int = 50) -> list[int]:
+    def shortlist(self, profile: dict, limit: int = 50, *, allowed: set[int] | None = None) -> list[int]:
         """Use the same five dimensions before the card limit as after it."""
         if not self.conditions:
-            return self.candidates(profile['skills'], limit)
-        counts, direct = self._hits(profile['skills'])
+            return self.candidates(profile['skills'], limit, allowed=allowed)
+        counts, direct = self._hits(profile['skills'], allowed)
         # A version mismatch cannot count as a supported skill.
         for job_id, hits in direct.items():
             counts[job_id] = hits

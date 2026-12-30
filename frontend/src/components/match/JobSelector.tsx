@@ -22,6 +22,7 @@ export interface JobFilters {
   province: string
   city: string
   district: string
+  period?: '' | '7d' | '30d'
 }
 
 export type SortKey = 'match' | 'salary-desc' | 'salary-asc'
@@ -82,7 +83,7 @@ export default function JobSelector({
   const [showFilters, setShowFilters] = useState(false)
   const toggle = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const { keyword, province, city, district } = filters
+  const { keyword, province, city, district, period } = filters
   const { places, error: unavailable, refresh } = useLocations(showFilters)
   const provinces = Array.from(new Set(places?.map(p => p.province).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh'))
   const cities = places?.filter(p => !province || p.province === province) || []
@@ -90,6 +91,7 @@ export default function JobSelector({
   const region = [province, city, district].filter(Boolean).join(' · ')
   const hasDirect = !!(direct?.items.length || direct?.has_more)
   const neutral = { province: '', city: '', district: '' }
+  const filtered = !!(keyword.trim() || region || period)
   const clear = () => onFiltersChange({ keyword: '', ...neutral })
   const byId = new Map(recommendations.map(r => [r.job_id, r]))
   const compared = recommended && sort === 'match' && jobs.length === recommendations.length &&
@@ -101,7 +103,7 @@ export default function JobSelector({
         <div className="relative flex-1 min-w-0">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 pointer-events-none" />
           <LiveSearchInput ref={input} value={keyword} onValueChange={term => onFiltersChange({ ...filters, keyword: term })}
-            placeholder={recommended ? '搜索全部岗位' : '搜索职位、技能或公司'}
+            placeholder="搜索职位、技能或公司" maxLength={256}
             aria-label="搜索职位、技能或公司" className="w-full pl-10 pr-10" />
           {keyword && <button onClick={() => { onFiltersChange({ ...filters, keyword: '' }); input.current?.focus() }}
             aria-label="清空搜索" className="absolute right-1 top-1/2 -translate-y-1/2 p-2">
@@ -112,6 +114,12 @@ export default function JobSelector({
           className="xt-secondary" aria-expanded={showFilters} aria-controls={showFilters ? 'xt-place-options' : undefined}>
           <SlidersHorizontal className="size-4" /> 地区
         </button>
+        <select className="xt-period pl-2 pr-1" aria-label="时间范围" value={period || ''}
+          onChange={e => onFiltersChange({ ...filters, period: e.target.value as JobFilters['period'] })}>
+          <option value="">时间不限</option>
+          <option value="7d">近 7 天</option>
+          <option value="30d">近 30 天</option>
+        </select>
         <div className="relative">
           <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 size-4 pointer-events-none" />
           <select value={sort} onChange={e => onSortChange(e.target.value as SortKey)}
@@ -130,7 +138,7 @@ export default function JobSelector({
           : !places.length ? <span>暂无标注地区的岗位</span>
           : <>
             {!!provinces.length && <select className="px-3" value={province} aria-label="省份"
-              onChange={e => onFiltersChange({ ...neutral, keyword, province: e.target.value })}>
+              onChange={e => onFiltersChange({ ...filters, ...neutral, province: e.target.value })}>
               <option value="">全部省份</option>
               {provinces.map(v => <option key={v}>{v}</option>)}
             </select>}
@@ -149,13 +157,17 @@ export default function JobSelector({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm min-h-8">
         <p role="status" className="xt-muted tabular-nums min-w-32">
           {loading ? (recommended ? '正在匹配技能…' : '正在查找岗位…') : error ? '' : recommended
-            ? `推荐 ${total} 个岗位${coverage ? ' · 从 ' + coverage.tagged.toLocaleString() + ' 个已标注技能的岗位中筛选' : ''}`
+            ? `推荐 ${total} 个岗位${coverage ? ' · 有技能标签的市场岗位 ' + coverage.tagged.toLocaleString() + ' 个' : ''}`
             : hasDirect ? (total ? `含企业直招 · 市场岗位 ${total.toLocaleString()} 个` : '来自认证企业的直招岗位')
             : `共 ${total.toLocaleString()} 个岗位`}
         </p>
-        {region && <button className="xt-tag" onClick={() => onFiltersChange({ ...neutral, keyword })}>{region}<X className="size-3" /></button>}
+        {region && <button className="xt-tag" onClick={() => onFiltersChange({ ...filters, ...neutral })}>{region}<X className="size-3" /></button>}
         {recommended && <button onClick={onExit} className="ml-auto xt-link">返回岗位列表</button>}
       </div>
+      {period && <p className="text-xs xt-muted">
+        {recommended || district ? '按最近采集日期筛选。' : '市场岗位按最近采集日期，企业直招按发布或更新日期筛选。'}
+        是否在招以原文为准。
+      </p>}
       {error ? <div role="alert" className="xt-pop xt-card p-5 text-sm">
         {error}<button className="xt-link ml-3" onClick={onRetry}>重试</button>
       </div> : <div className="xt-results space-y-3" aria-busy={loading} inert={loading}>
@@ -226,10 +238,10 @@ export default function JobSelector({
         })}
         {!loading && !jobs.length && !hasDirect && (
           <div className="text-center py-10 text-sm xt-muted">
-            {recommended ? '暂时没有技能匹配的岗位，可调整技能或浏览全部岗位。'
+            {recommended ? (filtered ? '当前条件下暂无技能匹配的市场岗位。' : '暂时没有技能匹配的岗位，可调整技能或浏览全部岗位。')
               : directError ? '市场岗位中暂无符合条件的结果。'
-              : keyword || region ? <>没有符合条件的岗位。<button className="xt-link" onClick={clear}>清空筛选</button></>
-              : '暂无岗位数据'}
+              : filtered ? '没有符合条件的岗位。' : '暂无岗位数据'}
+            {filtered && <button className="xt-link" onClick={clear}>清空筛选</button>}
           </div>
         )}
       </div>}

@@ -1,11 +1,12 @@
 """Two local browser contexts and in-memory API. No network services or real credentials."""
 import os
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 os.environ['PYTHON_DOTENV_DISABLED'] = '1'
-from test_direct_jobs import DirectJobs, client
+from test_direct_jobs import DirectJobs, client, db
 
 
 def button(scope, name):
@@ -34,7 +35,8 @@ def exercise(browser, width):
             if not url.path.startswith('/api/'):
                 return call.continue_()
             if not url.path.startswith(('/api/enterprise/jobs', '/api/jobs', '/api/apply/direct/',
-                                        '/api/enterprise/messages', '/api/jobseeker/messages')):
+                                        '/api/enterprise/messages', '/api/jobseeker/messages',
+                                        '/api/match/recommend', '/api/learning/skills')):
                 return call.fulfill(json={'success': True, 'data': []})
             response = client.request(req.method, url.path + '?' + url.query, headers=auth,
                                       json=req.post_data_json if req.post_data else None)
@@ -116,6 +118,29 @@ def exercise(browser, width):
     expect(button(group, '下一组直招岗位')).to_be_disabled()
     button(group, '上一组直招岗位').click()
     expect(group.get_by_role('article')).to_have_count(3)
+
+    period = candidate.get_by_label('时间范围')
+    period.select_option('7d')
+    expect(group.get_by_role('article')).to_have_count(3)
+    search.fill('范围筛选')
+    button(candidate, '地区').click()
+    candidate.get_by_label('城市', exact=True).select_option('郑州')
+    button(candidate, '地区').click()
+    results = candidate.locator('.xt-vacancy')
+    expect(results).to_have_count(1)
+    expect(results).to_contain_text('范围筛选甲')
+    button(candidate, '智能匹配').click()
+    expect(button(candidate, '返回岗位列表')).to_be_visible()
+    expect(results).to_have_count(1)
+    expect(results).to_contain_text('范围筛选甲')
+    expect(results).to_contain_text('匹配诊断')
+    expect(search).to_have_value('范围筛选')
+    expect(period).to_have_value('7d')
+    search.fill('无符合条件的样本')
+    button(candidate, '清空筛选').click()
+    expect(period).to_have_value('')
+    expect(results).to_have_count(3)
+    button(candidate, '返回岗位列表').click()
     assert not errors, errors
     for page in [hr, candidate]:
         assert page.locator('main').evaluate('e => e.scrollWidth <= e.clientWidth + 1')
@@ -123,6 +148,11 @@ def exercise(browser, width):
 
 
 if __name__ == '__main__':
+    with db.get_session() as session:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        for suffix, city, day in [('甲', '郑州', now), ('乙', '上海', now), ('丙', '郑州', None)]:
+            session.add(db.CrawledJob(title='范围筛选' + suffix, city=city, crawl_time=day, skill_tags=['Python']))
+        session.commit()
     with sync_playwright() as pw:
         chromium = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         for w in (320, 1440):

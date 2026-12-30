@@ -69,11 +69,17 @@
   .xt-match .xt-tag svg {animation:xt-check var(--xt-brief) var(--xt-ease);}
 }
 @media (max-width:620px) {
+  @media (max-width:375px) {
+    .xt-match .xt-search > .relative:last-child svg {display:none;}
+    .xt-match .xt-search > .relative:last-child select {padding-inline:.35rem;text-align:center;}
+  }
   .xt-match .xt-vacancy > div:last-child > span:first-child:not(:only-child) {width:100%;}
   .xt-match .xt-vacancy > div:last-child {row-gap:0;}
   .xt-match .xt-search > .relative:first-child {flex-basis:100%;}
   .xt-match .xt-search > .relative:last-child select {width:100%;}
-  .xt-match .xt-search > .relative:last-child {flex:1;}
+  .xt-match .xt-search > .relative:last-child {flex:1;min-width:0;}
+  .xt-match .xt-search > .xt-secondary {padding-inline:.55rem;}
+  .xt-match .xt-search > .xt-period {padding-inline:.35rem;}
   .xt-match #xt-place-options select {flex:1 0 7rem;min-width:0;}
   .xt-match .xt-search input {font-size:1rem;}
   .xt-match button.xt-tag {min-height:2.25rem;}

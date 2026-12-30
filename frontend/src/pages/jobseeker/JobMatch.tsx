@@ -35,6 +35,7 @@ function restore(session: MatchSession, saved: string | null | undefined, mode?:
     const q = previous?.search
     const validSort = (value: unknown) => value === 'match' || value === 'salary-asc' || value === 'salary-desc'
     if (!mode && q?.filters && Object.keys(emptyFilters).every(k => typeof q.filters[k] === 'string')
+        && (q.filters.period == null || ['', '7d', '30d'].includes(q.filters.period))
         && Number.isSafeInteger(q.page) && q.page > 0 && validSort(q.sort)
         && (q.directPage == null || (Number.isSafeInteger(q.directPage) && q.directPage >= 1 && q.directPage <= 100000))
         && typeof previous.recommended === 'boolean' && Number.isSafeInteger(previous.anchor)) {
@@ -47,15 +48,26 @@ function restore(session: MatchSession, saved: string | null | undefined, mode?:
   return { selected, search, anchor, recommended, recSort }
 }
 
+class FilterUnavailable extends Error {}
+
 async function loadJobs(query: Search, skills: string[] | null, signal: AbortSignal): Promise<Results> {
   const { filters, page, sort } = query
+  const scope: Record<string, string> = {}
+  if (filters.keyword.trim()) scope.keyword = filters.keyword.trim()
+  if (filters.province) scope.province = filters.province
+  if (filters.city) scope.exact_city = filters.city
+  if (filters.district) scope.district = filters.district
+  if (filters.period) scope.period = filters.period
   if (skills) {
     const r = await fetch('/api/match/recommend?n=10', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skills, n: 10 }), signal,
+      body: JSON.stringify({ skills, n: 10, ...scope }), signal,
     })
     const d = await r.json()
     if (!r.ok || !d.success || !Array.isArray(d.data)) throw new Error()
+    if (Object.keys(scope).length && !d.filters_applied) {
+      throw new FilterUnavailable('暂时无法按所选条件匹配，请返回岗位列表。')
+    }
     const recommendations: Recommendation[] = d.data
     let jobs = recommendations.flatMap(rec => rec.job ? [rec.job] : [])
     // Retain compatibility while the API and web client roll out separately.
@@ -69,15 +81,14 @@ async function loadJobs(query: Search, skills: string[] | null, signal: AbortSig
     return { jobs, total: jobs.length, recommendations, coverage: d.coverage }
   }
 
-  const params = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE), sort })
+  const params = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE), sort, ...scope })
   if (page === 1 && !filters.district) params.set('direct_page', String(query.directPage || 1))
-  if (filters.keyword.trim()) params.set('keyword', filters.keyword.trim())
-  if (filters.province) params.set('province', filters.province)
-  if (filters.city) params.set('exact_city', filters.city)
-  if (filters.district) params.set('district', filters.district)
   const r = await fetch('/api/jobs?' + params, { signal })
   const d = await r.json()
   if (!r.ok || !d.success || !Array.isArray(d.data)) throw new Error()
+  if (filters.period && d.period !== filters.period) {
+    throw new FilterUnavailable('时间筛选暂时不可用，请稍后重试或选择“时间不限”。')
+  }
   return { jobs: d.data, total: d.total ?? d.data.length, recommendations: [],
     direct: Array.isArray(d.direct?.items) ? d.direct : undefined, directError: d.direct?.unavailable === true }
 }
@@ -137,8 +148,9 @@ export default function JobMatch() {
           return
         }
         setResult(value)
-      } catch {
-        if (active) setError(requested ? '推荐暂时无法加载，已保留所选技能' : '暂时无法加载岗位，已保留筛选条件')
+      } catch (cause) {
+        if (active) setError(cause instanceof FilterUnavailable ? cause.message
+          : requested ? '推荐暂时无法加载，已保留所选技能' : '暂时无法加载岗位，已保留筛选条件')
       } finally {
         window.clearTimeout(timeout)
         if (active) setLoading(false)
@@ -165,7 +177,6 @@ export default function JobMatch() {
     anchor.current = 0
     debounce.current = next.filters.keyword !== filters.keyword && !!next.filters.keyword
     setInputPage('')
-    setRecommended(false)
     setSearch({ ...next, directPage: 1 })
   }
 
@@ -225,7 +236,7 @@ export default function JobMatch() {
           recommended={recommended} coverage={coverage} hasSkills={skills.length > 0}
           loading={loading} error={error} onRetry={() => setRetry(n => n + 1)}
           onExit={() => setRecommended(false)}
-          filters={recommended ? emptyFilters : filters}
+          filters={filters}
           onFiltersChange={next => changeSearch({ ...search, filters: next, page: 1 })}
           sort={recommended ? recSort : sort}
           onSortChange={next => recommended ? setRecSort(next) : changeSearch({ ...search, sort: next, page: 1 })}
