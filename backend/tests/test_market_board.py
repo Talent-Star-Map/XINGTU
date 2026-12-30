@@ -58,6 +58,14 @@ class MarketBoardTest(unittest.TestCase):
         self.assertEqual(board.build_skills(data, [])['change_monitor']['records'], 0)
         self.assertFalse(board.build_overview(data, [])['insights'])
 
+    def test_no_market_is_not_zero_competitiveness(self):
+        result = board.build_benchmark(snapshot([]), [private(9)])
+        job = result['jobs'][0]
+        self.assertIsNone(result['summary']['avg_competitiveness'])
+        self.assertEqual(job['peer_count'], 0)
+        self.assertTrue(all(axis['value'] is None for axis in job['radar']))
+        self.assertFalse(job['missing_skills'])
+
     def test_selection_exact_thresholds_and_percentile_ties(self):
         data = snapshot([public(i) for i in range(8)] + [
             public(10, ('Java',), salary=13000), public(11, ('Java',), salary=14000),
@@ -141,6 +149,12 @@ class MarketBoardTest(unittest.TestCase):
                                    headers=auth).json()['data']['total']
                 self.assertEqual(count, 0 if skill=='Java' else expected['peer_count'])
             self.assertEqual(expected['missing_skills'][0]['demand'], 8)
+            for other, expected_count in [('sql',8), ('Python',9), ('Java',0)]:
+                pair = client.get(root+'jobs', params=dict(skill='Redis', also_skill=other),
+                                  headers=auth).json()['data']
+                self.assertEqual(pair['total'], expected_count)
+            self.assertEqual(client.get(root+'skills', headers=auth).json()['data']['filters'],
+                             client.get(root+'overview', headers=auth).json()['data']['filters'])
             for job in (2, 3, 4, 123):
                 result = client.get(root+'jobs', params={'reference_job':job}, headers=auth)
                 self.assertEqual(result.status_code, 404)

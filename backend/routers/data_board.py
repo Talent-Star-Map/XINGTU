@@ -77,6 +77,7 @@ def board_jobs(
     education: str = Query(''),
     salary: str = Query(''),
     skill: str = Query(''),
+    also_skill: str = Query(''),
     cluster_id: int = Query(0),
     limit: int = Query(20, ge=1, le=100),
 ):
@@ -91,18 +92,18 @@ def board_jobs(
     dataset = get_dataset()
     scope = reference_rows(dataset, *reference) if reference is not None else dataset['rows']
     rows = filter_rows(scope, city, field, experience, education, salary)
-    key = skill.casefold()
-    if skill:
-        rows = [r for r in rows if any(s.casefold() == key for s in r['skills'])]
+    requested = {tag.casefold() for tag in (skill, also_skill) if tag}
+    if requested:
+        rows = [r for r in rows if requested.issubset(s.casefold() for s in r['skills'])]
     if cluster_id:
         cluster = next((c for c in dataset['clusters'] if c['id'] == cluster_id), None)
         allowed = set(cluster['job_ids']) if cluster else set()
         rows = [r for r in rows if r['id'] in allowed]
 
     def visible_skills(tags: list[str]) -> list[str]:
-        if not skill or len(tags) <= 8:
+        if not requested or len(tags) <= 8:
             return tags[:8]
-        return sorted(tags, key=lambda tag: tag.casefold() != key)[:8]
+        return sorted(tags, key=lambda tag: tag.casefold() not in requested)[:8]
 
     rows = sorted(rows, key=lambda r: (-(r['salary_mid'] or 0), r['title']))
     items = [{

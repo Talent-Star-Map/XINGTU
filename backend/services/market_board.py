@@ -392,6 +392,7 @@ def _load_dataset() -> dict[str, Any]:
         'changes': changes,
         'raw_count': len(raw_rows),
         'benchmark_index': _BenchmarkIndex(rows),
+        'filters': _filter_options(rows),
         'loaded_at': datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S'),
     }
     return dataset
@@ -452,6 +453,22 @@ def _share(part: int, total: int) -> float:
 
 
 # ── 市场全景 ────────────────────────────────────────────────
+
+def _filter_options(all_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        'cities': sorted({r['city'] for r in all_rows if r['city'] != '未知'}),
+        'fields': [f for f in FIELD_ORDER if any(r['field'] == f for r in all_rows)],
+        'experiences': [x for x in EXPERIENCE_ORDER if any(r['experience'] == x for r in all_rows)],
+        'educations': [x for x in EDUCATION_ORDER if any(r['education'] == x for r in all_rows)],
+        'salary_bands': [
+            {'value': 'lt10', 'label': '10K 以下'},
+            {'value': '10_20', 'label': '10-20K'},
+            {'value': '20_30', 'label': '20-30K'},
+            {'value': '30_50', 'label': '30-50K'},
+            {'value': '50_plus', 'label': '50K 以上'},
+        ],
+    }
+
 
 def build_overview(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     all_rows = dataset['rows']
@@ -637,20 +654,6 @@ def build_overview(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[
     if source_mix:
         insights.append(f"样本主要来自 {source_mix[0]['source']}（{source_mix[0]['share']}%），来源结构会影响结论外推")
 
-    filter_meta = {
-        'cities': sorted({r['city'] for r in all_rows if r['city'] != '未知'}),
-        'fields': [f for f in FIELD_ORDER if any(r['field'] == f for r in all_rows)],
-        'experiences': [x for x in EXPERIENCE_ORDER if any(r['experience'] == x for r in all_rows)],
-        'educations': [x for x in EDUCATION_ORDER if any(r['education'] == x for r in all_rows)],
-        'salary_bands': [
-            {'value': 'lt10', 'label': '10K 以下'},
-            {'value': '10_20', 'label': '10-20K'},
-            {'value': '20_30', 'label': '20-30K'},
-            {'value': '30_50', 'label': '30-50K'},
-            {'value': '50_plus', 'label': '50K 以上'},
-        ],
-    }
-
     return {
         'kpis': kpis,
         'cities': cities,
@@ -668,7 +671,7 @@ def build_overview(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[
             'publish_samples': sum(v for _, v in publish_counter.items()),
         },
         'insights': insights,
-        'filters': filter_meta,
+        'filters': dataset.get('filters') or _filter_options(all_rows),
         'meta': {
             'filtered_jobs': total,
             'all_jobs': all_total,
@@ -803,12 +806,15 @@ def build_skills(dataset: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
     }
 
     return {
+        'filters': dataset.get('filters') or _filter_options(dataset['rows']),
         'top_skills': top_skills,
         'network': {'nodes': nodes, 'links': links},
         'clusters': clusters,
         'change_monitor': change_monitor,
         'meta': {
             'jobs': total,
+            'all_jobs': len(dataset['rows']),
+            'loaded_at': dataset['loaded_at'],
             'salary_samples': len(salary_vals),
             'skills': len(demand),
             'overall_median_salary_k': round(overall_median / 1000, 1) if overall_median else None,
@@ -957,7 +963,7 @@ def build_benchmark(dataset: dict[str, Any], own_jobs: list[Job], company_name: 
         missing = [item.copy() for key, item in peers.top.items() if key not in own_set][:5]
 
         heat = None
-        if own_skills:
+        if own_skills and index.skill_rows:
             heat = round(sum(len(index.skill_rows.get(s.casefold(), ())) / max_demand for s in own_skills) / len(own_skills) * 100, 1)
 
         own_level = EXPERIENCE_LEVEL.get(norm_experience(job.experience))
