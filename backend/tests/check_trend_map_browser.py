@@ -14,7 +14,8 @@ def exercise(browser, width):
     fixture = {"total_jobs": 12, "companies": 4, "salary_samples": 0, "families": [],
                "skills": [{"name": f"工具{i}", "count": i} for i in range(12, 0, -1)],
                "cities": [dict(samples, city="郑州")], "city_options": ["郑州"],
-               "provinces": [dict(samples, city="河南省")], "province_cities": {"河南省": ["郑州"]},
+               "provinces": [dict(samples, city="河南省"), dict(samples, city="北京市", jobs=5)],
+               "province_cities": {"河南省": ["郑州"], "北京市": ["北京"]},
                "evidence": [], "evidence_total": 0, "unmapped_jobs": 0, "method": "本地样本"}
 
     def respond(route):
@@ -90,6 +91,18 @@ def exercise(browser, width):
     retry.click()
     path = panel.get_by_role("button", name=re.compile("^河南省"))
     expect(path).to_have_attribute("aria-pressed", "true")
+    selector.press("Tab")
+    expect(path).to_be_focused()
+    page.keyboard.press("ArrowLeft")
+    beijing = panel.get_by_role("button", name=re.compile("^北京市"))
+    expect(beijing).to_be_focused()
+    expect(panel).to_contain_text("预览北京市 · 5条岗位 · 按回车选择")
+    expect(selector).to_have_value("河南省")
+    page.keyboard.press("Tab")
+    expect(city).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(path).to_be_focused()
+    page.keyboard.press("Tab")
     other = panel.get_by_role("img", name=re.compile("^浙江省"))
     other.dispatch_event("pointerenter", {"pointerType": "mouse"})
     expect(panel).to_contain_text("河南省 · 12条岗位")
