@@ -11,6 +11,7 @@ API Contract Tests for /api/match/analyze
 """
 
 import os, sys, json, uuid
+from unittest.mock import patch
 # 测试文件在 backend/tests/ 下，需要把 sys.path 指向 backend/ 根才能 import main/database
 BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(BACKEND_ROOT)
@@ -28,7 +29,10 @@ client = TestClient(app)
 
 def register_test_user(suffix: str = ""):
     email = f"contract_{uuid.uuid4().hex[:6]}{suffix}@test.com"
-    r = client.post('/api/auth/send-code', json={'account': email})
+    # Keep registration and the database-backed code check, never deliver test mail.
+    with patch('routers.auth.send_email') as mail:
+        r = client.post('/api/auth/send-code', json={'account': email})
+        mail.assert_called_once()
     assert r.status_code == 200, f"send-code failed: {r.json()}"
     from database import get_session, Jobseeker, VerifyCode
     session = get_session()
@@ -46,12 +50,13 @@ TOKEN, EMAIL = register_test_user()
 
 def test_analyze_no_token():
     r = client.post('/api/match/analyze', json={'job_id': 1})
-    assert r.status_code == 422, f"expected 422, got {r.status_code}"
+    assert r.status_code == 401, f"expected 401, got {r.status_code}"
+    assert r.json()['detail'] == '未登录或缺少 token'
 
 def test_analyze_invalid_token():
     r = client.post('/api/match/analyze?token=invalid_token', json={'job_id': 1})
     assert r.status_code == 401
-    assert r.json()['detail'] in ('登录已过期', '无效的登录凭证')
+    assert r.json()['detail'] == '登录凭证无效或已过期'
 
 # ─── test: 必需字段存在性 ─────────────────────────────────────────────
 
@@ -102,7 +107,8 @@ def test_analyze_response_structure():
 # ─── test: 类型稳定性 ─────────────────────────────────────────────────
 
 def test_analyze_field_types():
-    r = client.post(f'/api/match/analyze?token={TOKEN}', json={'job_id': 2, 'resume_text': 'Python RAG LangChain', 'use_profile_skills': False})
+    r = client.post('/api/match/analyze', headers={'Authorization': f'Bearer {TOKEN}'},
+                    json={'job_id': 2, 'resume_text': 'Python RAG LangChain', 'use_profile_skills': False})
     assert r.status_code == 200
     data = r.json()['data']
     # overall is numeric 0-100
