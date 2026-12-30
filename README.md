@@ -2,6 +2,8 @@
 
 基于多源异构数据 + 大模型 + 知识图谱，新一代信息技术领域岗位能力分析平台。
 
+升级已有站点先核对[试用版发布与回退](ops/commercial-rollout.md)，确认岗位展示、保存回执的三张增量表和前后端版本一致。
+
 新服务器六服务部署、数据盘布局和 SSH 访问方式见 [新服务器 Docker 部署](deploy/newserver/README.md)。运行凭据和数据库备份不通过 Git 共享。
 
 团队连接新机：首次双击 [Setup.cmd](deploy/team-access/Setup.cmd)，以后使用桌面 `XINGTU Web` / `XINGTU Graph`，连接在后台自动重连。Navicat、Neo4j Desktop 与本地热重载开发配置见 [团队便捷连接](deploy/team-access/README.md)。
