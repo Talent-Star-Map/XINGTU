@@ -233,6 +233,16 @@ def recover_draft(browser, width):
     page.goto(page.url.split("#")[0] + "#/resume-center?compose=profile")
     target = page.locator("#compose-job")
     expect(target).to_have_value("开发实习")
+    skill = page.get_by_label("添加技能", exact=True)
+    skill.click()
+    page.set_viewport_size({"width": width, "height": 336})
+    page.wait_for_function("""() => {
+        const f = document.activeElement
+        if (f?.getAttribute('aria-label') !== '添加技能') return false
+        const r = f.getBoundingClientRect()
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === f
+    }""")
+    page.set_viewport_size({"width": width, "height": 800})
     page.locator(".compose-polish input").check()
     button(page, "生成简历").evaluate("b => { b.click(); b.click() }")
     expect(button(page, "查看结果")).to_be_visible()

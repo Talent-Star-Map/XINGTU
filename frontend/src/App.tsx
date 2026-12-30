@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, lazy } from 'react'
+import { keepInputInView } from './lib/inputViewport'
 import { MessageDrafts, type Draft } from './lib/MessageDrafts'
 import PageBoundary from './components/PageBoundary'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
@@ -34,6 +35,7 @@ function readSession(): { token: string; role: Role } | null {
 
 export default function App() {
   const [user, setUser] = useState(readSession)
+  useEffect(keepInputInView, [])
   const navigate = useNavigate()
   const drafts = useMemo(() => new Map<string, Draft>(), [user])
 

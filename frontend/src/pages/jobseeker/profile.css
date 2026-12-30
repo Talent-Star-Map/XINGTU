@@ -75,6 +75,7 @@
   .personal-actions button {padding:.5rem .6rem}
 }
 @media(max-height:520px) {
+  .profile-editor {scroll-padding-block-end:5.25rem}
   .profile-editor form {max-height:none}
   .profile-editor .pe-scroll {overflow:visible}
   .profile-editor footer {position:sticky;bottom:0;background:var(--color-surface-container-lowest)}
