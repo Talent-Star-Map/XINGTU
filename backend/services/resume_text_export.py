@@ -93,3 +93,74 @@ def presentation_sections(sections: list[dict]) -> list[dict]:
                 section = {**section, 'content': {**content, 'items': items}}
         result.append(section)
     return result
+
+
+# The editor persists import metadata and can hold fields not drawn on paper.
+# Anonymous readers get only what the eleven paper modules can display.
+_PROFILE = ('fullName jobTitle age gender politicalStatus ethnicity hometown maritalStatus '
+            'yearsOfExperience educationLevel email phone wechat location website linkedin github '
+            'avatar avatarShape').split()
+_ITEM_FIELDS = {
+    'work_experience': 'company position location startDate endDate current description technologies highlights',
+    'education': 'institution degree field location startDate endDate gpa highlights',
+    'skills': 'name skills',
+    'projects': 'name url startDate endDate description technologies highlights',
+    'certifications': 'name issuer date url',
+    'languages': 'language proficiency',
+    'github': 'name repoUrl stars language description',
+    'qr_codes': 'label url',
+    'custom': 'title subtitle date description',
+}
+
+
+def _paper_fields(row, keys):
+    result = {}
+    for key in keys:
+        value = row.get(key)
+        if key in ('skills', 'technologies', 'highlights'):
+            if isinstance(value, list):
+                result[key] = [s for s in value if isinstance(s, str)]
+        elif key == 'avatar':
+            if isinstance(value, str) and value.startswith(('data:image/jpeg;base64,', 'data:image/png;base64,',
+                                                            'data:image/webp;base64,')):
+                result[key] = value
+        elif isinstance(value, (str, int, float)):
+            result[key] = value
+    return result
+
+
+def shared_paper(data: dict) -> dict:
+    """Use local display keys, never the owner's title, edit dates or stored identifiers."""
+    result = []
+    has_profile = False
+    for section in presentation_sections(data['sections']):
+        kind = section['section_type']
+        content = section.get('content')
+        if not isinstance(content, dict):
+            continue
+        if kind == 'personal_info':
+            # Templates render just the first visible profile.
+            if has_profile:
+                continue
+            has_profile = True
+            shown = _paper_fields(content, _PROFILE)
+        elif kind == 'summary':
+            shown = _paper_fields(content, ('text',))
+            if not shown.get('text'):
+                continue
+        elif kind in _ITEM_FIELDS:
+            group = 'categories' if kind == 'skills' else 'items'
+            rows = content.get(group)
+            if not isinstance(rows, list):
+                continue
+            fields = _ITEM_FIELDS[kind].split()
+            items = [_paper_fields(row, fields) for row in rows if isinstance(row, dict)]
+            if not items or (kind == 'skills' and not any(row.get('skills') for row in items)):
+                continue
+            shown = {group: [dict(item, id=str(i)) for i, item in enumerate(items)]}
+        else:
+            continue
+        index = len(result)
+        result.append(dict(id=index, section_type=kind, title='' if kind == 'personal_info' else section['title'],
+                           content=shown, sort_order=index, visible=1))
+    return dict(title='在线简历', template_key=data['template_key'], language=data['language'], sections=result)

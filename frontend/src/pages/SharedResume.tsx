@@ -59,7 +59,7 @@ export default function SharedResume() {
   return <div className="shared-view">
     <style>{'@media print {' + PRINT_CSS + '}'}</style>
     <header>
-      <strong className="truncate">{resume.title || '在线简历'}</strong>
+      <strong className="truncate">在线简历</strong>
       {!fluid && fit < 1 && <button onClick={() => setActual(x => !x)} aria-pressed={actual}>
         {actual ? <Minimize2 size={16}/> : <ZoomIn size={16}/>}{actual ? '适应屏宽' : '放大'}
       </button>}

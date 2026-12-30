@@ -125,7 +125,7 @@ export default function ShareResumeDialog({ resumeId, resumeTitle, revision, onC
         {loading ? <p role="status">正在检查分享状态…</p> : !info ? null : confirm
           ? <p>原链接将立即失效，再次分享需要发送新链接。已经下载的副本无法收回。</p>
           : <>
-            <p>拿到链接的人无需登录，即可查看简历中所有可见内容，包括联系方式。之后保存的修改也会同步到这个链接。</p>
+            <p>任何拿到链接的人都能查看已显示的内容，包括联系方式和作品链接。草稿名称不会显示。之后保存的修改会同步到原链接。</p>
             {info.exists ? <>
               <div className="share-url">
                 <input ref={linkField} aria-label="简历链接" readOnly value={link} onFocus={e => e.target.select()}/>

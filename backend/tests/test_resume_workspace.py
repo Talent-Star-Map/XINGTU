@@ -85,6 +85,43 @@ class WorkspaceTest(unittest.TestCase):
             self.assertNotIn('hidden', str(public))
             self.assertNotIn(ORIGIN_KEY, str(public))
 
+    def test_public_link_shows_the_saved_paper_only(self):
+        private = '仅我可见'
+        rows = [
+            ('personal_info', dict(fullName='程晓', phone='用户填写的电话', notes=private)),
+            ('work_experience', dict(items=[dict(id=private, company='北方', internal=private,
+                                                 highlights=['写了测试', {'raw': private}])])),
+            ('skills', dict(categories=[dict(name='技术', skills=['Python', {'other': private}])])),
+            ('languages', dict(items=[dict(language='英语', proficiency='一般', description=private)])),
+            ('custom', dict(items=[dict(title='经历', description='志愿者')], notes=private)),
+            ('personal_info', dict(fullName=private)),
+            ('import_notes', dict(text=private)),
+        ]
+        sections = [dict(section_type=kind, sort_order=i, title=kind, visible=1, content=content)
+                    for i, (kind, content) in enumerate(rows)]
+        saved = self.put(title=private + '投递草稿', sections=sections).json()['data']
+        share = self.base + '/share/'
+        resource = share + str(saved['id'])
+        token = client.post(resource, headers=self.headers, json=dict(expected_revision=saved['revision'])).json()['data']['token']
+        public = client.get(share + token).json()['data']
+        self.assertNotIn(private, str(public))
+        self.assertEqual(set(public), {'sections', 'template_key', 'language', 'title'})
+        self.assertEqual(public['title'], '在线简历')
+        self.assertEqual(len(public['sections']), 5)
+        for keyword in ['程晓', '用户填写的电话', '北方', '写了测试', 'Python', '英语', '一般', '志愿者']:
+            self.assertIn(keyword, str(public))
+        self.assertEqual(self.read(), saved)
+        sections[0]['visible'] = sections[5]['visible'] = 0
+        sections[1]['content']['items'][0]['company'] = '南方'
+        latest = self.put(sections=sections, expected_revision=saved['revision']).json()['data']
+        public = client.get(share + token).json()['data']
+        self.assertIn('南方', str(public))
+        for keyword in ['程晓', '用户填写的电话', '北方', private]:
+            self.assertNotIn(keyword, str(public))
+        self.assertEqual(self.read(), latest)
+        self.assertTrue(client.delete(resource, headers=self.headers).json()['success'])
+        self.assertFalse(client.get(share + token).json()['success'])
+
     def test_only_displayable_portfolio_items_leave_the_workspace(self):
         valid = 'https://example.org/project?a=1&b=2'
         rows = [
@@ -102,7 +139,7 @@ class WorkspaceTest(unittest.TestCase):
         token = client.post(self.base + '/share/' + str(saved['id']), headers=self.headers, json=latest).json()['data']['token']
         shared = client.get(self.base + '/share/' + token).json()['data']
         self.assertEqual(len(shared['sections']), 1)
-        self.assertEqual(shared['sections'][0]['content']['items'], [rows[0]])
+        self.assertEqual(shared['sections'][0]['content']['items'], [dict(rows[0], id='0')])
         for fmt in ('json', 'txt', 'docx'):
             with self.subTest(fmt=fmt):
                 export = client.post(self.url + '/export?format=' + fmt, headers=self.headers, json=latest)

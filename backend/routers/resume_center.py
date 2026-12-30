@@ -40,7 +40,7 @@ from sqlalchemy import func
 from services.resume_gen import build_resume_from_profile, optimize_section
 from services.resume_profile import ORIGIN_KEY, collect_profile, profile_preview, public_content
 from services.resume_import import build_sections, build_title
-from services.resume_text_export import presentation_sections
+from services.resume_text_export import presentation_sections, shared_paper
 from time_util import fmt as _fmt_time
 
 router = APIRouter(prefix='/api/resume-center', tags=['resume-center'])
@@ -101,9 +101,8 @@ def _resume_to_dict(session, r: Resume, *, visible_only=False, rows=None) -> dic
         } for s in sections if not visible_only or s.visible],
     }
     if visible_only:
-        data['sections'] = presentation_sections(data['sections'])
-    else:
-        data['revision'] = _revision(r.title, r.template_key, r.language, data['sections'])
+        return shared_paper(data)
+    data['revision'] = _revision(r.title, r.template_key, r.language, data['sections'])
     return data
 
 
