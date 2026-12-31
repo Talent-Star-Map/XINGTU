@@ -209,9 +209,13 @@ def resume_generate(req: GenerateReq, token: str = Depends(request_token)):
     req.job_title = req.job_title.strip()
     if not req.job_title or len(req.job_title) > 120:
         return _err('INVALID_TARGET', '请填写不超过 120 个字的目标岗位。')
-    if req.introduction.strip():
-        profile['basic']['bio'] = '。'.join(p.strip().rstrip('。') for p in
-            (profile['basic'].get('bio') or '', req.introduction) if p.strip())
+    intro = req.introduction.strip()
+    if intro.strip('。'):
+        bio = (profile['basic'].get('bio') or '').strip()
+        separator = ''
+        if bio and bio[-1] not in '。！？…，、；：':
+            separator = ' ' if bio[-1] in '.!?,;:' else '。'
+        profile['basic']['bio'] = bio + separator + intro
     if not req.include_years:
         profile['basic']['years'] = None
         req.years_of_experience = None

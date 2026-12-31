@@ -601,6 +601,30 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('空白框架', str(result))
             self.assertNotIn('Python', str(result['data']['sections']))
 
+    def test_manual_intro_keeps_punctuation_on_first_save_and_replay(self):
+        intro = '课程练习中，我用 Python 处理了 38 条模拟数据。\n统计每周借阅次数。'
+        key = 'd' * 32
+        request = center.GenerateReq(job_title='数据分析实习生', introduction=intro, request_id=key)
+        first = center.resume_generate(request, '2')
+        self.assertFalse(first['polished'])
+        self.assertEqual(first['data'], json.loads(center.draft_result(key, '2').body)['data'])
+        summary = next(s for s in first['data']['sections'] if s['section_type'] == 'summary')
+        self.assertEqual(summary['content']['text'], intro)
+
+    def test_intro_adds_a_separator_only_when_needed(self):
+        for prior, expected in [('做过课设', '做过课设。'), ('负责录入！', '负责录入！'),
+                                ('使用 SQL。', '使用 SQL。'), ('Wrote tests.', 'Wrote tests. ')]:
+            with self.subTest(prior=prior):
+                with self.sessions() as session:
+                    session.get(Jobseeker, 2).bio = prior
+                    session.commit()
+                req = center.GenerateReq(job_title='实习生', introduction='只负责前端。')
+                result = center.resume_generate(req, '2')
+                summary = next(s for s in result['data']['sections'] if s['section_type'] == 'summary')
+                self.assertEqual(summary['content']['text'], expected + '只负责前端。')
+                with self.sessions() as session:
+                    self.assertEqual(session.get(Jobseeker, 2).bio, prior)
+
     def test_preflight_blocks_changes_inside_same_source_before_generation(self):
         def save(text):
             center.resume_save(resume_id, center.SaveSectionsReq(sections=[
