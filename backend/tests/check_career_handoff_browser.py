@@ -190,6 +190,108 @@ def exercise(browser, width):
     page.close()
 
 
+def exercise_new_thread(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 810}, has_touch=width < 500,
+                            color_scheme="dark" if width == 375 else "light",
+                            reduced_motion="reduce" if width == 320 else "no-preference")
+    page.set_default_timeout(5000)
+    errors, creating, turns = [], [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    def mock(route):
+        url = urlsplit(route.request.url)
+        if url.hostname not in {"localhost", "127.0.0.1"}:
+            return route.abort()
+        path = url.path
+        if not path.startswith("/api/"):
+            return route.continue_()
+        data = []
+        if path.endswith("/threads"):
+            if route.request.method == "POST":
+                creating.append(route)
+                return
+            data = [{"id": "old", "title": "前端岗位"}]
+        elif path.endswith("/run"):
+            data = None
+        elif path.endswith("/turn"):
+            turns.append(path)
+            return route.abort()
+        route.fulfill(json={"success": True, "data": data})
+
+    page.route("**/*", mock)
+    page.add_init_script("""
+        localStorage.xingtu_role = 'jobseeker'
+        localStorage.xingtu_token = 'fixture'
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:1, username:'测试'})
+    """)
+    page.goto(os.getenv("CAREER_TEST_ORIGIN", "http://127.0.0.1:5173").rstrip("/") + "/#/ai-chat")
+    field = page.get_by_role("textbox", name="和小星对话")
+    start = page.get_by_role("button", name="新对话", exact=True)
+    send = page.locator(".career-send")
+    history = page.get_by_label("选择对话")
+    field.fill("上次还没编辑完的经历")
+    expect(send).to_be_enabled()
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/threads")):
+        start.click()
+    field.fill("新对话中先写的目标岗位")
+    expect(send).to_be_disabled()
+    assert len(creating) == 1
+    creating.pop().fulfill(json={"success": True, "data": {"id": "fresh", "title": "新问题"}})
+    expect(history).to_have_value("fresh")
+    expect(field).to_have_value("新对话中先写的目标岗位")
+    expect(send).to_be_enabled()
+    history.select_option("old")
+    expect(field).to_have_value("上次还没编辑完的经历")
+    expect(send).to_be_enabled()
+
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/threads")):
+        start.evaluate("(el) => { el.click(); el.click() }")
+    expect(field).to_be_empty()
+    field.fill("断网时刚写下的项目")
+    assert len(creating) == 1
+    creating.pop().abort()
+    expect(page.locator(".career-error")).to_be_visible()
+    expect(field).to_have_value("断网时刚写下的项目")
+    expect(send).to_be_disabled()
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/threads")):
+        page.get_by_role("button", name="重试新建").click()
+    field.fill("恢复期间又补充了一句")
+    creating.pop().fulfill(json={"success": True, "data": {"id": "third", "title": "补充"}})
+    expect(history).to_have_value("third")
+    expect(field).to_have_value("恢复期间又补充了一句")
+    expect(send).to_be_enabled()
+    history.select_option("fresh")
+    expect(field).to_have_value("新对话中先写的目标岗位")
+    assert not page.evaluate("JSON.stringify([localStorage,sessionStorage]).includes('先写的目标岗位')")
+    expect(send).to_be_enabled()
+    page.clock.install()
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/threads")):
+        start.click()
+    field.fill("超时后仍属于新对话")
+    page.clock.fast_forward(21000)
+    expect(page.get_by_role("button", name="重试新建")).to_be_visible()
+    expect(field).to_have_value("超时后仍属于新对话")
+    creating.pop().abort()
+    history.select_option("old")
+    expect(field).to_have_value("上次还没编辑完的经历")
+    expect(send).to_be_enabled()
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/threads")):
+        start.click()
+    expect(field).to_have_value("超时后仍属于新对话")
+    page.evaluate("""() => {
+        localStorage.xingtu_user = JSON.stringify({role:'jobseeker', id:2})
+        localStorage.xingtu_token = 'other'
+        dispatchEvent(new StorageEvent('storage', {key:'xingtu_token'}))
+    }""")
+    expect(field).to_be_empty()
+    creating.pop().fulfill(json={"success": True, "data": {"id": "late", "title": "之前账号的请求"}})
+    expect(page.get_by_role("button", name="帮我找适合我的真实岗位", exact=False)).to_be_enabled()
+    expect(page.locator("option[value=late]")).to_have_count(0)
+    expect(field).to_be_empty()
+    assert not creating and not errors and not turns
+    page.close()
+
+
 def exercise_attachments(browser, width):
     page = browser.new_page(viewport={"width": width, "height": 650 if width < 500 else 810},
                             has_touch=width < 500, color_scheme="dark" if width < 500 else "light")
@@ -351,5 +453,6 @@ if __name__ == "__main__":
         for viewport in (320, 1440):
             exercise_search_composition(chromium, viewport)
             exercise(chromium, viewport)
+            exercise_new_thread(chromium, viewport)
             exercise_attachments(chromium, viewport)
         chromium.close()

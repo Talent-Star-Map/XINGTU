@@ -111,10 +111,11 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
         <strong>智能助手</strong>
       </div>}
       <div className="career-tools">
-        {!compact && threads.length > 1 && <label className="career-history" title="历史对话">
+        {!compact && (threads.length > 1 || (!tid && threads.length > 0)) && <label className="career-history" title="历史对话">
           <History size={17}/><span>历史对话</span>
           <select aria-label="选择对话" value={tid} disabled={loading || uploading || setting}
             onChange={e => { const thread = threads.find(t => t.id === e.target.value); if (thread) void select(thread) }}>
+            {!tid && <option value="" disabled>新对话</option>}
             {threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
           </select>
         </label>}
@@ -131,7 +132,7 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
       stick.current = el.scrollHeight - el.clientHeight - el.scrollTop < 36
       if (stick.current) showBelow(false)
     }}>
-      {loading && <p role="status">正在读取对话…</p>}
+      {loading && <p role="status">{!tid && threads.length ? '正在新建对话，可以先输入内容…' : '正在读取对话…'}</p>}
       {empty && <div className="career-welcome">
         <h2>你好，我是小星</h2>
         {!compact && <p>从一份岗位简历开始，或直接告诉我你的求职计划。</p>}
@@ -168,7 +169,8 @@ export default function CareerChat({ compact = false }: { compact?: boolean }) {
             field.current?.focus()
           }}>填回原问题</button>}
           {failure.recover && <button className="career-link" onClick={() => void refresh()}>重新连接</button>}
-          {!failure.retry && !failure.recover && <button className="career-link" onClick={() => fail(undefined)}>知道了</button>}
+          {failure.retryCreation && <button className="career-link" onClick={newThread}>重试新建</button>}
+          {!failure.retry && !failure.recover && !failure.retryCreation && <button className="career-link" onClick={() => fail(undefined)}>知道了</button>}
         </div>
       </div>}
     </div>

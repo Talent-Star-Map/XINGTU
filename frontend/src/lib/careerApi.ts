@@ -5,9 +5,9 @@ export function careerToken() {
   try { return localStorage.getItem('xingtu_token') || '' }
   catch { return '' }
 }
-export async function careerApi(path: string, method = 'GET', body?: unknown) {
+export async function careerApi(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const response = await fetch('/api/career-assistant' + path, {
-    method, headers: { Authorization: `Bearer ${careerToken()}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    method, signal, headers: { Authorization: `Bearer ${careerToken()}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const data = await response.json()

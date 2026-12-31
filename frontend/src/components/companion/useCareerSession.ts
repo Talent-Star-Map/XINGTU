@@ -13,7 +13,7 @@ type PendingFile = Extract<Material, { state: 'pending' }>
 const expired = (item: Material) => item.state === 'ready' && item.expiresAt <= Date.now()
 type Command = { text: string; job?: string; query?: string }
 type Turn = { message: string; source_job_key?: string; job_query?: string; attachment_ids: string[]; github_url?: string; request_id: string }
-type Failure = { message: string; making?: boolean; job?: string; retry?: Turn; recover?: boolean; restoreText?: string }
+type Failure = { message: string; making?: boolean; job?: string; retry?: Turn; recover?: boolean; retryCreation?: boolean; restoreText?: string }
 const empty: Draft = { text: '', github: '', files: [] }
 const key = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
 const waiting = ['pending', 'running', 'reviewing']
@@ -54,6 +54,7 @@ export function useCareerSession(active: boolean) {
   const actor = useRef('')
   const generation = useRef(0)
   const pending = useRef<AbortController | null>(null)
+  const creation = useRef<AbortController | null>(null)
   const polling = useRef<ReturnType<typeof setTimeout> | null>(null)
   const resumePoll = useRef<(() => void) | null>(null)
   const visible = useRef(false)
@@ -86,6 +87,8 @@ export function useCareerSession(active: boolean) {
     setUploading(false)
     pending.current?.abort()
     pending.current = null
+    creation.current?.abort()
+    creation.current = null
     return ++generation.current
   }
 
@@ -171,30 +174,37 @@ export function useCareerSession(active: boolean) {
     }
   }
 
-  async function select(thread: CareerThread) {
-    if (uploadLock.current) return
+  function enter(thread?: CareerThread, adoptDraft = false) {
     const seq = stop()
-    const id = thread.id
+    const id = thread?.id || ''
     setLoading(true)
     setTid(id)
     setMemory(null)
-    setRemember(thread.metadata?.memory_enabled !== false)
+    setRemember(thread?.metadata?.memory_enabled !== false)
     setSetting(false)
     fail(undefined)
     setEvents([])
     setStatus('')
     setMessages([])
     setBusy(false)
-    // Text entered before the first thread loads belongs to this account's
-    // initial conversation. Later thread switches use only their own drafts.
-    const initialDraft = drafts.current.get('')
-    if (initialDraft) {
+    // Only initialization and a successful create can claim the unassigned
+    // draft. Opening history after a failed create must leave it alone.
+    const initialDraft = adoptDraft && drafts.current.get('')
+    if (initialDraft && id) {
       drafts.current.delete('')
       if (!drafts.current.has(id)) drafts.current.set(id, initialDraft)
     }
     showDraft(drafts.current.get(id) || empty)
-    try { localStorage.setItem(careerThreadKey(), id) } catch { /* Selection is optional. */ }
-    await sync(id, seq)
+    if (id) {
+      try { localStorage.setItem(careerThreadKey(), id) } catch { /* Selection is optional. */ }
+    }
+    return seq
+  }
+
+  async function select(thread: CareerThread, adoptDraft = false) {
+    if (uploadLock.current) return
+    const seq = enter(thread, adoptDraft)
+    await sync(thread.id, seq)
   }
 
   async function refresh(background = false) {
@@ -227,7 +237,7 @@ export function useCareerSession(active: boolean) {
       }
       let chosen = tid
       try { chosen ||= localStorage.getItem(careerThreadKey()) || '' } catch { /* Use the newest thread. */ }
-      await select(list.find(t => t.id === chosen) || list[0])
+      await select(list.find(t => t.id === chosen) || list[0], !tid)
     } catch {
       if (!current(seq)) return
       setLoading(false)
@@ -261,16 +271,29 @@ export function useCareerSession(active: boolean) {
   }, [active])
 
   async function newThread() {
-    if (loading || uploading || setting) return
-    const seq = generation.current
-    setLoading(true)
+    if (loading || uploadLock.current || setting || creation.current || actor.current !== token()) return
+    const seq = enter()
+    const controller = new AbortController()
+    creation.current = controller
+    const timeout = window.setTimeout(() => controller.abort(), 20000)
     try {
-      const thread = await careerApi('/threads', 'POST')
+      const thread = await careerApi('/threads', 'POST', undefined, controller.signal)
       if (!current(seq)) return
+      if (!thread?.id || controller.signal.aborted) throw new Error('未收到对话编号')
+      creation.current = null
       setThreads(prev => [thread, ...prev])
-      await select(thread)
+      // A newly created conversation has no messages or active run to fetch.
+      enter(thread, true)
+      lastRead.current = Date.now()
+      setLoading(false)
     } catch {
-      if (current(seq)) { setLoading(false); fail({ message: '未能新建对话，请稍后重试。' }) }
+      if (current(seq)) {
+        setLoading(false)
+        fail({ message: '未能新建对话。输入的内容已保留，尚未发送。', retryCreation: true })
+      }
+    } finally {
+      window.clearTimeout(timeout)
+      if (creation.current === controller) creation.current = null
     }
   }
 
