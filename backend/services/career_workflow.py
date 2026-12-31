@@ -28,6 +28,25 @@ def _owner_id(owner):
     return int(owner.split(':')[1])
 
 
+def _quoted_items(items, *, source=None, files=None):
+    """Keep only optional model suggestions traceable to the supplied text."""
+    if not isinstance(items, list):
+        return []
+    kept = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        quote = item.get('quote')
+        if files is not None:
+            key = item.get('source_id')
+            if not isinstance(key, str) or key not in files:
+                continue
+            source = files[key]['text']
+        if isinstance(quote, str) and quote.strip() and quote in (source or ''):
+            kept.append(item)
+    return kept
+
+
 def safe_questions(values):
     result=[]
     for i,value in enumerate(values[:5] if isinstance(values,list) else []):
@@ -350,9 +369,7 @@ async def execute_run(owner, run_id, store=None):
                     async with reasoning('正在核对项目资料…', target['title']):
                         analysis=await career_deerflow.analyze_repository({'repository':github,'current_user_message':message})
                     files={item['id']:item for item in github['evidence']}
-                    findings=[item for item in analysis.get('findings',[]) if isinstance(item,dict)
-                        and item.get('source_id') in files and isinstance(item.get('quote'),str) and item['quote']
-                        and item['quote'] in files[item['source_id']]['text']][:8]
+                    findings = _quoted_items(analysis.get('findings'), files=files)[:8]
                     github['findings']=findings
                     # Store repository evidence as candidate, never turn it into user skills.
                     fact=await asyncio.to_thread(store.upsert_fact,owner,'project','github:'+github['repository'],
@@ -385,12 +402,12 @@ async def execute_run(owner, run_id, store=None):
             scope_team_results(original, origins, context['evidence'])
             packet = review_packet(original, context['evidence'], {}, job)
             async with reasoning(f"正在对照「{target['title']}」提取相关经历…", target['title']):
-                personal_analysis,job_analysis = await asyncio.gather(
-                    career_deerflow.analyze_profile({'evidence': packet['evidence'], 'draft': packet['draft'],
-                        'recent_user_messages':[m['content'] for m in messages[-8:] if m['role']=='user']}),
-                    career_deerflow.analyze_job({'target_job':job}))
-            job_analysis['requirements']=[item for item in job_analysis.get('requirements',[]) if isinstance(item,dict)
-                and isinstance(item.get('quote'),str) and item['quote'] and item['quote'] in (target.get('description') or '')]
+                personal_analysis, job_analysis = await career_deerflow.analyze_for_resume(
+                    {'evidence': packet['evidence'], 'draft': packet['draft'],
+                     'recent_user_messages': [m['content'] for m in messages[-8:] if m['role'] == 'user']},
+                    {'target_job': job})
+            job_analysis['requirements'] = _quoted_items(job_analysis.get('requirements'),
+                                                         source=target.get('description'))
             analysis_questions = _profile_questions(personal_analysis.get('questions'), packet['draft'])
             locked, unresolved = preserve_quoted_teamwork(analysis_questions, projects, context['evidence'])
             if unresolved:

@@ -46,6 +46,18 @@ PARAMS = dict(job_title='Python 后端实习生', prioritize_projects=True)
 
 
 class GuardTests(unittest.TestCase):
+    def test_optional_requirements_and_repository_quotes_require_the_right_source(self):
+        source = '使用 Python 处理订单'
+        files = {'a': {'text': source}, 'b': {'text': '测试数据'}}
+        for unexpected in (None, 7, 'Python', {'quote': 'Python'}):
+            self.assertEqual(workflow._quoted_items(unexpected, source=source), [])
+            self.assertEqual(workflow._quoted_items(unexpected, files=files), [])
+        match = {'source_id': 'a', 'quote': 'Python'}
+        items = [None, 'Python', {}, {'quote': ''}, {'quote': ' '}, {'quote': 'Java'}, match]
+        self.assertEqual(workflow._quoted_items(items, source=source), [match])
+        items.extend([{'source_id': invalid, 'quote': 'Python'} for invalid in ('b', 'c', [], {})])
+        self.assertEqual(workflow._quoted_items(items, files=files), [match])
+
     def test_writer_receives_sources_for_the_exact_line_only(self):
         from services.career_review import editable_sources
         bio = '计算机专业本科生，想找后端开发实习。'
@@ -866,6 +878,39 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 resume_ocr.ocr_pdf('offline.pdf')
         self.assertEqual(len(pages), 3)
         self.assertFalse(pages[0].parent.exists())
+
+    async def test_failed_analysis_stops_waiting_peer_and_preserves_selected_job(self):
+        ai = workflow.career_deerflow
+        target = {'title':'Python 开发', 'job_key':'market:7', 'skills':['SQL']}
+        request = {'message':'请针对这个岗位制作简历', 'source_job_key':target['job_key']}
+        rid = self.store.create_run(self.owner, self.tid, target['job_key'], 'failure-peer',
+                                    {'request':request})['id']
+        capacity = asyncio.Semaphore(0)
+        waiting = asyncio.Event()
+        async def failed(_, *, stop):
+            await asyncio.wait_for(waiting.wait(), 2)
+            raise ai.CareerAIUnavailable('PRIVATE_MODEL_ERROR')
+        async def queued(data, *, stop):
+            waiting.set()
+            return await ai.ask_agent('岗位要求分析Agent', data, stop=stop)
+        with (patch('database.get_session', self.sessions),
+              patch.object(workflow.career_context, 'get_target', return_value=target),
+              patch.object(ai, 'analyze_profile', failed), patch.object(ai, 'analyze_job', queued),
+              patch.object(ai, '_model_capacity', capacity), patch.object(ai, '_run_domain', return_value={}) as model,
+              self.assertLogs(workflow._log, 'WARNING') as logs):
+            await workflow.execute_run(self.owner, rid, self.store)
+            capacity.release()
+            await asyncio.wait_for(capacity.acquire(), 1)
+            model.assert_not_called()
+        run = self.store.get_run(self.owner, rid)
+        self.assertEqual(run['status'], 'failed')
+        error = run['payload']['events'][-1]
+        self.assertEqual(error['reason'], 'unavailable')
+        self.assertEqual(error['job_key'], target['job_key'])
+        self.assertNotIn('PRIVATE_MODEL_ERROR', str(error) + ''.join(logs.output))
+        self.assertIsNone(self.store.get_thread(self.owner, self.tid)['active_run_id'])
+        with self.sessions() as db:
+            self.assertEqual(db.query(Resume).count(), 0)
 
     async def test_saved_resume_and_chat_receipt_commit_together(self):
         job = {'title':'Python 开发', 'job_key':'market:7', 'skills':['SQL']}

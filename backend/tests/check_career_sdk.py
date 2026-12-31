@@ -19,11 +19,23 @@ calls=[]
 
 
 class Handler(BaseHTTPRequestHandler):
+    failures = []
+
     def log_message(self,*args):pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         calls.append(body)
         if body.get('tools'):raise AssertionError('Domain agent must not receive executable tools')
+        if self.failures:
+            status = self.failures.pop(0)
+            if not status:
+                self.close_connection = True
+                return
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"error":{"message":"PRIVATE_PROVIDER_DETAIL","code":"stub"}}')
+            return
         self.send_response(200)
         if body.get('stream'):
             self.send_header('Content-Type','text/event-stream');self.end_headers()
@@ -56,6 +68,23 @@ if __name__=='__main__':
                 warm=time.perf_counter()-warm_stamp
                 assert 'PRIVATE_FIRST_USER' not in json.dumps(calls[-1])
                 print(json.dumps({'isolated_worker':'pass','cross_user_context':'isolated','cold_s':round(cold,3),'warm_s':round(warm,3)}))
+                for status, cause, expected in ((401, 'auth', 1), (402, 'quota', 1), (429, 'rate_limit', 2),
+                                                (503, 'upstream', 2), (0, 'connection', 2)):
+                    start = len(calls)
+                    Handler.failures = [status] * expected
+                    try:
+                        career_deerflow._run_domain('审核监督Agent', {'marker':'PRIVATE_TEST'})
+                    except career_deerflow.CareerAIUnavailable as exc:
+                        assert 'PRIVATE' not in str(exc)
+                        assert exc.cause == cause and exc.attempts == expected, (cause, exc.cause, exc.attempts)
+                    else:
+                        raise AssertionError('A failed call exceeded its retry budget or returned a result')
+                    assert len(calls) - start == expected
+                start = len(calls)
+                Handler.failures = [503]
+                result = career_deerflow._run_domain('审核监督Agent', {'_actor':'jobseeker:9'})
+                assert len(calls) - start == 2 and 'PRIVATE_TEST' not in json.dumps(calls[-1])
+                print(json.dumps({'worker_failure_classes':5, 'transient_recovery':'pass'}))
         else:
             from services import career_model
             career_model._WORKER_SETTINGS={'api_key':'offline-only','base_url':f'http://127.0.0.1:{server.server_port}/v1',

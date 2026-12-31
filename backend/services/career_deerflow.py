@@ -138,7 +138,14 @@ def _borrow_worker(python, stop, deadline):
 
 
 class CareerAIUnavailable(RuntimeError):
-    pass
+    def __init__(self, message, *, cause='unavailable', attempts=None):
+        super().__init__(message)
+        # These fields cross the worker pipe. Never log its free-form text.
+        self.cause = cause if cause in (
+            'auth', 'quota', 'rate_limit', 'upstream', 'rejected', 'connection', 'model',
+            'empty_response', 'invalid_response', 'config', 'worker', 'timeout'
+        ) else 'unavailable'
+        self.attempts = attempts if type(attempts) is int and 0 <= attempts <= 32 else None
 
 
 _log = logging.getLogger(__name__)
@@ -184,10 +191,12 @@ def _run_domain(role, data, stop=None):
     if not python:
         return _invoke(role,data)
     from services.llm import LLMTier,_get_api_key,_get_base_url,_get_model,is_global_enabled,is_mock_mode
-    if not is_global_enabled() or is_mock_mode():raise CareerAIUnavailable('AI 功能尚未启用真实模型')
+    if not is_global_enabled() or is_mock_mode():
+        raise CareerAIUnavailable('AI 功能尚未启用真实模型', cause='config', attempts=0)
     settings={'api_key':_get_api_key(LLMTier.STRONG),'base_url':_get_base_url(LLMTier.STRONG),
               'model':_get_model(LLMTier.STRONG),'timeout':45,'max_retries':0}
-    if not settings['api_key']:raise CareerAIUnavailable('小星模型尚未配置')
+    if not settings['api_key']:
+        raise CareerAIUnavailable('小星模型尚未配置', cause='config', attempts=0)
     # Two resident workers avoid paying SDK imports for every agent turn.
     # Each worker handles only one job at a time; data/credentials are per request.
     worker = None
@@ -199,7 +208,7 @@ def _run_domain(role, data, stop=None):
             raise queue.Empty
         if not worker.ready.is_set() or worker.python != python:
             broken = True
-            raise CareerAIUnavailable('小星智能体暂时无法启动，请稍后重试')
+            raise CareerAIUnavailable('小星智能体暂时无法启动，请稍后重试', cause='worker', attempts=0)
         if stop.is_set():
             raise asyncio.CancelledError()
         worker.process.stdin.write(json.dumps({'role':role,'data':data,'model_settings':settings},ensure_ascii=False)+'\n')
@@ -207,13 +216,17 @@ def _run_domain(role, data, stop=None):
         line = worker.results.get(timeout=max(0, deadline - time.monotonic()))
         if not line:
             broken = True
-            raise CareerAIUnavailable('小星智能体运行异常，请检查隔离SDK环境配置')
+            raise CareerAIUnavailable('小星智能体运行异常，请检查隔离SDK环境配置', cause='worker')
         worker.calls += 1
         packet=json.loads(line)
-        if 'error' in packet:
-            if packet.get('timeout'):
-                raise asyncio.TimeoutError()
-            raise CareerAIUnavailable(packet['error'])
+        if isinstance(packet, dict) and 'error' in packet:
+            failure = CareerAIUnavailable('小星暂时无法完成本次请求', cause=packet.get('cause'),
+                                          attempts=packet.get('attempts'))
+            if packet.get('timeout') or failure.cause == 'timeout':
+                raise asyncio.TimeoutError() from failure
+            raise failure
+        if not isinstance(packet, dict) or not isinstance(packet.get('data'), dict):
+            raise ValueError('Invalid worker response')
         return packet['data']
     except queue.Empty as exc:
         broken = True
@@ -224,7 +237,7 @@ def _run_domain(role, data, stop=None):
         raise
     except (OSError,ValueError) as exc:
         broken = True
-        raise CareerAIUnavailable('小星智能体启动失败或响应超时，请稍后重试') from exc
+        raise CareerAIUnavailable('小星智能体启动失败或响应超时，请稍后重试', cause='worker') from exc
     finally:
         if worker:
             _release_worker(worker, broken=broken)
@@ -236,7 +249,8 @@ def _sdk_types():
         from deerflow.client import DeerFlowClient
         from langgraph.checkpoint.memory import InMemorySaver
     except ImportError as exc:
-        raise CareerAIUnavailable('小星智能体运行库尚未安装，请联系管理员完成 career 依赖配置') from exc
+        raise CareerAIUnavailable('小星智能体运行库尚未安装，请联系管理员完成 career 依赖配置',
+                                  cause='worker', attempts=0) from exc
     return DeerFlowClient, InMemorySaver
 
 
@@ -259,34 +273,60 @@ def _invoke(role, data):
     # SDK middleware nodes count as graph supersteps too; this is not 32 model calls.
     result = client.chat(prompt, thread_id='career-' + uuid.uuid4().hex, recursion_limit=32,
                          user_id='career-'+hashlib.sha256(str(data.get('_actor','career-internal')).encode()).hexdigest()[:32])
-    text = result.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip()
+    return _decode_reply(result)
+
+
+def _decode_reply(result):
+    # Accept a single JSON object, optionally wrapped in a complete Markdown fence.
+    # Never fish an approval out of prose, conflicting keys or a truncated answer.
+    def unique_keys(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError('Repeated JSON key')
+        return values
+
+    def invalid_number(_):
+        raise ValueError('Non-standard JSON number')
+
+    text = result.strip().removeprefix('\ufeff').strip() if isinstance(result, str) else ''
+    if not text:
+        raise CareerAIUnavailable('小星返回的内容为空', cause='empty_response')
+    if text.startswith('```') and text.endswith('```'):
+        text = text[3:-3].strip()
+        if text[:4].lower() == 'json':
+            text = text[4:]
     try:
-        value = json.loads(text)
-    except (ValueError, TypeError) as exc:
-        raise CareerAIUnavailable('小星返回的内容格式不完整，请重试') from exc
-    if not isinstance(value, dict):
-        raise CareerAIUnavailable('小星返回的内容格式不正确')
+        value = json.loads(text, object_pairs_hook=unique_keys, parse_constant=invalid_number)
+        if not isinstance(value, dict):
+            raise ValueError('Expected a JSON object')
+    except (ValueError, RecursionError) as exc:
+        raise CareerAIUnavailable('小星返回的内容格式不完整，请重试', cause='invalid_response') from exc
     return value
 
 
-async def ask_agent(role, data):
+async def ask_agent(role, data, *, stop=None):
     from services.resume_polish import mask_contacts
     # This also covers recent messages and user-provided attachments.
     data = json.loads(mask_contacts(json.dumps(data, ensure_ascii=False)))
     start = time.monotonic()
     capacity = _model_capacity
+    stop = stop or threading.Event()
     await capacity.acquire()
+    if stop.is_set():
+        capacity.release()
+        raise asyncio.CancelledError()
     acquired = time.monotonic()
-    status = 'ok'
+    status, attempts = 'ok', None
 
     def release(task):
         # Cancelling a waiter cannot stop a blocking SDK call. Hold its slot
         # until the worker is actually free and consume any late exception.
+        # Mark the pair before waking the next waiter. The sibling could
+        # otherwise take this very slot before TaskGroup sees the failure.
+        if task.cancelled() or task.exception() is not None:
+            stop.set()
         capacity.release()
-        if not task.cancelled():
-            task.exception()
 
-    stop = threading.Event()
     call = asyncio.create_task(asyncio.to_thread(_run_domain, role, {**data, '_actor':current_actor.get()}, stop))
     call.add_done_callback(release)
     try:
@@ -296,11 +336,22 @@ async def ask_agent(role, data):
             stop.set()
             with _pool_lock:
                 _pool_lock.notify_all()
-        status = type(exc).__name__
+        if isinstance(exc, asyncio.CancelledError):
+            status = 'cancelled'
+        elif isinstance(exc, asyncio.TimeoutError):
+            status = 'timeout'
+            if isinstance(exc.__cause__, CareerAIUnavailable):
+                attempts = exc.__cause__.attempts
+        elif isinstance(exc, CareerAIUnavailable):
+            status, attempts = exc.cause, exc.attempts
+        else:
+            status = 'unavailable'
         raise
     finally:
-        _log.info('Career agent=%s queue_ms=%d elapsed_ms=%d result=%s', role,
-                  (acquired-start)*1000, (time.monotonic()-acquired)*1000, status)
+        log = _log.info if status in ('ok', 'cancelled') else _log.warning
+        log('Career agent=%s queue_ms=%d elapsed_ms=%d cause=%s attempts=%s', role,
+            (acquired-start)*1000, (time.monotonic()-acquired)*1000, status,
+            attempts if attempts is not None else 'unknown')
 
 
 async def plan_turn(message, context):
@@ -345,7 +396,20 @@ async def supervise(context):
         '只审核实际写入的技能与经历，不问招聘状态、投递、未填写的可选项和栏目分组。', **context})
 
 
-async def analyze_profile(context):
+async def analyze_for_resume(profile, job):
+    """Run both checks together. Neither result alone can authorize the next step."""
+    stop = threading.Event()
+    try:
+        async with asyncio.TaskGroup() as group:
+            personal = group.create_task(analyze_profile(profile, stop=stop))
+            requirements = group.create_task(analyze_job(job, stop=stop))
+    except ExceptionGroup as failures:
+        # Preserve the first failure's timeout/unavailable contract for the UI.
+        raise failures.exceptions[0] from None
+    return personal.result(), requirements.result()
+
+
+async def analyze_profile(context, *, stop=None):
     return await ask_agent('个人资料证据Agent', {'task':
         '只对照 draft 和 evidence 检查即将写入简历的事实。仅在已有表述与证据冲突或'
         '分工不明且会误写个人贡献时，把具体冲突放进questions，否则返回空数组。'
@@ -356,13 +420,13 @@ async def analyze_profile(context):
         '草稿中写明“团队成果”且已确认补充与之相符时，不再询问是否保留或如何表述。'
         '遇到相互矛盾的原文请明确标注冲突并补问。'
         '用户明确说不知道、记不清或跳过的非必要日期和指标留空，不反复追问。'
-        '不要编造、不直接保存事实，最多两项必要问题。另输出一句简短的summary。', **context})
+        '不要编造、不直接保存事实，最多两项必要问题。另输出一句简短的summary。', **context}, stop=stop)
 
 
-async def analyze_job(context):
+async def analyze_job(context, *, stop=None):
     return await ask_agent('岗位要求分析Agent', {'task':
         '从target_job.description逐字提取核心要求，输出requirements:[{text,quote}]。'
-        'quote必须是JD原文子串。另输出resume_focus建议，不猜HR个人偏好、不把要求当成用户技能。', **context})
+        'quote必须是JD原文子串。另输出resume_focus建议，不猜HR个人偏好、不把要求当成用户技能。', **context}, stop=stop)
 
 
 async def analyze_repository(context):
@@ -374,14 +438,20 @@ async def analyze_repository(context):
 
 if __name__=='__main__' and any(x in sys.argv for x in ('--worker','--worker-loop')):
     def run_payload(payload):
+        tracker = None
         try:
             from services import career_model
-            career_model._WORKER_SETTINGS=payload['model_settings']
+            tracker = career_model.ModelAttempts()
+            career_model._WORKER_SETTINGS = {**payload['model_settings'], 'callbacks': [tracker]}
             value=_invoke(payload['role'],payload['data'])
             output={'data':value}
         except Exception as exc:
-            output={'error':'小星智能体运行异常，请检查SDK安装、模型连接和服务配置',
-                    'timeout':isinstance(exc, TimeoutError) or type(exc).__name__ in ('APITimeoutError','ReadTimeout','ConnectTimeout')}
+            cause = tracker.cause if tracker else None
+            if not cause and isinstance(exc, CareerAIUnavailable):
+                cause = exc.cause
+            if isinstance(exc, TimeoutError) or type(exc).__name__ in ('APITimeoutError','ReadTimeout','ConnectTimeout'):
+                cause = 'timeout'
+            output = {'error': True, 'cause': cause or 'worker', 'attempts': tracker.attempts if tracker else 0}
         finally:
             from services import career_model
             career_model._WORKER_SETTINGS=None

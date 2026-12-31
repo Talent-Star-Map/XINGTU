@@ -1,5 +1,8 @@
 # Embedded SDK only. No shell, file, browser, or arbitrary HTTP tools exposed.
 config_version: 68
+# The SDK owns transient retries. The model transport itself never retries.
+llm_call:
+  retry_max_attempts: 2
 models:
   - name: xingtu-career
     display_name: 小星岗位助手

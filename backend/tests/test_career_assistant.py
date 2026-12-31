@@ -99,6 +99,55 @@ class WorkerDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.cold.close.assert_called_once()
         self.cold.process.stdin.write.assert_not_called()
 
+    def test_single_complete_model_object_with_optional_bom_or_fence(self):
+        for reply in ('{"approved": true}', '\ufeff{"approved": true}', '```JSON\n{"approved": true}\n```',
+                      '```json\n{"approved": true}\n```', '```\n{"approved": true}\n```'):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.sdk._decode_reply(reply), {'approved': True})
+        for reply in ('', '[]', 'null', 'prefix {"approved": true}', '{"approved": true} suffix',
+                      '```json\n{"approved": true}', '{"approved": true}{}', '{"approved":',
+                      '{"approved": false, "approved": true}', '{"approved":NaN}'):
+            with self.subTest(reply=reply), self.assertRaises(self.sdk.CareerAIUnavailable):
+                self.sdk._decode_reply(reply)
+
+    async def test_worker_diagnostics_are_bounded_and_do_not_log_free_text(self):
+        for cause, expected in [('rate_limit', 'rate_limit'), ('PRIVATE_TEXT', 'unavailable'),
+                                (['unexpected'], 'unavailable')]:
+            self.warm.results.put(json.dumps({'error': 'PRIVATE_ERROR', 'cause': cause, 'attempts': 2}))
+            with self.assertLogs(self.sdk._log, 'WARNING') as logs:
+                with self.assertRaises(self.sdk.CareerAIUnavailable) as error:
+                    await self.sdk.supervise({'draft': 'PRIVATE_DRAFT'})
+            record = ''.join(logs.output)
+            self.assertIn('cause=' + expected, record)
+            self.assertIn('attempts=2', record)
+            self.assertIn('queue_ms=', record)
+            self.assertIn('elapsed_ms=', record)
+            self.assertNotIn('PRIVATE', record + str(error.exception))
+            self.assertIn(self.warm, self.pool)
+
+    async def test_timeout_packet_keeps_worker_ready_for_next_turn(self):
+        self.warm.results.put('{"error":"timeout","timeout":true,"attempts":1}')
+        with self.assertLogs(self.sdk._log, 'WARNING') as logs:
+            with self.assertRaises(asyncio.TimeoutError):
+                await self.sdk.supervise({})
+        self.assertIn('cause=timeout', ''.join(logs.output))
+        self.warm.results.put('{"data":{"approved":true}}')
+        self.assertEqual(await self.sdk.supervise({}), {'approved':True})
+        self.warm.close.assert_not_called()
+
+    async def test_failed_pair_does_not_send_waiting_analysis_when_slot_is_released(self):
+        capacity = asyncio.Semaphore(1)
+        self.warm.results.put('{"error":true,"cause":"auth","attempts":1}')
+        self.warm.results.put('{"data":{"approved":true}}')
+        with (patch.object(self.sdk, '_model_capacity', capacity),
+              self.assertLogs(self.sdk._log, 'WARNING')):
+            with self.assertRaises(self.sdk.CareerAIUnavailable) as error:
+                await self.sdk.analyze_for_resume({}, {})
+            self.assertEqual(error.exception.cause, 'auth')
+            self.warm.process.stdin.write.assert_called_once()
+            # The failure signal belongs to this pair only.
+            self.assertEqual(await asyncio.wait_for(self.sdk.supervise({}), 2), {'approved': True})
+
     def test_failed_replacement_cannot_drop_completed_answer_or_leak_slot(self):
         self.warm.calls = self.sdk._WORKER_CALL_LIMIT - 1
         self.warm.results.put('{"data":{"approved":true}}')
@@ -401,8 +450,8 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             if len(started)==2:ready.set()
             await asyncio.wait_for(ready.wait(),.5)
             return {'questions':[],'requirements':[]}
-        async def personal(_):return await branch('profile')
-        async def job(_):return await branch('job')
+        async def personal(_, *, stop):return await branch('profile')
+        async def job(_, *, stop):return await branch('job')
         with patch.object(workflow.career_context,'load_profile',return_value=context),patch.object(workflow.career_context,'retrieve_graph',return_value=[]),\
              patch.object(workflow.career_context,'get_target',return_value=target),\
              patch.object(workflow.career_deerflow,'plan_turn',AsyncMock(return_value={'intent':'create_resume','facts':[]})),\
