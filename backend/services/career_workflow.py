@@ -89,6 +89,19 @@ def _history(messages):
     return history
 
 
+# Qualifiers about missing facts or where to save the draft are not questions.
+# Match the request itself, keeping the complete input for evidence extraction.
+_DRAFT_WITH_DETAILS = re.compile(
+    r'(?:^|[，,。；;\n])[^\S\n]*(?:请|帮我|给我|为我|替我)'
+    r'(?:据此|(?:按|根据)(?:我提供的|这些|以上|上述|我的)(?:资料|材料|信息|经历))?'
+    r'(?:帮我|为我|给我|替我)?(?:直接|重新)?(?:做|写|生成|制作|定制|创建|撰写)'
+    r'(?:一份|一版)?(?:中文|英文)?简历(?:并保存到简历中心)?'
+    r'(?:[，,。；;]\s*(?:请)?(?:'
+    r'(?:其他|缺失|未提供的|不确定的)(?:信息|内容|部分)留空|'
+    r'(?:不要|别)(?:编造|虚构|添加不存在的)(?:经历|内容|数据|数字|项目)(?:[或和](?:数字|数据|经历))?))?$'
+)
+
+
 def _action(message, metadata, request):
     """Only direct, unambiguous user actions authorize writing. The planner cannot."""
     text = message.strip().rstrip('。！! ')
@@ -102,7 +115,11 @@ def _action(message, metadata, request):
         r'(?:做|写|生成|制作|定制|创建|完善|优化|撰写)(?!过|好|了|的|得|完|法|时|出错)[^，。？!?！]{0,28}简历(?:吧|一下|一份|谢谢)?$', text))
     asking = bool(re.search(
         r'[?？]|怎么|如何|能否|可不可以|能不能|为什么|是否|吗$|么$|教程|建议|方法|教我|学习|想了解|说明|讨论|解释|示例|我不|暂缓', text))
-    making = not (cancel or asking) and (explicit or resume or with_details)
+    blocked = re.search(
+        r'(?:如果|假如|假设|比如|举例)(?:我|用户)?(?:说|输入|提出)?[：:，, ]*(?:请|帮我|给我|为我|替我)|'
+        r'等我确认|确认后再|(?:不要|别|不用|禁止|不|勿)(?:直接|自动|立即|现在)?保存', text)
+    making = not (cancel or asking or blocked) and bool(
+        explicit or resume or with_details or _DRAFT_WITH_DETAILS.search(text))
     plain = not (request.get('attachment_ids') or request.get('github_url'))
     # Button labels from both the web app and the companion chat. Arbitrary
     # messages still go through the evidence-aware planner.

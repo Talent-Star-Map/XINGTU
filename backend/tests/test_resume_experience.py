@@ -287,6 +287,28 @@ class GuardTests(unittest.TestCase):
         self.assertEqual([q['question'] for q in questions], [values[2], '请确认项目中 SQL 指标的归属。'])
         self.assertEqual(len(workflow._profile_questions(values, {'text':'每周可实习 4 天。'})), 3)
 
+    def test_explicit_draft_with_fidelity_and_save_instructions(self):
+        for text in (
+            '我会 SQL。请据此给我制作一份中文简历，不要添加不存在的经历或数字。',
+            '补充：我在星河大学读本科。请按这些资料直接制作简历并保存到简历中心，其他信息留空。',
+            '请按我的资料生成简历，缺失信息留空。',
+            '我会做假设检验，比如方差分析。请帮我制作简历，其他信息留空。',
+            '请帮我写一份简历，不要编造经历。',
+        ):
+            for state in ({}, {'resume_pending': True}):
+                self.assertEqual(workflow._action(text, state, {}), (True, False, False, False), text)
+
+        for text in (
+            '帮我写简历，先别保存', '帮我写简历，先给我确认', '没有让你帮我制作简历，不要编造经历',
+            '如何制作简历并保存到简历中心？', '不要制作简历并保存到简历中心',
+            '请按这些资料制作简历的方法，其他信息留空', '要是帮我做一份简历，不要编造经历',
+            '我只想了解怎么做简历，不要添加不存在的经历或数字', '请帮我做简历，不要把简历保存到简历中心',
+            '“请帮我制作简历，其他信息留空”', '请帮我制作简历，其他信息留空，但别保存',
+            '如果我说，请帮我制作简历，其他信息留空', '先别保存，请按我的资料做简历并保存到简历中心',
+            '请等我确认后再动手，请帮我写简历，其他信息留空',
+        ):
+            self.assertFalse(workflow._action(text, {'resume_pending': True}, {})[0], text)
+
     def test_questions_do_not_authorize_creation(self):
         pending = {'resume_pending': True}
         for msg in ('简历写得不好', '怎么写简历', '教我写简历', '为什么要帮我写简历？', '优化简历的方法', '先不要帮我做简历', '我学过 SQL'):
