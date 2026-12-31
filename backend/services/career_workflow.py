@@ -148,6 +148,29 @@ def _action(message, metadata, request):
     return making and not lookup, cancel, lookup, direct
 
 
+def _search_term(value):
+    # This field also pre-fills the draft link. Never substitute a chat message.
+    if not isinstance(value, str):
+        return ''
+    term = value.strip()
+    if len(term) > 80 or re.search(r'[\r\n@：:，。；！？!?]|(?:\d[ -]?){7}|(?:制作|生成|写).{0,8}简历', term):
+        return ''
+    return term
+
+
+def _draft_target(message):
+    """Only a role followed by a draft command can skip reading personal evidence."""
+    text = message.strip().rstrip('。！! ')
+    match = re.match(
+        r'(?:我(?:这次)?(?:想要?|准备|打算|希望|要)(?:应聘|申请|投递)|'
+        r'(?:我的)?(?:目标岗位|目标职位|求职意向)\s*(?:是|为|[:：]))'
+        r'([^，,。；;\n]+)(?=[，,。；;\n])', text)
+    if not match:
+        return None, False
+    term = _search_term(match[1])
+    return term, bool(term and _DRAFT_WITH_DETAILS.fullmatch(text, match.end()))
+
+
 class _StoppedByUser(Exception):
     pass
 
@@ -205,13 +228,20 @@ async def execute_run(owner, run_id, store=None):
                 await finish('completed','你好，我是小星。你可以和我聊求职方向、查找真实岗位，或为选定岗位制作简历。' if not re.search('谢谢|感谢|再见|拜拜',message) else '不客气，有需要再来找我。')
                 return
             making, cancel, lookup, direct = _action(message, metadata, request)
-            if cancel:
+            selected = request.get('source_job_key')
+            stated, role_only = _draft_target(message) if making and not selected else (None, False)
+            switching = lookup or stated is not None
+            # A failed lookup must never let "继续" write a CV for the old selection.
+            if cancel or (switching and any(metadata.get(k) for k in ('job_key', 'job_snapshot', 'resume_pending'))):
                 metadata['resume_pending'] = False
                 metadata.pop('job_snapshot', None)
                 metadata.pop('job_key', None)
                 await asyncio.to_thread(store.update_thread, owner, run['thread_id'], metadata)
+            if cancel:
                 await finish('completed', '已取消这次制作。已有简历不会改变。')
                 return
+            if role_only and not (request.get('attachment_ids') or request.get('github_url')):
+                direct = True
             await emit('status', message='正在读取你的求职方向和已有经历…' if direct else '正在查找相关岗位和个人资料…')
 
             async def graph_branch():
@@ -273,7 +303,6 @@ async def execute_run(owner, run_id, store=None):
             # A model-only request cannot authorize a resume write.
             if intent=='create_resume' and not making: intent='chat'
             target = metadata.get('job_snapshot')
-            selected = request.get('source_job_key')
             if selected or (making and target):
                 # A previous question can be answered days later. Re-read the
                 # posting before using a saved selection to tailor a new CV.
@@ -299,20 +328,24 @@ async def execute_run(owner, run_id, store=None):
                 target = fresh
                 metadata['job_key'] = fresh['job_key']
                 metadata['job_snapshot'] = fresh
-            query = str(plan.get('query') or ('' if direct else message))[:180]
             if intent=='recommend_jobs' or (making and not target):
-                jobs = await asyncio.to_thread(career_context.retrieve_jobs, query, context)
+                direction = stated if stated is not None else plan.get('query')
+                query = _search_term(direction)
+                missing_query = not query and (not direct or bool(direction))
+                jobs = [] if missing_query else await asyncio.to_thread(career_context.retrieve_jobs, query, context)
                 fallback = False
-                if not jobs and direct and not request.get('job_query') and query and context['profile'].get('skills'):
+                if not jobs and direct and stated is None and not request.get('job_query') and query and context['profile'].get('skills'):
                     jobs = await asyncio.to_thread(career_context.retrieve_jobs, '', context)
                     fallback = bool(jobs)
                 await emit('jobs', jobs=jobs, query=query, making=making, by_skills=fallback)
-                # A new search must not silently reuse a previous selection.
+                # A planner can also initiate a search after reading the message.
                 metadata.pop('job_key', None)
                 metadata.pop('job_snapshot', None)
                 metadata['resume_pending'] = making
                 await asyncio.to_thread(store.update_thread, owner, run['thread_id'], metadata)
-                if jobs:
+                if missing_query:
+                    answer = '请在搜索框填入目标岗位，也可以加上城市，例如“郑州 Python 后端”。'
+                elif jobs:
                     answer = ('暂时没有同名岗位，以下按你的技能推荐。' if fallback else '')
                     answer += '选好岗位后，可以让 AI 帮你定制简历，或直接用已有资料起草。' if making else '这些岗位与你的求职方向或技能相关。'
                 elif query or context['profile'].get('skills'):

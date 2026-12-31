@@ -1002,6 +1002,107 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         with self.sessions() as session:
             self.assertEqual(session.query(Resume).count(), 1)
 
+    async def test_explicit_target_selects_cards_before_writing_even_after_a_prior_selection(self):
+        for n, (prefix, title) in enumerate([
+            ('我想应聘 ', 'Python 数据分析实习生'),
+            ('目标岗位：', '郑州 C++ 后端'),
+            ('我的求职意向是', '北京 .NET 开发'),
+        ]):
+            tid = self.store.create_thread(self.owner)['id']
+            if n:
+                self.store.update_thread(self.owner, tid, {'job_key': 'market:8',
+                    'job_snapshot': {'job_key': 'market:8', 'title': '前端工程师'}, 'resume_pending': True})
+            message = prefix + title + '，请据此给我制作一份中文简历，不要添加不存在的经历或数字。'
+            run = self.store.create_run(self.owner, tid, None, f'target-{n}', {'request': {'message': message}})
+            ctx = {'profile': dict(PROFILE, basic={'targetPosition': '前端工程师'}), 'facts': [], 'evidence': []}
+            with (patch.object(workflow.career_context, 'load_profile', return_value=ctx),
+                  patch.object(workflow.career_context, 'retrieve_jobs', return_value=[]) as search,
+                  patch.object(workflow.career_context, 'get_target', return_value=None) as prior,
+                  patch.object(workflow.career_context, 'retrieve_graph', return_value=[]) as graph,
+                  patch.object(workflow.career_deerflow, 'plan_turn', AsyncMock(return_value={'intent':'create_resume'})) as planner,
+                  patch.object(workflow, 'save_resume') as save):
+                await workflow.execute_run(self.owner, run['id'], self.store)
+            search.assert_called_once_with(title, ctx)
+            prior.assert_not_called()
+            graph.assert_not_called()
+            planner.assert_not_called()
+            save.assert_not_called()
+            result = self.store.get_run(self.owner, run['id'])
+            self.assertEqual(result['status'], 'needs_input')
+            event = next(e for e in result['payload']['events'] if e['event'] == 'jobs')
+            self.assertEqual(event['query'], title)
+            self.assertFalse(event['by_skills'])
+            self.assertTrue(event['making'])
+            meta = self.store.get_thread(self.owner, tid)['metadata']
+            self.assertNotIn('job_key', meta)
+            self.assertNotIn('job_snapshot', meta)
+
+    async def test_new_role_and_project_still_extract_evidence_without_reusing_old_job(self):
+        self.store.update_thread(self.owner, self.tid, {'job_key':'market:8',
+            'job_snapshot': {'job_key':'market:8', 'title':'前端工程师'}, 'resume_pending':True})
+        message = '我想应聘 SQL 分析师，我用 SQL 统计借阅次数。请帮我写一份简历。'
+        run = self.store.create_run(self.owner, self.tid, None, 'role-and-project', {'request': {'message': message}})
+        ctx = {'profile': PROFILE, 'facts': [], 'evidence': []}
+        with (patch.object(workflow.career_context, 'load_profile', return_value=ctx),
+              patch.object(workflow.career_context, 'get_target', return_value=None) as prior,
+              patch.object(workflow.career_context, 'retrieve_jobs', return_value=[{'job_key':'market:9'}]) as search,
+              patch.object(workflow.career_context, 'retrieve_graph', return_value=[]),
+              patch.object(workflow.career_deerflow, 'plan_turn', AsyncMock(return_value={'query':'前端工程师'})) as planner,
+              patch.object(workflow, 'save_resume') as save):
+            await workflow.execute_run(self.owner, run['id'], self.store)
+        planner.assert_awaited_once()
+        self.assertEqual(planner.await_args.args[0], message)
+        self.assertIsNone(planner.await_args.args[1]['selected_job_key'])
+        prior.assert_not_called()
+        search.assert_called_once_with('SQL 分析师', ctx)
+        save.assert_not_called()
+        self.assertEqual(self.store.get_run(self.owner, run['id'])['status'], 'needs_input')
+
+    async def test_interrupted_switch_cannot_resume_the_previous_target(self):
+        for n, request in enumerate([
+            {'message': '我想应聘 Java 开发，请帮我写一份简历。'},
+            {'message': '查找岗位：Java 开发', 'job_query': 'Java 开发'},
+        ]):
+            tid = self.store.create_thread(self.owner)['id']
+            self.store.update_thread(self.owner, tid, {'job_key':'market:8', 'memory_enabled':False,
+                'job_snapshot': {'job_key':'market:8', 'title':'前端工程师'}, 'resume_pending':True})
+            run = self.store.create_run(self.owner, tid, None, f'interrupted-{n}', {'request':request})
+            with (patch.object(workflow.career_context, 'load_profile', side_effect=TimeoutError),
+                  patch.object(workflow, 'save_resume') as save,
+                  self.assertLogs(workflow._log, 'WARNING')):
+                await workflow.execute_run(self.owner, run['id'], self.store)
+            save.assert_not_called()
+            self.assertEqual(self.store.get_run(self.owner, run['id'])['status'], 'failed')
+            meta = self.store.get_thread(self.owner, tid)['metadata']
+            self.assertEqual(meta, {'memory_enabled':False, 'resume_pending':False})
+            self.assertFalse(workflow._action('继续', meta, {})[0])
+
+    async def test_no_conversation_or_contact_details_in_search_and_draft_link(self):
+        message = '我是学生，邮箱是 student@example.org，想换个方向，请帮我制作简历。'
+        for n, query in enumerate([None, ' ', message, ['Java'], 'student@example.org', '郑州 Java']):
+            tid = self.store.create_thread(self.owner)['id']
+            run = self.store.create_run(self.owner, tid, None, f'no-echo-{n}', {'request': {'message': message}})
+            ctx = {'profile': PROFILE, 'facts': [], 'evidence': []}
+            plan = {'intent': 'create_resume', 'query': query}
+            with (patch.object(workflow.career_context, 'load_profile', return_value=ctx),
+                  patch.object(workflow.career_context, 'retrieve_jobs', return_value=[]) as search,
+                  patch.object(workflow.career_context, 'retrieve_graph', return_value=[]),
+                  patch.object(workflow.career_deerflow, 'plan_turn', AsyncMock(return_value=plan)) as planner,
+                  patch.object(workflow, 'save_resume') as save):
+                await workflow.execute_run(self.owner, run['id'], self.store)
+            planner.assert_awaited_once()
+            save.assert_not_called()
+            result = self.store.get_run(self.owner, run['id'])
+            self.assertEqual(result['status'], 'needs_input')
+            event = next(e for e in result['payload']['events'] if e['event'] == 'jobs')
+            if query == '郑州 Java':
+                search.assert_called_once_with(query, ctx)
+                self.assertEqual(event['query'], query)
+            else:
+                search.assert_not_called()
+                self.assertEqual((event['query'], event['jobs']), ('', []))
+                self.assertNotIn('没有找到', result['payload']['events'][-1]['answer'])
+
     async def test_choosing_a_job_is_fast_even_if_the_agent_is_missing(self):
         request = {'message': '根据目标岗位帮我制作一份简历'}
         run = self.store.create_run(self.owner, self.tid, None, 'ui-choice', {'request': request})
