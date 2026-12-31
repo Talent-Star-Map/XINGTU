@@ -4,15 +4,42 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
+from sqlalchemy import create_engine, create_mock_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateTable
+
 from test_all_api_auth import client, database as db, header
+
+
+class StartupSchema(unittest.TestCase):
+    def test_only_sqlite_bootstraps_publication_and_receipt_tables(self):
+        manual = {'job_publications', 'job_save_receipts', 'resume_draft_receipts'}
+        tables = set(db.Base.metadata.tables)
+        self.assertTrue(manual <= tables)
+        for url, expected in [('mysql+pymysql://', tables - manual), ('sqlite://', tables)]:
+            with self.subTest(url=url):
+                statements = []
+                engine = create_mock_engine(url, lambda sql, *args, **kw: statements.append(sql))
+                with patch.object(db, 'engine', engine):
+                    db.init_db()
+                created = {s.element.name for s in statements if isinstance(s, CreateTable)}
+                self.assertEqual(created, expected)
 
 
 class DirectJobs(unittest.TestCase):
     path = '/api/enterprise/jobs'
 
     def setUp(self):
+        # 隔离批量岗位和已公开的职位，避免影响其他用例的分页和关键词匹配。
+        engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
+        self.addCleanup(engine.dispose)
+        self.enterContext(patch.object(db, 'SessionLocal', sessionmaker(bind=engine)))
+        db.Base.metadata.create_all(engine)
+        db.ResumeBase.metadata.create_all(engine)
         self.approval = uuid4().hex
-        self.company = '示例企业' + self.approval[:9]
+        # 公司名也是搜索字段，随机十六进制前缀可能命中单字母技术词 C。
+        self.company = '示例企业' + str(int(self.approval[:9], 16))
         self.role = dict(title='测试工程师' + self.approval[:8], description='开发测试工具',
                          location='郑州', skills_required='Python，SQL', salary_min=12, salary_max=20)
         with db.get_session() as s:

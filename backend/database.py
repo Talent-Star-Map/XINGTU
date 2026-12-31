@@ -445,7 +445,12 @@ def init_db():
     # create_all 已自带 checkfirst,但多表 FK 顺序可能与已有表冲突导致 1050
     # 失败时不阻塞启动 — 真正缺表由运维补 DDL
     try:
-        Base.metadata.create_all(bind=engine)
+        # 共享库由管理员执行 backend/sql 中的增量脚本。SQLite 测试库保留完整结构。
+        tables = None
+        if engine.dialect.name != 'sqlite':
+            manual = {JobPublication.__table__, JobSaveReceipt.__table__, ResumeDraftReceipt.__table__}
+            tables = [table for table in Base.metadata.tables.values() if table not in manual]
+        Base.metadata.create_all(bind=engine, tables=tables)
     except Exception as e:  # noqa: BLE001
         print(f'[WARN] init_db 失败(可能表已存在),继续启动: {e}')
 
